@@ -1,0 +1,221 @@
+"""Core agent loop with cloud/local model routing, approvals, and MCP sandbox tools."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from trussium_sdk import TrussiumClient
+
+from trussium_agent_harness.config import HarnessConfig
+
+SIDE_EFFECT_TOOLS = frozenset(
+    {"write_file", "edit_file", "run_command", "browser_click", "browser_type"}
+)
+
+
+@dataclass(frozen=True)
+class AgentRunResult:
+    """Outcome of a bounded agent run."""
+
+    status: str
+    steps: int
+    final_answer: str
+
+
+class MCPSandboxClient:
+    """Minimal JSON-RPC 2.0 client for trussium-mcp-sandbox."""
+
+    def __init__(
+        self,
+        endpoint: str,
+        bearer_token: str,
+        *,
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        self._endpoint = endpoint
+        self._headers = {
+            "Authorization": f"Bearer {bearer_token}",
+            "Content-Type": "application/json",
+        }
+        self._client = http_client or httpx.Client(timeout=30.0)
+        self._owns_client = http_client is None
+        self._seq = 0
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        data = self._rpc("tools/list", {})
+        tools = data.get("tools", [])
+        return [
+            {
+                "name": str(t["name"]),
+                "description": str(t.get("description", "")),
+                "parameters": dict(t.get("inputSchema", {"type": "object", "properties": {}})),
+            }
+            for t in tools
+        ]
+
+    def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        return self._rpc("tools/call", {"name": name, "arguments": dict(arguments)})
+
+    def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        self._seq += 1
+        response = self._client.post(
+            self._endpoint,
+            headers=self._headers,
+            json={"jsonrpc": "2.0", "id": self._seq, "method": method, "params": params},
+        )
+        response.raise_for_status()
+        body = response.json()
+        if "error" in body:
+            raise RuntimeError(f"MCP error: {body['error']}")
+        result = body.get("result")
+        if not isinstance(result, dict):
+            raise TypeError("MCP returned invalid result")
+        return result
+
+
+class AgentHarness:
+    """Autonomous plan-act-observe loop on top of Trussium and trussium-mcp-sandbox."""
+
+    def __init__(
+        self,
+        config: HarnessConfig,
+        *,
+        trussium_client: TrussiumClient | None = None,
+        sandbox_client: MCPSandboxClient | None = None,
+        approval_prompt: Callable[[str, Mapping[str, Any]], bool] | None = None,
+    ) -> None:
+        self._config = config
+        if trussium_client is not None:
+            self._trussium = trussium_client
+            self._owns_trussium = False
+        elif config.trussium_api_key:
+            self._trussium = TrussiumClient(
+                config.trussium_url,
+                http_client=httpx.Client(
+                    base_url=config.trussium_url.rstrip("/"),
+                    headers={"Authorization": f"Bearer {config.trussium_api_key}"},
+                    timeout=30.0,
+                ),
+            )
+            self._owns_trussium = True
+        else:
+            self._trussium = TrussiumClient(config.trussium_url)
+            self._owns_trussium = True
+        self._sandbox = sandbox_client or MCPSandboxClient(
+            config.mcp_sandbox_url,
+            config.mcp_sandbox_token,
+        )
+        self._owns_sandbox = sandbox_client is None
+        self._approval_prompt = approval_prompt or self._default_prompt
+
+    def close(self) -> None:
+        if self._owns_trussium:
+            self._trussium.close()
+        if self._owns_sandbox:
+            self._sandbox.close()
+
+    def run(self, goal: str, *, system_prompt: str | None = None) -> AgentRunResult:
+        tools = self._sandbox.list_tools()
+        messages: list[dict[str, Any]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": goal})
+
+        has_vision_context = False
+        for step in range(1, self._config.max_steps + 1):
+            model = self._config.vision_model if has_vision_context else self._config.coding_model
+            completion = self._trussium.complete(
+                {
+                    "model": model,
+                    "messages": messages,
+                    "tools": tools,
+                }
+            )
+            choice = completion["choices"][0]
+            assistant_msg = dict(choice["message"])
+            messages.append(assistant_msg)
+
+            tool_calls = assistant_msg.get("tool_calls") or []
+            if not tool_calls:
+                return AgentRunResult(
+                    status="completed",
+                    steps=step,
+                    final_answer=str(assistant_msg.get("content") or ""),
+                )
+
+            for call in tool_calls:
+                tool_name = str(call["name"])
+                call_id = str(call["id"])
+                arguments = call.get("arguments") or {}
+
+                if not self._is_approved(tool_name, arguments):
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": json.dumps({"error": "action_denied_by_policy"}),
+                        }
+                    )
+                    continue
+
+                tool_result = self._sandbox.call_tool(tool_name, arguments)
+                structured = tool_result.get("structuredContent", {})
+                tool_content, saw_image = self._format_tool_content(structured)
+                if saw_image:
+                    has_vision_context = True
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": tool_content,
+                    }
+                )
+
+        return AgentRunResult(
+            status="max_steps_reached",
+            steps=self._config.max_steps,
+            final_answer="",
+        )
+
+    def _is_approved(self, tool_name: str, arguments: Mapping[str, Any]) -> bool:
+        if tool_name not in SIDE_EFFECT_TOOLS:
+            return True
+        if self._config.approval_mode == "auto":
+            return True
+        if self._config.approval_mode == "deny_side_effects":
+            return False
+        return self._approval_prompt(tool_name, arguments)
+
+    @staticmethod
+    def _default_prompt(tool_name: str, arguments: Mapping[str, Any]) -> bool:
+        answer = input(f"Approve {tool_name}({json.dumps(dict(arguments))})? [y/N]: ")
+        return answer.strip().lower() in {"y", "yes"}
+
+    @staticmethod
+    def _format_tool_content(structured: Any) -> tuple[str | list[dict[str, Any]], bool]:
+        if (
+            isinstance(structured, Mapping)
+            and isinstance(structured.get("data"), str)
+            and isinstance(structured.get("media_type"), str)
+        ):
+            return (
+                [
+                    {"type": "text", "text": f"Screenshot from {structured.get('url', 'browser')}"},
+                    {
+                        "type": "image",
+                        "data": structured["data"],
+                        "media_type": structured["media_type"],
+                        "detail": "high",
+                    },
+                ],
+                True,
+            )
+        return json.dumps(structured), False

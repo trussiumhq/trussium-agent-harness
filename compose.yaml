@@ -1,0 +1,11 @@
+services:
+  agent-harness:
+    build: .
+    environment:
+      TRUSSIUM_URL: ${TRUSSIUM_URL:-http://host.docker.internal:9000}
+      TRUSSIUM_CODING_MODEL: ${TRUSSIUM_CODING_MODEL:-gpt-4.1-mini}
+      TRUSSIUM_VISION_MODEL: ${TRUSSIUM_VISION_MODEL:-gpt-4.1-mini}
+      MCP_SANDBOX_URL: ${MCP_SANDBOX_URL:-http://host.docker.internal:8080/v1/mcp}
+      MCP_SANDBOX_TOKEN: ${MCP_SANDBOX_TOKEN:-dev-sandbox-token}
+      TRUSSIUM_APPROVAL_MODE: ${TRUSSIUM_APPROVAL_MODE:-prompt}
+    command: ["run", "--goal", "Inspect the workspace and summarize the repository."]
