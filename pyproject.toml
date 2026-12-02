@@ -25,8 +25,10 @@ allow-direct-references = true
 
 [dependency-groups]
 dev = [
+    "gitpython<3.2.1",
     "mypy>=1.17.0",
     "pytest>=8.0",
+    "python-semantic-release>=10.0.0",
     "ruff>=0.12.5",
 ]
 
@@ -43,3 +45,17 @@ strict = true
 [[tool.mypy.overrides]]
 module = ["trussium_sdk", "trussium_sdk.*"]
 ignore_missing_imports = true
+
+[tool.semantic_release]
+version_toml = ["pyproject.toml:project.version"]
+branch = "main"
+tag_format = "v{version}"
+commit_message = "chore(release): {version}"
+allow_zero_version = true
+major_on_zero = false
+build_command = "uv build"
+
+[tool.semantic_release.publish]
+upload_to_pypi = false
+upload_to_vcs_release = true
+dist_glob_patterns = ["dist/*.whl", "dist/*.tar.gz"]
