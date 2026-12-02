@@ -179,3 +179,17 @@ def test_harness_routes_vision_after_screenshot_and_gates_side_effects() -> None
     assert json.loads(trussium_requests[2]["messages"][-1]["content"]) == {
         "error": "action_denied_by_policy"
     }
+
+
+def test_harness_gates_desktop_and_app_focus_side_effects() -> None:
+    from trussium_agent_harness.loop import SIDE_EFFECT_TOOLS
+
+    assert {
+        "desktop_click",
+        "desktop_type",
+        "desktop_hotkey",
+        "desktop_scroll",
+        "app_focus",
+    }.issubset(SIDE_EFFECT_TOOLS)
+    assert "desktop_screenshot" not in SIDE_EFFECT_TOOLS
+    assert "app_list_windows" not in SIDE_EFFECT_TOOLS
