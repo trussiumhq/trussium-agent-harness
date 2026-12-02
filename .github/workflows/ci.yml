@@ -23,3 +23,20 @@ jobs:
       - run: uv run ruff format --check src tests
       - run: uv run mypy src tests
       - run: uv run pytest
+
+  container-and-k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate compose.yaml and container CLI
+        run: |
+          docker compose config --quiet
+          docker build -t trussium-agent-harness:ci .
+          docker run --rm trussium-agent-harness:ci --help
+      - name: Provision kind cluster and validate deploy/kubernetes.yaml
+        uses: helm/kind-action@v1
+      - name: Apply Kubernetes Job manifest
+        run: |
+          kubectl create namespace trussium-system
+          kubectl -n trussium-system create secret generic trussium-mcp-sandbox --from-literal=token=ci-test-token
+          kubectl apply --dry-run=server -f deploy/kubernetes.yaml
