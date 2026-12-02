@@ -2,3 +2,39 @@
 
 Cross-platform Python agent harness (Linux, macOS, Windows, and Kubernetes)
 built on `trussium-sdk` (`trussium-python`) and `trussium-mcp-sandbox`.
+
+## Features
+
+* **Local & Kubernetes Switching**: `--target local` defaults to `http://127.0.0.1:9000`
+  and `http://127.0.0.1:8080/v1/mcp`; `--target kubernetes` defaults to in-cluster
+  `trussium-system` services (overridable via `TRUSSIUM_URL` and `MCP_SANDBOX_URL`).
+* **Per-Step Cloud/Local Model Routing**: Set `--coding-model` (e.g., local Ollama/vLLM)
+  and `--vision-model` (e.g., Gemini or Claude) independently—when a `browser_screenshot`
+  returns an image, subsequent steps route to `vision_model`.
+* **Approval Policies**: `--approval prompt | auto | deny_side_effects` gates
+  side-effecting tools (`write_file`, `edit_file`, `run_command`, `browser_click`, `browser_type`).
+
+## Local Usage (Linux / macOS / Windows)
+
+```bash
+uv sync
+MCP_SANDBOX_TOKEN=dev-sandbox-token uv run trussium-agent run \
+  --target local \
+  --coding-model qwen2.5-coder \
+  --vision-model gemini-2.5-pro \
+  --goal "Open https://example.com and summarize the page."
+```
+
+## Kubernetes Usage
+
+See [deploy/kubernetes.yaml](deploy/kubernetes.yaml) for a non-root `Job` connecting
+to `trussium.trussium-system.svc.cluster.local:9000` and `trussium-mcp-sandbox`.
+
+## Development
+
+```bash
+uv sync
+uv run ruff check src tests
+uv run mypy src tests
+uv run pytest
+```

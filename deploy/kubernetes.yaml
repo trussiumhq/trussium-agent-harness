@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: trussium-agent-run
+  namespace: trussium-system
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: agent-harness
+          image: ghcr.io/trussiumhq/trussium-agent-harness:latest
+          args:
+            - run
+            - --target
+            - kubernetes
+            - --approval
+            - deny_side_effects
+            - --goal
+            - Inspect the workspace and report status.
+          env:
+            - name: TRUSSIUM_URL
+              value: http://trussium.trussium-system.svc.cluster.local:9000
+            - name: MCP_SANDBOX_URL
+              value: http://trussium-mcp-sandbox.trussium-system.svc.cluster.local:8080/v1/mcp
+            - name: MCP_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: trussium-mcp-sandbox
+                  key: token
+            - name: TRUSSIUM_CODING_MODEL
+              value: qwen2.5-coder
+            - name: TRUSSIUM_VISION_MODEL
+              value: gemini-2.5-pro
