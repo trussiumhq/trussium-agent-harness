@@ -39,6 +39,29 @@ macOS, grant Screen Recording and Accessibility permissions to the host server.
 See [deploy/kubernetes.yaml](deploy/kubernetes.yaml) for a non-root `Job` connecting
 to `trussium.trussium-system.svc.cluster.local:9000` and `trussium-mcp-sandbox`.
 
+## Local End-to-End Smoke Verification
+
+1. Start `trussium-mcp-sandbox` on port `8080`:
+
+   ```bash
+   WORKSPACE_ROOT=/tmp/trussium-smoke MCP_SANDBOX_TOKEN=smoke-token \
+     uv --directory ../trussium-mcp-sandbox run trussium-mcp-sandbox
+   ```
+
+2. Start `trussium` on port `9000` (`trussium serve`).
+3. Run the harness against both local services:
+
+   ```bash
+   TRUSSIUM_URL=http://127.0.0.1:9000 \
+   MCP_SANDBOX_URL=http://127.0.0.1:8080/v1/mcp \
+   MCP_SANDBOX_TOKEN=smoke-token \
+   uv run trussium-agent run --target local --approval prompt \
+     --goal "Write hello.txt and verify the workspace."
+   ```
+
+An automated localhost HTTP smoke test (`tests/test_e2e_smoke.py`) is also
+included in the test suite.
+
 ## Development
 
 ```bash
