@@ -12,7 +12,9 @@ built on `trussium-sdk` (`trussium-python`) and `trussium-mcp-sandbox`.
   and `--vision-model` (e.g., Gemini or Claude) independently—when a `browser_screenshot`
   returns an image, subsequent steps route to `vision_model`.
 * **Approval Policies**: `--approval prompt | auto | deny_side_effects` gates
-  side-effecting tools (`write_file`, `edit_file`, `run_command`, `browser_click`, `browser_type`).
+  side-effecting tools (`write_file`, `edit_file`, `run_command`, `browser_click`,
+  `browser_type`, `desktop_click`, `desktop_type`, `desktop_hotkey`,
+  `desktop_scroll`, `app_focus`).
 
 ## Local Usage (Linux / macOS / Windows)
 
@@ -24,6 +26,13 @@ MCP_SANDBOX_TOKEN=dev-sandbox-token uv run trussium-agent run \
   --vision-model gemini-2.5-pro \
   --goal "Open https://example.com and summarize the page."
 ```
+
+### Host-Native Desktop UI Mode (macOS / Linux / Windows)
+
+Start `trussium-mcp-sandbox` directly on the host (with `DESKTOP_BACKEND=macos`,
+`linux-x11`, `linux-wayland`, or `windows`) and run the harness with `--approval prompt`
+so native desktop clicks, keystrokes, and app launches require confirmation. On
+macOS, grant Screen Recording and Accessibility permissions to the host server.
 
 ## Kubernetes Usage
 

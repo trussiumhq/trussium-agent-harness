@@ -13,7 +13,18 @@ from trussium_sdk import TrussiumClient
 from trussium_agent_harness.config import HarnessConfig
 
 SIDE_EFFECT_TOOLS = frozenset(
-    {"write_file", "edit_file", "run_command", "browser_click", "browser_type"}
+    {
+        "write_file",
+        "edit_file",
+        "run_command",
+        "browser_click",
+        "browser_type",
+        "desktop_click",
+        "desktop_type",
+        "desktop_hotkey",
+        "desktop_scroll",
+        "app_focus",
+    }
 )
 
 
