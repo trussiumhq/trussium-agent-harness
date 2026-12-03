@@ -51,8 +51,9 @@ cd desktop && ../ui/node_modules/.bin/tauri build
 ```
 
 Built installers are written to `desktop/src-tauri/target/release/bundle/`. Tagged
-releases (`v*`) also build and attach `.dmg`, `.msi`, `.exe`, `.AppImage`, and
-`.deb` installers to GitHub Releases via
+releases (`v*`) also sync `desktop/src-tauri/tauri.conf.json` and `Cargo.toml`
+versions to the release tag and build/attach `.dmg`, `.msi`, `.exe`,
+`.AppImage`, and `.deb` installers to GitHub Releases via
 [release-desktop.yml](.github/workflows/release-desktop.yml).
 
 ### CLI Run

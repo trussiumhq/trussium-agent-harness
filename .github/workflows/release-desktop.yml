@@ -40,6 +40,30 @@ jobs:
         run: |
           npm --prefix ui ci
           npm --prefix ui run build
+      - name: Sync desktop version with release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+
+          raw = os.environ.get("RELEASE_TAG", "").lstrip("v")
+          if not re.match(r"^\d+\.\d+\.\d+", raw):
+              py = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+              m = re.search(r'^version\s*=\s*"([^"]+)"', py, re.M)
+              raw = m.group(1) if m else "0.1.0"
+          conf_path = pathlib.Path("desktop/src-tauri/tauri.conf.json")
+          conf = json.loads(conf_path.read_text(encoding="utf-8"))
+          conf["version"] = raw
+          conf_path.write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")
+
+          cargo_path = pathlib.Path("desktop/src-tauri/Cargo.toml")
+          cargo = cargo_path.read_text(encoding="utf-8")
+          cargo = re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{raw}"', cargo, count=1, flags=re.M)
+          cargo_path.write_text(cargo, encoding="utf-8")
+          print(f"Synced desktop version to {raw}")
+          PY
       - name: Build Tauri installers
         shell: bash
         env:
