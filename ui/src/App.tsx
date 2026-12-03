@@ -758,34 +758,83 @@ export function App() {
           </div>
         )}
 
-        <div style={cardStyle}>
+        <div style={{ ...cardStyle, borderRadius: 16, padding: "12px 14px" }}>
           <textarea
-            rows={3}
+            rows={2}
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
-            placeholder="Message Trussium Agent Harness (coding, browser, or subagent delegation)..."
-            style={inputStyle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void startRun();
+              }
+            }}
+            placeholder="Ask anything..."
+            style={{
+              width: "100%",
+              boxSizing: "border-box",
+              background: "transparent",
+              color: "#e2e8f0",
+              border: "none",
+              outline: "none",
+              resize: "none",
+              fontSize: 14,
+              fontFamily: "inherit",
+            }}
           />
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 10, flexWrap: "wrap" }}>
-            <select
-              aria-label="Model"
-              value={workspaceModel}
-              onChange={(e) => setWorkspaceModel(e.target.value)}
-              style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 12 }}
-            >
-              <option value="">
-                Default ({activeProject?.coding_model || settings?.coding_model || "auto"})
-              </option>
-              <option value="auto">Auto (role + fallback)</option>
-              {availableModels.map((m) => (
-                <option key={m} value={m}>
-                  {m}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 10, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <button
+                type="button"
+                title="New conversation"
+                onClick={() => void createSession()}
+                style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+              >
+                +
+              </button>
+              <button
+                type="button"
+                title="Capture browser screenshot"
+                onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })}
+                style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+              >
+                ⌖
+              </button>
+              <span title={`Approval mode: ${settings?.approval_mode || "prompt"}`} style={{ fontSize: 11, color: "#94a3b8", padding: "2px 7px", borderRadius: 999, border: "1px solid #334155", background: "#0f172a" }}>
+                🛡 {settings?.approval_mode || "prompt"}
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <select
+                aria-label="Model"
+                value={workspaceModel}
+                onChange={(e) => setWorkspaceModel(e.target.value)}
+                style={{ background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
+              >
+                <option value="" style={{ background: "#0f172a" }}>
+                  {activeProject?.coding_model || settings?.coding_model || "auto"} (default)
                 </option>
-              ))}
-            </select>
-            <button onClick={() => void startRun()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
-              Run Agent
-            </button>
+                <option value="auto" style={{ background: "#0f172a" }}>Auto (role + fallback)</option>
+                {availableModels.map((m) => (
+                  <option key={m} value={m} style={{ background: "#0f172a" }}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="Run Agent"
+                title="Send"
+                onClick={() => void startRun()}
+                style={{ width: 32, height: 32, borderRadius: 999, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+              >
+                ↑
+              </button>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 14, alignItems: "center", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
+            <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
+            <span>💻 {activeProject ? activeProject.target : "local"}</span>
           </div>
         </div>
       </main>
