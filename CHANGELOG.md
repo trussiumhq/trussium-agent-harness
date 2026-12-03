@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.12.1 (2026-12-03)
+
+### Bug Fixes
+
+- **ui**: Place right browser toggle at top-right of right pane
+  ([#46](https://github.com/trussiumhq/trussium-agent-harness/pull/46),
+  [`0bb8167`](https://github.com/trussiumhq/trussium-agent-harness/commit/0bb8167301633973b38bf0a70cf6db824d03f0a4))
+
+- **ui**: Position sidebar toggle buttons at top-left and top-right
+  ([#46](https://github.com/trussiumhq/trussium-agent-harness/pull/46),
+  [`0bb8167`](https://github.com/trussiumhq/trussium-agent-harness/commit/0bb8167301633973b38bf0a70cf6db824d03f0a4))
+
+
 ## v0.12.0 (2026-12-03)
 
 ### Features
