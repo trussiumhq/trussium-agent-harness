@@ -193,3 +193,110 @@ def test_harness_gates_desktop_and_app_focus_side_effects() -> None:
     }.issubset(SIDE_EFFECT_TOOLS)
     assert "desktop_screenshot" not in SIDE_EFFECT_TOOLS
     assert "app_list_windows" not in SIDE_EFFECT_TOOLS
+
+
+def test_harness_injects_default_system_prompt_and_emits_tool_output() -> None:
+    from trussium_agent_harness.loop import DEFAULT_SYSTEM_PROMPT
+
+    captured_requests: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
+
+    def trussium_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        captured_requests.append(body)
+        if len(captured_requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "c1",
+                    "provider": "ollama",
+                    "model": body["model"],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "id": "call-1",
+                                        "name": "run_command",
+                                        "arguments": {"command": "python3 -c 'print(42)'"},
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_call",
+                        }
+                    ],
+                    "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "c2",
+                "provider": "ollama",
+                "model": body["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "Output: 42"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+            },
+        )
+
+    def sandbox_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content.decode("utf-8"))
+        if payload["method"] == "tools/list":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "tools": [{"name": "run_command", "inputSchema": {"type": "object"}}]
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {"structuredContent": {"exit_code": 0, "stdout": "42\n"}},
+            },
+        )
+
+    cfg = HarnessConfig.from_env(target="local", approval_mode="auto")
+    harness = AgentHarness(
+        cfg,
+        trussium_client=TrussiumClient(
+            cfg.trussium_url,
+            http_client=httpx.Client(
+                base_url=cfg.trussium_url,
+                transport=httpx.MockTransport(trussium_handler),
+            ),
+        ),
+        sandbox_client=MCPSandboxClient(
+            cfg.mcp_sandbox_url,
+            cfg.mcp_sandbox_token,
+            http_client=httpx.Client(transport=httpx.MockTransport(sandbox_handler)),
+        ),
+        on_event=events.append,
+    )
+    try:
+        res = harness.run("print 42 using python")
+    finally:
+        harness.close()
+
+    assert res.status == "completed"
+    assert captured_requests[0]["messages"][0] == {
+        "role": "system",
+        "content": DEFAULT_SYSTEM_PROMPT,
+    }
+    tool_events = [ev for ev in events if ev["type"] == "tool_executed"]
+    assert len(tool_events) == 1
+    assert tool_events[0]["arguments"] == {"command": "python3 -c 'print(42)'"}
+    assert "42" in tool_events[0]["output"]
