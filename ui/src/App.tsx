@@ -71,8 +71,10 @@ export function App() {
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
+  const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -167,6 +169,12 @@ export function App() {
         if (ev.image_data && ev.image_media_type) {
           setPreviewSrc(`data:${ev.image_media_type};base64,${ev.image_data}`);
         }
+      } else if (ev.type === "paused") {
+        setIsPaused(true);
+        setRunStatus("Paused (Human Takeover)");
+      } else if (ev.type === "resumed") {
+        setIsPaused(false);
+        setRunStatus("Running...");
       } else if (ev.type === "completed") {
         setRunStatus("Completed");
       } else if (ev.type === "error") {
@@ -176,6 +184,7 @@ export function App() {
     es.addEventListener("done", () => {
       es.close();
       setPendingApproval(null);
+      setIsPaused(false);
       setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
     });
   }
@@ -189,6 +198,28 @@ export function App() {
     });
     setPendingApproval(null);
     setRunStatus("Running...");
+  }
+
+  async function toggleTakeover() {
+    if (!runId) return;
+    const action = isPaused ? "resume" : "pause";
+    const res = await fetch(`${API_BASE}/api/runs/${runId}/${action}`, { method: "POST" });
+    if (res.ok) {
+      setIsPaused(!isPaused);
+      setRunStatus(isPaused ? "Running..." : "Paused (Human Takeover)");
+    }
+  }
+
+  function handleViewportClick(e: React.MouseEvent<HTMLImageElement>) {
+    if (browserLoading) return;
+    const img = e.currentTarget;
+    const rect = img.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const scaleX = (img.naturalWidth || rect.width) / rect.width;
+    const scaleY = (img.naturalHeight || rect.height) / rect.height;
+    const x = Math.max(0, Math.round((e.clientX - rect.left) * scaleX));
+    const y = Math.max(0, Math.round((e.clientY - rect.top) * scaleY));
+    void callBrowserApi("/api/browser/click", { x, y });
   }
 
   async function callBrowserApi(path: string, body?: Record<string, unknown>) {
@@ -325,9 +356,42 @@ export function App() {
           </div>
 
           <div style={cardStyle}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
               <strong>Internal Browser</strong>
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
+                  <button
+                    onClick={() => void toggleTakeover()}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: isPaused ? "#16a34a" : "#d97706",
+                      color: "#fff",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      fontSize: 12,
+                    }}
+                  >
+                    {isPaused ? "Resume Agent" : "Take Control"}
+                  </button>
+                )}
+                <button
+                  disabled={browserLoading}
+                  onClick={() => void callBrowserApi("/api/browser/back")}
+                  title="Back"
+                  style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
+                >
+                  ←
+                </button>
+                <button
+                  disabled={browserLoading}
+                  onClick={() => void callBrowserApi("/api/browser/forward")}
+                  title="Forward"
+                  style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
+                >
+                  →
+                </button>
                 <button
                   disabled={browserLoading}
                   onClick={() => void callBrowserApi("/api/browser/scroll", { delta_x: 0, delta_y: -450 })}
@@ -378,7 +442,62 @@ export function App() {
             </form>
             {browserError && <div style={{ fontSize: 12, color: "#f87171", marginBottom: 8 }}>{browserError}</div>}
             {previewSrc ? (
-              <img src={previewSrc} alt="Internal browser viewport" style={{ width: "100%", borderRadius: 8, border: "1px solid #334155" }} />
+              <>
+                <img
+                  src={previewSrc}
+                  alt="Internal browser viewport"
+                  onClick={handleViewportClick}
+                  title="Click anywhere on the viewport to interact"
+                  style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: browserLoading ? "wait" : "crosshair" }}
+                />
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (browserTypeText) {
+                      const text = browserTypeText;
+                      setBrowserTypeText("");
+                      void callBrowserApi("/api/browser/type", { text, submit: true });
+                    }
+                  }}
+                  style={{ display: "flex", gap: 6, marginTop: 8 }}
+                >
+                  <input
+                    value={browserTypeText}
+                    onChange={(e) => setBrowserTypeText(e.target.value)}
+                    placeholder="Type into focused element (Enter submits)…"
+                    style={{ ...inputStyle, padding: "6px 10px", fontSize: 12 }}
+                  />
+                  <button
+                    type="button"
+                    disabled={browserLoading || !browserTypeText}
+                    onClick={() => {
+                      const text = browserTypeText;
+                      setBrowserTypeText("");
+                      void callBrowserApi("/api/browser/type", { text, submit: false });
+                    }}
+                    style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}
+                  >
+                    Type
+                  </button>
+                  <button
+                    type="button"
+                    disabled={browserLoading}
+                    onClick={() => void callBrowserApi("/api/browser/type", { key: "Enter" })}
+                    style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}
+                  >
+                    ↵
+                  </button>
+                  <button
+                    type="button"
+                    disabled={browserLoading}
+                    onClick={() => void callBrowserApi("/api/browser/type", { key: "Backspace" })}
+                    title="Backspace"
+                    style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}
+                  >
+                    ⌫
+                  </button>
+                </form>
+              </>
             ) : (
               <div style={{ fontSize: 12, color: "#94a3b8" }}>Enter a URL above and click Go, or run a browser/desktop goal to view the live viewport.</div>
             )}

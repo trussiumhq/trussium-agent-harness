@@ -57,6 +57,17 @@ class BrowserScreenshotRequest(BaseModel):
     full_page: bool = False
 
 
+class BrowserClickRequest(BaseModel):
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+
+
+class BrowserTypeRequest(BaseModel):
+    text: str = Field(default="", max_length=4000)
+    key: str | None = Field(default=None, max_length=64)
+    submit: bool = False
+
+
 @dataclass
 class _ActiveRun:
     events: queue.Queue[dict[str, Any] | None] = field(default_factory=queue.Queue)
@@ -64,7 +75,25 @@ class _ActiveRun:
     approval_event: threading.Event = field(default_factory=threading.Event)
     approval_decision: bool = False
     pending_approval: bool = False
+    resume_event: threading.Event = field(default_factory=threading.Event)
+    paused: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __post_init__(self) -> None:
+        self.resume_event.set()
+
+    def pause(self) -> None:
+        with self.lock:
+            self.paused = True
+            self.resume_event.clear()
+
+    def resume(self) -> None:
+        with self.lock:
+            self.paused = False
+            self.resume_event.set()
+
+    def wait_if_paused(self) -> None:
+        self.resume_event.wait(timeout=300.0)
 
     def push(self, event: dict[str, Any] | None) -> None:
         if event is not None:
@@ -206,6 +235,7 @@ def create_app(
             harness: AgentHarness | None = None
             try:
                 harness = factory(config, prompt_fn, run_state.push)
+                harness.set_pause_hook(run_state.wait_if_paused)
                 result = harness.run(payload.goal)
                 active_store.finish_run(
                     record.id,
@@ -241,6 +271,26 @@ def create_app(
             run_state.approval_decision = payload.approved
             run_state.approval_event.set()
         return {"approved": payload.approved}
+
+    @app.post("/api/runs/{run_id}/pause")
+    async def pause_run(run_id: str) -> dict[str, bool]:
+        with runs_lock:
+            run_state = active_runs.get(run_id)
+        if run_state is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        run_state.pause()
+        run_state.push({"type": "paused", "run_id": run_id})
+        return {"paused": True}
+
+    @app.post("/api/runs/{run_id}/resume")
+    async def resume_run(run_id: str) -> dict[str, bool]:
+        with runs_lock:
+            run_state = active_runs.get(run_id)
+        if run_state is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        run_state.resume()
+        run_state.push({"type": "resumed", "run_id": run_id})
+        return {"paused": False}
 
     @app.get("/api/runs/{run_id}/events")
     async def stream_run_events(run_id: str) -> StreamingResponse:
@@ -324,6 +374,31 @@ def create_app(
             _run_browser_action,
             ("browser_scroll", {"delta_x": payload.delta_x, "delta_y": payload.delta_y}),
         )
+
+    @app.post("/api/browser/click")
+    async def browser_click(payload: BrowserClickRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_browser_action,
+            ("browser_click_at", {"x": payload.x, "y": payload.y}),
+        )
+
+    @app.post("/api/browser/type")
+    async def browser_type(payload: BrowserTypeRequest) -> dict[str, Any]:
+        if payload.key and not payload.text:
+            action: tuple[str, Mapping[str, Any]] = ("browser_press_key", {"key": payload.key})
+        elif payload.text:
+            action = ("browser_type_text", {"text": payload.text, "submit": payload.submit})
+        else:
+            raise HTTPException(status_code=422, detail="text_or_key_required")
+        return await asyncio.to_thread(_run_browser_action, action)
+
+    @app.post("/api/browser/back")
+    async def browser_back() -> dict[str, Any]:
+        return await asyncio.to_thread(_run_browser_action, ("browser_back", {}))
+
+    @app.post("/api/browser/forward")
+    async def browser_forward() -> dict[str, Any]:
+        return await asyncio.to_thread(_run_browser_action, ("browser_forward", {}))
 
     assets_dir = ui_dir / "assets"
     if assets_dir.is_dir():

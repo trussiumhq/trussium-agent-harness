@@ -187,12 +187,49 @@ def test_internal_browser_endpoints(tmp_path: Path) -> None:
         assert shot.status_code == 200
         assert shot.json()["url"] == "https://example.com/"
 
+        click = client.post("/api/browser/click", json={"x": 150, "y": 300})
+        assert click.status_code == 200
+
+        typed = client.post("/api/browser/type", json={"text": "hello", "submit": True})
+        assert typed.status_code == 200
+
+        keyed = client.post("/api/browser/type", json={"key": "Enter"})
+        assert keyed.status_code == 200
+
+        back = client.post("/api/browser/back")
+        assert back.status_code == 200
+
+        fwd = client.post("/api/browser/forward")
+        assert fwd.status_code == 200
+
     assert [c[0] for c in calls] == [
         "browser_navigate",
         "browser_screenshot",
         "browser_scroll",
         "browser_screenshot",
         "browser_screenshot",
+        "browser_click_at",
+        "browser_screenshot",
+        "browser_type_text",
+        "browser_screenshot",
+        "browser_press_key",
+        "browser_screenshot",
+        "browser_back",
+        "browser_screenshot",
+        "browser_forward",
+        "browser_screenshot",
     ]
     assert calls[0][1] == {"url": "https://example.com"}
+    assert calls[5][1] == {"x": 150, "y": 300}
+    assert calls[7][1] == {"text": "hello", "submit": True}
+    assert calls[9][1] == {"key": "Enter"}
+    store.close()
+
+
+def test_run_pause_and_resume_endpoints(tmp_path: Path) -> None:
+    store = HarnessStore(tmp_path / "harness.db")
+    app = create_app(store=store)
+    with TestClient(app) as client:
+        assert client.post("/api/runs/missing/pause").status_code == 404
+        assert client.post("/api/runs/missing/resume").status_code == 404
     store.close()
