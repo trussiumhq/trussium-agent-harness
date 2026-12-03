@@ -106,7 +106,7 @@ def test_auto_mode_picks_coding_vs_browser_models() -> None:
     coding_events: list[dict[str, Any]] = []
     AgentHarness(
         cfg,
-        trussium_client=coding_client,  # type: ignore[arg-type]
+        trussium_client=coding_client,
         sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
         on_event=coding_events.append,
     ).run("Inspect README.md")
@@ -118,7 +118,7 @@ def test_auto_mode_picks_coding_vs_browser_models() -> None:
     browser_events: list[dict[str, Any]] = []
     AgentHarness(
         cfg,
-        trussium_client=browser_client,  # type: ignore[arg-type]
+        trussium_client=browser_client,
         sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
         on_event=browser_events.append,
     ).run("Open https://example.com in the browser")
@@ -140,7 +140,7 @@ def test_fallback_model_on_provider_error_and_invalid_tool_json() -> None:
     events: list[dict[str, Any]] = []
     res = AgentHarness(
         cfg,
-        trussium_client=_FailingPrimaryTrussium(),  # type: ignore[arg-type]
+        trussium_client=_FailingPrimaryTrussium(),
         sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
         on_event=events.append,
     ).run("Fix bug")
@@ -165,7 +165,7 @@ def test_fallback_model_on_provider_error_and_invalid_tool_json() -> None:
     fmt_events: list[dict[str, Any]] = []
     res_fmt = AgentHarness(
         cfg_fmt,
-        trussium_client=_InvalidFormatPrimaryTrussium(),  # type: ignore[arg-type]
+        trussium_client=_InvalidFormatPrimaryTrussium(),
         sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
         on_event=fmt_events.append,
     ).run("Read file")
