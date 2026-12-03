@@ -102,6 +102,7 @@ class AgentHarness:
         trussium_client: TrussiumClient | None = None,
         sandbox_client: MCPSandboxClient | None = None,
         approval_prompt: Callable[[str, Mapping[str, Any]], bool] | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._config = config
         if trussium_client is not None:
@@ -126,6 +127,11 @@ class AgentHarness:
         )
         self._owns_sandbox = sandbox_client is None
         self._approval_prompt = approval_prompt or self._default_prompt
+        self._on_event = on_event
+
+    def _emit(self, event: dict[str, Any]) -> None:
+        if self._on_event is not None:
+            self._on_event(event)
 
     def close(self) -> None:
         if self._owns_trussium:
@@ -143,6 +149,7 @@ class AgentHarness:
         has_vision_context = False
         for step in range(1, self._config.max_steps + 1):
             model = self._config.vision_model if has_vision_context else self._config.coding_model
+            self._emit({"type": "step_started", "step": step, "model": model})
             completion = self._trussium.complete(
                 {
                     "model": model,
@@ -156,10 +163,12 @@ class AgentHarness:
 
             tool_calls = assistant_msg.get("tool_calls") or []
             if not tool_calls:
+                answer = str(assistant_msg.get("content") or "")
+                self._emit({"type": "completed", "step": step, "final_answer": answer})
                 return AgentRunResult(
                     status="completed",
                     steps=step,
-                    final_answer=str(assistant_msg.get("content") or ""),
+                    final_answer=answer,
                 )
 
             for call in tool_calls:
@@ -168,6 +177,7 @@ class AgentHarness:
                 arguments = call.get("arguments") or {}
 
                 if not self._is_approved(tool_name, arguments):
+                    self._emit({"type": "tool_denied", "step": step, "tool": tool_name})
                     messages.append(
                         {
                             "role": "tool",
@@ -182,6 +192,17 @@ class AgentHarness:
                 tool_content, saw_image = self._format_tool_content(structured)
                 if saw_image:
                     has_vision_context = True
+                event_payload: dict[str, Any] = {
+                    "type": "tool_executed",
+                    "step": step,
+                    "tool": tool_name,
+                    "model": model,
+                    "saw_image": saw_image,
+                }
+                if saw_image and isinstance(structured, Mapping):
+                    event_payload["image_data"] = structured.get("data")
+                    event_payload["image_media_type"] = structured.get("media_type")
+                self._emit(event_payload)
                 messages.append(
                     {
                         "role": "tool",
@@ -190,6 +211,7 @@ class AgentHarness:
                     }
                 )
 
+        self._emit({"type": "max_steps_reached", "step": self._config.max_steps})
         return AgentRunResult(
             status="max_steps_reached",
             steps=self._config.max_steps,
