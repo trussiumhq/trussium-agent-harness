@@ -2,6 +2,23 @@
 
 <!-- version list -->
 
+## v0.11.0 (2026-12-03)
+
+### Features
+
+- **sessions**: Add persistent conversation sessions and multi-subagent delegation
+  ([#42](https://github.com/trussiumhq/trussium-agent-harness/pull/42),
+  [`6215e9f`](https://github.com/trussiumhq/trussium-agent-harness/commit/6215e9f50230f45e8c53af50e4c195a67750ccb4))
+
+- **ui**: Add 3-column sidebar layout and compact chat dropdowns
+  ([#42](https://github.com/trussiumhq/trussium-agent-harness/pull/42),
+  [`6215e9f`](https://github.com/trussiumhq/trussium-agent-harness/commit/6215e9f50230f45e8c53af50e4c195a67750ccb4))
+
+- **ui**: Match 3-pane sidebar + chat + right browser layout
+  ([#42](https://github.com/trussiumhq/trussium-agent-harness/pull/42),
+  [`6215e9f`](https://github.com/trussiumhq/trussium-agent-harness/commit/6215e9f50230f45e8c53af50e4c195a67750ccb4))
+
+
 ## v0.10.2 (2026-12-03)
 
 ### Bug Fixes
