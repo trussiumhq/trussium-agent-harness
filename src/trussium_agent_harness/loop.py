@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -142,18 +143,21 @@ class AgentHarness:
         if trussium_client is not None:
             self._trussium = trussium_client
             self._owns_trussium = False
-        elif config.trussium_api_key:
+        else:
+            timeout_seconds = float(os.environ.get("TRUSSIUM_TIMEOUT_SECONDS", "180.0"))
+            headers = (
+                {"Authorization": f"Bearer {config.trussium_api_key}"}
+                if config.trussium_api_key
+                else {}
+            )
             self._trussium = TrussiumClient(
                 config.trussium_url,
                 http_client=httpx.Client(
                     base_url=config.trussium_url.rstrip("/"),
-                    headers={"Authorization": f"Bearer {config.trussium_api_key}"},
-                    timeout=30.0,
+                    headers=headers,
+                    timeout=timeout_seconds,
                 ),
             )
-            self._owns_trussium = True
-        else:
-            self._trussium = TrussiumClient(config.trussium_url)
             self._owns_trussium = True
         self._sandbox = sandbox_client or MCPSandboxClient(
             config.mcp_sandbox_url,
