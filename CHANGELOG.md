@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.4.0 (2026-12-03)
+
+### Features
+
+- **harness**: Add default execution system prompt and tool timeline output
+  ([#18](https://github.com/trussiumhq/trussium-agent-harness/pull/18),
+  [`89e92f0`](https://github.com/trussiumhq/trussium-agent-harness/commit/89e92f03e84d305f1a3de72eba5a12a66f5465b7))
+
+
 ## v0.3.0 (2026-12-03)
 
 ### Features
