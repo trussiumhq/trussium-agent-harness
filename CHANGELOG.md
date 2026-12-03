@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.2 (2026-12-03)
+
+### Bug Fixes
+
+- **ci**: Build universal macOS DMG and normalize spaces in SHA256SUMS
+  ([#40](https://github.com/trussiumhq/trussium-agent-harness/pull/40),
+  [`06f283a`](https://github.com/trussiumhq/trussium-agent-harness/commit/06f283a1e176ffe3c6066b89b038aec870c9f368))
+
+
 ## v0.10.1 (2026-12-03)
 
 ### Bug Fixes
