@@ -272,12 +272,22 @@ def create_app(
             if action is not None:
                 res = client.call_tool(action[0], action[1])
                 structured = res.get("structuredContent")
+                if res.get("isError") or (
+                    isinstance(structured, Mapping) and structured.get("error")
+                ):
+                    err = (
+                        structured.get("error") if isinstance(structured, Mapping) else None
+                    ) or "browser_action_failed"
+                    raise HTTPException(status_code=502, detail=str(err))
                 if isinstance(structured, Mapping) and isinstance(structured.get("url"), str):
                     url = structured["url"]
             shot = client.call_tool("browser_screenshot", {"full_page": full_page})
             shot_data = shot.get("structuredContent")
-            if not isinstance(shot_data, Mapping):
-                raise HTTPException(status_code=502, detail="invalid_browser_screenshot")
+            if shot.get("isError") or not isinstance(shot_data, Mapping) or shot_data.get("error"):
+                err = (
+                    shot_data.get("error") if isinstance(shot_data, Mapping) else None
+                ) or "invalid_browser_screenshot"
+                raise HTTPException(status_code=502, detail=str(err))
             return {
                 "url": str(shot_data.get("url") or url),
                 "image_data": shot_data.get("data"),
