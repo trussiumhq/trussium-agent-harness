@@ -33,6 +33,7 @@ interface RunEvent {
   model?: string;
   tool?: string;
   arguments?: Record<string, unknown>;
+  output?: string;
   final_answer?: string;
   image_data?: string;
   image_media_type?: string;
@@ -272,7 +273,13 @@ export function App() {
                   {events.map((ev, i) => (
                     <div key={i} style={{ padding: 10, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
                       <strong>{ev.type}</strong> {ev.step ? `· step ${ev.step}` : ""} {ev.model ? `· ${ev.model}` : ""} {ev.tool ? `· ${ev.tool}` : ""}
-                      {ev.final_answer && <div style={{ marginTop: 4, color: "#cbd5e1" }}>{ev.final_answer}</div>}
+                      {ev.arguments && Object.keys(ev.arguments).length > 0 && (
+                        <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#93c5fd", overflowX: "auto", fontSize: 11 }}>{JSON.stringify(ev.arguments)}</pre>
+                      )}
+                      {ev.output && (
+                        <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#a7f3d0", overflowX: "auto", whiteSpace: "pre-wrap", fontSize: 11 }}>{ev.output}</pre>
+                      )}
+                      {ev.final_answer && <div style={{ marginTop: 6, color: "#cbd5e1", whiteSpace: "pre-wrap" }}>{ev.final_answer}</div>}
                       {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
                     </div>
                   ))}

@@ -27,6 +27,14 @@ SIDE_EFFECT_TOOLS = frozenset(
     }
 )
 
+DEFAULT_SYSTEM_PROMPT = (
+    "You are Trussium Agent Harness, an autonomous coding and computer-use execution agent. "
+    "You have workspace, shell, browser, and desktop tools provided via the tool definitions "
+    "(such as `run_command`, `write_file`, `read_file`, `edit_file`, `search_files`). "
+    "Always use your real tools to run code, verify outputs, and inspect files rather than "
+    "inventing non-existent tools or replying with unexecuted code snippets."
+)
+
 
 @dataclass(frozen=True)
 class AgentRunResult:
@@ -142,8 +150,9 @@ class AgentHarness:
     def run(self, goal: str, *, system_prompt: str | None = None) -> AgentRunResult:
         tools = self._sandbox.list_tools()
         messages: list[dict[str, Any]] = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
+        effective_system = DEFAULT_SYSTEM_PROMPT if system_prompt is None else system_prompt
+        if effective_system:
+            messages.append({"role": "system", "content": effective_system})
         messages.append({"role": "user", "content": goal})
 
         has_vision_context = False
@@ -197,8 +206,11 @@ class AgentHarness:
                     "step": step,
                     "tool": tool_name,
                     "model": model,
+                    "arguments": dict(arguments),
                     "saw_image": saw_image,
                 }
+                if not saw_image and isinstance(tool_content, str):
+                    event_payload["output"] = tool_content[:800]
                 if saw_image and isinstance(structured, Mapping):
                     event_payload["image_data"] = structured.get("data")
                     event_payload["image_media_type"] = structured.get("media_type")
