@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.8.1 (2026-12-03)
+
+### Bug Fixes
+
+- **harness**: Increase TrussiumClient HTTP timeout for local vision models
+  ([#28](https://github.com/trussiumhq/trussium-agent-harness/pull/28),
+  [`5721c08`](https://github.com/trussiumhq/trussium-agent-harness/commit/5721c0875f92f7fe4f3fb59029aee5521b327c54))
+
+
 ## v0.8.0 (2026-12-03)
 
 ### Features
