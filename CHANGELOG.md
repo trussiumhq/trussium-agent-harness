@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.14.0 (2026-12-03)
+
+### Features
+
+- **sessions**: Add session search/filter, inline rename, and transcript export
+  ([#52](https://github.com/trussiumhq/trussium-agent-harness/pull/52),
+  [`6fd4a2e`](https://github.com/trussiumhq/trussium-agent-harness/commit/6fd4a2eaea5e6ea3378a574112f2641aed34a1b5))
+
+
 ## v0.13.0 (2026-12-03)
 
 ### Bug Fixes
