@@ -32,7 +32,9 @@ Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
 `vision_model`, `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
 and use the interactive **Internal Browser** panel (click-on-viewport, typing,
 Back/Forward, **Live: On/Off** WebSocket CDP screencast stream, and **Take
-Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`.
+Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`, with
+per-agent model attribution (`Coding Agent`, `Vision Agent`, `Browser Agent`)
+and automatic model discovery (`GET /api/models`).
 
 ### Native Desktop App (Tauri v2: `.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`)
 
