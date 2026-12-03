@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.5.0 (2026-12-03)
+
+### Features
+
+- **harness**: Scope tools by goal mode and refine execution prompt
+  ([#20](https://github.com/trussiumhq/trussium-agent-harness/pull/20),
+  [`1997508`](https://github.com/trussiumhq/trussium-agent-harness/commit/1997508df3bb7804049a17d3b36bab2d2ae8772d))
+
+
 ## v0.4.0 (2026-12-03)
 
 ### Features
