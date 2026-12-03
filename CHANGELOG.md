@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.12.0 (2026-12-03)
+
+### Features
+
+- **ui**: Add sidebar toggle buttons to collapse left and right panes
+  ([#44](https://github.com/trussiumhq/trussium-agent-harness/pull/44),
+  [`a89fabd`](https://github.com/trussiumhq/trussium-agent-harness/commit/a89fabd140f1b807b09659d95c964ddc98fb4473))
+
+
 ## v0.11.0 (2026-12-03)
 
 ### Features
