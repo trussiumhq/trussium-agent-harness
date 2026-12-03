@@ -53,8 +53,17 @@ cd desktop && ../ui/node_modules/.bin/tauri build
 Built installers are written to `desktop/src-tauri/target/release/bundle/`. Tagged
 releases (`v*`) also sync `desktop/src-tauri/tauri.conf.json` and `Cargo.toml`
 versions to the release tag and build/attach `.dmg`, `.msi`, `.exe`,
-`.AppImage`, and `.deb` installers to GitHub Releases via
+`.AppImage`, `.deb`, and `SHA256SUMS-*.txt` files to GitHub Releases via
 [release-desktop.yml](.github/workflows/release-desktop.yml).
+
+#### Optional Signing & Installer Verification
+
+* **macOS Notarization Secrets** (optional): `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`.
+* **Windows Code-Signing Secrets** (optional): `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD`.
+* **Verify Downloaded Installers**:
+  * **macOS**: `shasum -a 256 -c SHA256SUMS-macOS.txt` and `spctl --assess --type open --context context:primary-signature --verbose Trussium.Agent.Harness_*.dmg`
+  * **Windows (PowerShell)**: `Get-FileHash Trussium.Agent.Harness_* -Algorithm SHA256` and `Get-AuthenticodeSignature Trussium.Agent.Harness_*`
+  * **Linux**: `sha256sum -c SHA256SUMS-Linux.txt`
 
 ### CLI Run
 
