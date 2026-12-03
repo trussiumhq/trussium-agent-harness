@@ -74,6 +74,7 @@ export function App() {
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
+  const [liveStream, setLiveStream] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -84,6 +85,39 @@ export function App() {
   useEffect(() => {
     void refreshData();
   }, []);
+
+  useEffect(() => {
+    if (!liveStream) return;
+    const wsBase = API_BASE
+      ? API_BASE.replace(/^http/, "ws")
+      : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
+    const ws = new WebSocket(`${wsBase}/api/browser/stream`);
+    ws.onmessage = (event) => {
+      try {
+        const frame = JSON.parse(String(event.data)) as {
+          media_type?: string;
+          data?: string;
+          url?: string;
+        };
+        if (frame.url) {
+          setBrowserUrl(frame.url);
+        }
+        if (frame.media_type && frame.data) {
+          setPreviewSrc(`data:${frame.media_type};base64,${frame.data}`);
+          setBrowserError(null);
+        }
+      } catch {
+        // Ignore malformed frames
+      }
+    };
+    ws.onerror = () => {
+      setBrowserError("Live browser stream disconnected");
+      setLiveStream(false);
+    };
+    return () => {
+      ws.close();
+    };
+  }, [liveStream]);
 
   async function refreshData() {
     const [projRes, setRes] = await Promise.all([fetch(`${API_BASE}/api/projects`), fetch(`${API_BASE}/api/settings`)]);
@@ -414,6 +448,21 @@ export function App() {
                   style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
                 >
                   {browserLoading ? "Loading…" : "Refresh"}
+                </button>
+                <button
+                  onClick={() => setLiveStream((v) => !v)}
+                  style={{
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    border: "1px solid #475569",
+                    background: liveStream ? "#16a34a" : "#0f172a",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontSize: 12,
+                    fontWeight: liveStream ? 600 : 400,
+                  }}
+                >
+                  {liveStream ? "Live: On" : "Live: Off"}
                 </button>
               </div>
             </div>

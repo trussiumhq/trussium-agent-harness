@@ -31,8 +31,8 @@ Open `http://127.0.0.1:8787` to create projects linked to local folders or
 Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
 `vision_model`, `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
 and use the interactive **Internal Browser** panel (click-on-viewport, typing,
-Back/Forward, and **Take Control / Resume Agent** takeover) backed by
-`trussium-mcp-sandbox`.
+Back/Forward, **Live: On/Off** WebSocket CDP screencast stream, and **Take
+Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`.
 
 ### Native Desktop App (Tauri v2: `.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`)
 
@@ -48,7 +48,10 @@ cd desktop && ../ui/node_modules/.bin/tauri dev
 cd desktop && ../ui/node_modules/.bin/tauri build
 ```
 
-Built installers are written to `desktop/src-tauri/target/release/bundle/`.
+Built installers are written to `desktop/src-tauri/target/release/bundle/`. Tagged
+releases (`v*`) also build and attach `.dmg`, `.msi`, `.exe`, `.AppImage`, and
+`.deb` installers to GitHub Releases via
+[release-desktop.yml](.github/workflows/release-desktop.yml).
 
 ### CLI Run
 
