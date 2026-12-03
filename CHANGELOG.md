@@ -2,6 +2,43 @@
 
 <!-- version list -->
 
+## v0.10.0 (2026-12-03)
+
+### Bug Fixes
+
+- **models**: Prefer vision cloud models for browser/vision and walk fallback chain
+  ([#36](https://github.com/trussiumhq/trussium-agent-harness/pull/36),
+  [`b39d360`](https://github.com/trussiumhq/trussium-agent-harness/commit/b39d3603845419c4147fc572e47c9f8ea817fb1c))
+
+### Code Style
+
+- Format auto model switching files
+  ([#36](https://github.com/trussiumhq/trussium-agent-harness/pull/36),
+  [`b39d360`](https://github.com/trussiumhq/trussium-agent-harness/commit/b39d3603845419c4147fc572e47c9f8ea817fb1c))
+
+### Continuous Integration
+
+- **release**: Add optional macOS notarization, Windows signing, and checksums
+  ([#34](https://github.com/trussiumhq/trussium-agent-harness/pull/34),
+  [`321620a`](https://github.com/trussiumhq/trussium-agent-harness/commit/321620a0e241cb3ea1a9e5a9f939e0234efd44ca))
+
+- **release**: Sync desktop/src-tauri versions with release tag
+  ([#32](https://github.com/trussiumhq/trussium-agent-harness/pull/32),
+  [`937b43a`](https://github.com/trussiumhq/trussium-agent-harness/commit/937b43ace7206f12508e168df1879dbde588b3e4))
+
+### Features
+
+- **models**: Add auto model switching, automatic fallback, and UI model dropdowns
+  ([#36](https://github.com/trussiumhq/trussium-agent-harness/pull/36),
+  [`b39d360`](https://github.com/trussiumhq/trussium-agent-harness/commit/b39d3603845419c4147fc572e47c9f8ea817fb1c))
+
+### Testing
+
+- Fix mypy annotations in test_auto_model_switching
+  ([#36](https://github.com/trussiumhq/trussium-agent-harness/pull/36),
+  [`b39d360`](https://github.com/trussiumhq/trussium-agent-harness/commit/b39d3603845419c4147fc572e47c9f8ea817fb1c))
+
+
 ## v0.9.0 (2026-12-03)
 
 ### Bug Fixes
