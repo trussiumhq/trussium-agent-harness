@@ -11,9 +11,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlparse, urlunparse
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+import websockets
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -399,6 +401,44 @@ def create_app(
     @app.post("/api/browser/forward")
     async def browser_forward() -> dict[str, Any]:
         return await asyncio.to_thread(_run_browser_action, ("browser_forward", {}))
+
+    @app.websocket("/api/browser/stream")
+    async def browser_stream(websocket: WebSocket) -> None:
+        await websocket.accept()
+        settings = active_store.get_settings()
+        parsed = urlparse(settings.mcp_sandbox_url)
+        ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+        query = f"token={quote(settings.mcp_sandbox_token)}" if settings.mcp_sandbox_token else ""
+        ws_url = urlunparse((ws_scheme, parsed.netloc, "/v1/browser/stream", "", query, ""))
+        headers = (
+            {"Authorization": f"Bearer {settings.mcp_sandbox_token}"}
+            if settings.mcp_sandbox_token
+            else None
+        )
+        try:
+            async with websockets.connect(ws_url, additional_headers=headers) as upstream:
+                async for message in upstream:
+                    if isinstance(message, str):
+                        await websocket.send_text(message)
+                    else:
+                        await websocket.send_bytes(message)
+        except WebSocketDisconnect:
+            return
+        except (OSError, ValueError, websockets.WebSocketException):
+            # Fallback to periodic screenshots if the sandbox lacks /v1/browser/stream
+            try:
+                while True:
+                    frame = await asyncio.to_thread(_run_browser_action, None)
+                    await websocket.send_json(
+                        {
+                            "media_type": frame["image_media_type"],
+                            "data": frame["image_data"],
+                            "url": frame["url"],
+                        }
+                    )
+                    await asyncio.sleep(1.0)
+            except (WebSocketDisconnect, HTTPException):
+                return
 
     assets_dir = ui_dir / "assets"
     if assets_dir.is_dir():

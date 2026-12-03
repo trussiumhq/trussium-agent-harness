@@ -233,3 +233,48 @@ def test_run_pause_and_resume_endpoints(tmp_path: Path) -> None:
         assert client.post("/api/runs/missing/pause").status_code == 404
         assert client.post("/api/runs/missing/resume").status_code == 404
     store.close()
+
+
+def test_browser_stream_websocket_fallback(tmp_path: Path) -> None:
+    import httpx
+
+    from trussium_agent_harness.loop import MCPSandboxClient
+
+    def sandbox_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {
+                    "structuredContent": {
+                        "url": "https://example.com/",
+                        "data": "ZmFrZV9wbmc=",
+                        "media_type": "image/png",
+                    }
+                },
+            },
+        )
+
+    store = HarnessStore(tmp_path / "harness.db")
+    store.update_settings(
+        store.get_settings().model_copy(update={"mcp_sandbox_url": "http://127.0.0.1:1/v1/mcp"})
+    )
+    app = create_app(
+        store=store,
+        sandbox_factory=lambda url, token: MCPSandboxClient(
+            url,
+            token,
+            http_client=httpx.Client(transport=httpx.MockTransport(sandbox_handler)),
+        ),
+    )
+
+    with TestClient(app) as client, client.websocket_connect("/api/browser/stream") as ws:
+        frame = ws.receive_json()
+        assert frame == {
+            "media_type": "image/png",
+            "data": "ZmFrZV9wbmc=",
+            "url": "https://example.com/",
+        }
+    store.close()
