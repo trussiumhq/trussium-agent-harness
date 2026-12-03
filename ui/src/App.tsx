@@ -416,416 +416,418 @@ export function App() {
   const activeProject = projects.find((p) => p.id === activeProjectId);
 
   return (
-    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#0f172a", color: "#e2e8f0", minHeight: "100vh", padding: 16 }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 18 }}>Trussium Agent Harness</h1>
-          <div style={{ fontSize: 11, color: "#94a3b8" }}>
-            {isTauri ? "Desktop App" : "Web UI"} · {activeProject ? `Project: ${activeProject.name}` : "Default Workspace"}
-          </div>
+    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#0f172a", color: "#e2e8f0", minHeight: "100vh", display: "grid", gridTemplateColumns: "250px minmax(0, 1fr) 420px", gap: 12, padding: 12, boxSizing: "border-box" }}>
+      {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
+      <aside style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 12, height: "calc(100vh - 24px)", position: "sticky", top: 12, overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <strong style={{ fontSize: 14 }}>Trussium</strong>
+          <span style={{ fontSize: 11, color: "#94a3b8" }}>{isTauri ? "Desktop" : "Web"}</span>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span style={{ fontSize: 12, color: "#94a3b8" }}>Status: {runStatus}</span>
-          <button
-            type="button"
-            onClick={() => void createSession()}
-            style={{ padding: "6px 12px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
-          >
-            + New Conversation
-          </button>
-        </div>
-      </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "340px minmax(0, 1fr) 320px", gap: 14, alignItems: "start" }}>
-        {/* LEFT SIDEBAR: Internal Browser */}
-        <aside style={{ ...cardStyle, position: "sticky", top: 16 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
-            <strong>Internal Browser</strong>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
-                <button
-                  onClick={() => void toggleTakeover()}
-                  style={{
-                    padding: "4px 8px",
-                    borderRadius: 6,
-                    border: "1px solid #f59e0b",
-                    background: isPaused ? "#f59e0b" : "transparent",
-                    color: isPaused ? "#0f172a" : "#fbbf24",
-                    cursor: "pointer",
-                    fontSize: 11,
-                    fontWeight: 600,
-                  }}
-                >
-                  {isPaused ? "Resume" : "Take Control"}
-                </button>
-              )}
+        <button
+          type="button"
+          onClick={() => void createSession()}
+          style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600, textAlign: "left" }}
+        >
+          + New Conversation
+        </button>
+
+        <div style={{ display: "flex", gap: 6 }}>
+          {(["workspace", "projects", "settings"] as Tab[]).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              style={{
+                flex: 1,
+                padding: "5px 6px",
+                borderRadius: 6,
+                border: "1px solid #334155",
+                background: tab === t ? "#1d4ed8" : "#0f172a",
+                color: "#fff",
+                cursor: "pointer",
+                fontSize: 11,
+                textTransform: "capitalize",
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 4 }}>Conversations</div>
+          <select
+            aria-label="Session"
+            value={activeSessionId}
+            onChange={(e) => setActiveSessionId(e.target.value)}
+            style={{ ...inputStyle, fontSize: 12 }}
+          >
+            <option value="">One-off run (no session)</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>{s.title}</option>
+            ))}
+          </select>
+        </div>
+
+        {tab === "workspace" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 11, color: "#94a3b8" }}>Projects</div>
+            <button
+              type="button"
+              onClick={() => setActiveProjectId("")}
+              style={{
+                textAlign: "left",
+                padding: "6px 8px",
+                borderRadius: 6,
+                border: "1px solid #334155",
+                background: activeProjectId === "" ? "#1e293b" : "#0f172a",
+                color: "#e2e8f0",
+                cursor: "pointer",
+                fontSize: 12,
+              }}
+            >
+              Default workspace
+            </button>
+            {projects.map((p) => (
               <button
-                onClick={() => setLiveStream((v) => !v)}
+                key={p.id}
+                type="button"
+                onClick={() => setActiveProjectId(p.id)}
                 style={{
-                  padding: "4px 8px",
+                  textAlign: "left",
+                  padding: "6px 8px",
                   borderRadius: 6,
-                  border: "1px solid #475569",
-                  background: liveStream ? "#16a34a" : "#0f172a",
+                  border: `1px solid ${activeProjectId === p.id ? "#3b82f6" : "#334155"}`,
+                  background: activeProjectId === p.id ? "#1d4ed8" : "#0f172a",
                   color: "#fff",
                   cursor: "pointer",
-                  fontSize: 11,
+                  fontSize: 12,
                 }}
               >
-                {liveStream ? "Live: On" : "Live: Off"}
+                {p.name} <span style={{ fontSize: 10, opacity: 0.8 }}>({p.target})</span>
               </button>
-              <button onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
-                Refresh
-              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === "projects" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 12 }} />
+            <div style={{ display: "flex", gap: 6 }}>
+              <input placeholder="Folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 12 }} />
+              {isTauri && (
+                <button type="button" onClick={() => void browseFolder()} style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
+                  Browse…
+                </button>
+              )}
             </div>
-          </div>
-          <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
-            <input
-              value={browserUrl}
-              onChange={(e) => setBrowserUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void callBrowserApi("/api/browser/navigate", { url: browserUrl });
-              }}
-              placeholder="https://example.com"
-              style={{ ...inputStyle, flex: 1, fontSize: 12 }}
-            />
-            <button onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading} style={{ padding: "6px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12 }}>
-              Go
+            <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 12 }}>
+              <option value="local">Local Host</option>
+              <option value="kubernetes">Kubernetes</option>
+            </select>
+            <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
+              <option value="">Coding: Inherit Settings</option>
+              <option value="auto">Coding: auto</option>
+              {availableModels.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+            <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
+              <option value="">Vision: Inherit Settings</option>
+              <option value="auto">Vision: auto</option>
+              {availableModels.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+            <button onClick={() => void createProject()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+              Create &amp; Link
             </button>
-          </div>
-          {browserError && <div style={{ fontSize: 11, color: "#f87171", marginBottom: 6 }}>{browserError}</div>}
-          {previewSrc ? (
-            <div>
-              <img
-                src={previewSrc}
-                alt="Live agent viewport"
-                onClick={(e) => void handleViewportClick(e)}
-                title="Click anywhere on the viewport to click in the browser"
-                style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
-              />
-              <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-                <input
-                  value={browserTypeText}
-                  onChange={(e) => setBrowserTypeText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void callBrowserApi("/api/browser/type", { text: browserTypeText });
-                  }}
-                  placeholder="Type text..."
-                  style={{ ...inputStyle, flex: 1, fontSize: 12 }}
-                />
-                <button onClick={() => void callBrowserApi("/api/browser/type", { text: browserTypeText })} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}>
-                  Send
+            {projects.map((p) => (
+              <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 6, borderRadius: 6, background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}>
+                <span>{p.name}</span>
+                <button onClick={() => void deleteProject(p.id)} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: 10 }}>
+                  Delete
                 </button>
               </div>
-            </div>
-          ) : (
-            <div style={{ fontSize: 12, color: "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</div>
-          )}
-        </aside>
+            ))}
+          </div>
+        )}
 
-        {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
-        <main style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={cardStyle}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <strong>Conversation</strong>
-              {settings && (
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {[
-                    { role: "coding", label: "Coding", model: liveModels.coding || workspaceModel || activeProject?.coding_model || settings.coding_model },
-                    { role: "vision", label: "Vision", model: liveModels.vision || workspaceModel || activeProject?.vision_model || settings.vision_model },
-                    { role: "browser", label: "Browser", model: liveModels.browser || workspaceModel || activeProject?.coding_model || settings.coding_model },
-                  ].map((item) => {
-                    const isActive = activeAgent === item.role;
-                    return (
-                      <span
-                        key={item.role}
-                        style={{
-                          fontSize: 11,
-                          padding: "2px 7px",
-                          borderRadius: 999,
-                          border: `1px solid ${isActive ? "#3b82f6" : "#334155"}`,
-                          background: isActive ? "#1d4ed8" : "#0f172a",
-                          color: isActive ? "#fff" : "#cbd5e1",
-                        }}
-                      >
-                        <strong>{item.label}</strong>: <code>{item.model}</code>
-                      </span>
-                    );
-                  })}
-                  {Object.values(subagents).map((sub) => (
+        {tab === "settings" && settings && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <label style={{ fontSize: 11 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>
+              coding_model
+              <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
+                <option value="auto">auto (role + fallback)</option>
+                {Array.from(new Set([...availableModels, settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: 11 }}>
+              vision_model
+              <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
+                <option value="auto">auto (role + fallback)</option>
+                {Array.from(new Set([...availableModels, settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: 11 }}>
+              fallback_model
+              <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
+                <option value="">None (auto-pick next available)</option>
+                {Array.from(new Set([...availableModels, settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: 11 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
+            <button onClick={() => void saveSettings()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+              Save Settings
+            </button>
+            {savedNotice && <span style={{ fontSize: 11, color: "#4ade80" }}>Settings saved</span>}
+          </div>
+        )}
+      </aside>
+
+      {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
+      <main style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: "calc(100vh - 24px)" }}>
+        <div style={{ ...cardStyle, flex: 1 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
+            <div>
+              <strong>{activeProject ? activeProject.name : "Default Workspace"}</strong>
+              <span style={{ fontSize: 11, color: "#94a3b8", marginLeft: 8 }}>Status: {runStatus}</span>
+            </div>
+            {settings && (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {[
+                  { role: "coding", label: "Coding", model: liveModels.coding || workspaceModel || activeProject?.coding_model || settings.coding_model },
+                  { role: "vision", label: "Vision", model: liveModels.vision || workspaceModel || activeProject?.vision_model || settings.vision_model },
+                  { role: "browser", label: "Browser", model: liveModels.browser || workspaceModel || activeProject?.coding_model || settings.coding_model },
+                ].map((item) => {
+                  const isActive = activeAgent === item.role;
+                  return (
                     <span
-                      key={sub.id}
+                      key={item.role}
                       style={{
                         fontSize: 11,
                         padding: "2px 7px",
                         borderRadius: 999,
-                        border: `1px solid ${sub.status === "running" ? "#10b981" : "#475569"}`,
-                        background: sub.status === "running" ? "#065f46" : "#0f172a",
-                        color: "#e2e8f0",
+                        border: `1px solid ${isActive ? "#3b82f6" : "#334155"}`,
+                        background: isActive ? "#1d4ed8" : "#0f172a",
+                        color: isActive ? "#fff" : "#cbd5e1",
                       }}
                     >
-                      <strong>{sub.id}</strong> ({sub.role}): <code>{sub.model}</code>
+                      <strong>{item.label}</strong>: <code>{item.model}</code>
                     </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {sessionMessages.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
-                {sessionMessages.map((m) => (
-                  <details key={m.id} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
-                    <summary style={{ cursor: "pointer", fontWeight: 600, color: m.role === "user" ? "#93c5fd" : "#a7f3d0" }}>
-                      {m.role === "user" ? "User" : "Assistant"}: {m.content.slice(0, 90)}{m.content.length > 90 ? "…" : ""}
-                    </summary>
-                    <div style={{ marginTop: 6, whiteSpace: "pre-wrap", color: "#cbd5e1" }}>{m.content}</div>
-                  </details>
-                ))}
-              </div>
-            )}
-
-            {events.length === 0 && sessionMessages.length === 0 ? (
-              <div style={{ fontSize: 13, color: "#94a3b8" }}>Start a new conversation or enter a goal below.</div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {events.map((ev, i) => {
-                  const summaryTitle = `${ev.type}${ev.step ? ` · step ${ev.step}` : ""}${ev.tool ? ` · ${ev.tool}` : ""}${ev.final_answer ? ` — ${ev.final_answer.slice(0, 70)}${ev.final_answer.length > 70 ? "…" : ""}` : ""}`;
-                  const openByDefault = ev.type === "completed" || ev.type === "error" || ev.type === "model_switched";
-                  return (
-                    <details key={i} open={openByDefault} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
-                      <summary style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                        <span style={{ fontWeight: 600 }}>{summaryTitle}</span>
-                        {(ev.agent || ev.model || ev.subagent_id) && (
-                          <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 999, background: "#1e293b", border: "1px solid #475569", color: "#93c5fd" }}>
-                            {ev.subagent_id ? `${ev.subagent_id} · ` : ""}{ev.agent ? `${ev.agent} · ` : ""}{ev.model ?? ""}
-                          </span>
-                        )}
-                      </summary>
-                      {ev.arguments && Object.keys(ev.arguments).length > 0 && (
-                        <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#93c5fd", overflowX: "auto", fontSize: 11 }}>{JSON.stringify(ev.arguments)}</pre>
-                      )}
-                      {ev.output && (
-                        <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#a7f3d0", overflowX: "auto", whiteSpace: "pre-wrap", fontSize: 11 }}>{ev.output}</pre>
-                      )}
-                      {ev.from_model && ev.model && (
-                        <div style={{ marginTop: 4, color: "#fbbf24" }}>
-                          Switched <code>{ev.from_model}</code> → <code>{ev.model}</code>{ev.reason ? ` (${ev.reason})` : ""}
-                        </div>
-                      )}
-                      {ev.final_answer && <div style={{ marginTop: 6, color: "#cbd5e1", whiteSpace: "pre-wrap" }}>{ev.final_answer}</div>}
-                      {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
-                    </details>
                   );
                 })}
+                {Object.values(subagents).map((sub) => (
+                  <span
+                    key={sub.id}
+                    style={{
+                      fontSize: 11,
+                      padding: "2px 7px",
+                      borderRadius: 999,
+                      border: `1px solid ${sub.status === "running" ? "#10b981" : "#475569"}`,
+                      background: sub.status === "running" ? "#065f46" : "#0f172a",
+                      color: "#e2e8f0",
+                    }}
+                  >
+                    <strong>{sub.id}</strong> ({sub.role}): <code>{sub.model}</code>
+                  </span>
+                ))}
               </div>
             )}
           </div>
 
-          {pendingApproval && (
-            <div style={{ ...cardStyle, borderColor: "#f59e0b" }}>
-              <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
-              <div style={{ fontSize: 13, marginBottom: 10 }}>
-                Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button onClick={() => void resolveApproval(true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
-                  Approve
-                </button>
-                <button onClick={() => void resolveApproval(false)} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer" }}>
-                  Deny
-                </button>
-              </div>
+          {sessionMessages.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
+              {sessionMessages.map((m) => (
+                <details key={m.id} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
+                  <summary style={{ cursor: "pointer", fontWeight: 600, color: m.role === "user" ? "#93c5fd" : "#a7f3d0" }}>
+                    {m.role === "user" ? "User" : "Assistant"}: {m.content.slice(0, 90)}{m.content.length > 90 ? "…" : ""}
+                  </summary>
+                  <div style={{ marginTop: 6, whiteSpace: "pre-wrap", color: "#cbd5e1" }}>{m.content}</div>
+                </details>
+              ))}
             </div>
           )}
 
-          <div style={cardStyle}>
-            <textarea
-              rows={3}
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              placeholder="Message Trussium Agent Harness (coding, browser, or subagent delegation)..."
-              style={inputStyle}
-            />
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 10, flexWrap: "wrap" }}>
-              <select
-                aria-label="Model"
-                value={workspaceModel}
-                onChange={(e) => setWorkspaceModel(e.target.value)}
-                style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 12 }}
-              >
-                <option value="">
-                  Default ({activeProject?.coding_model || settings?.coding_model || "auto"})
-                </option>
-                <option value="auto">Auto (role + fallback)</option>
-                {availableModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <button onClick={() => void startRun()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
-                Run Agent
+          {events.length === 0 && sessionMessages.length === 0 ? (
+            <div style={{ fontSize: 13, color: "#94a3b8" }}>Start a new conversation or enter a goal below.</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {events.map((ev, i) => {
+                const summaryTitle = `${ev.type}${ev.step ? ` · step ${ev.step}` : ""}${ev.tool ? ` · ${ev.tool}` : ""}${ev.final_answer ? ` — ${ev.final_answer.slice(0, 70)}${ev.final_answer.length > 70 ? "…" : ""}` : ""}`;
+                const openByDefault = ev.type === "completed" || ev.type === "error" || ev.type === "model_switched";
+                return (
+                  <details key={i} open={openByDefault} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
+                    <summary style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <span style={{ fontWeight: 600 }}>{summaryTitle}</span>
+                      {(ev.agent || ev.model || ev.subagent_id) && (
+                        <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 999, background: "#1e293b", border: "1px solid #475569", color: "#93c5fd" }}>
+                          {ev.subagent_id ? `${ev.subagent_id} · ` : ""}{ev.agent ? `${ev.agent} · ` : ""}{ev.model ?? ""}
+                        </span>
+                      )}
+                    </summary>
+                    {ev.arguments && Object.keys(ev.arguments).length > 0 && (
+                      <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#93c5fd", overflowX: "auto", fontSize: 11 }}>{JSON.stringify(ev.arguments)}</pre>
+                    )}
+                    {ev.output && (
+                      <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#a7f3d0", overflowX: "auto", whiteSpace: "pre-wrap", fontSize: 11 }}>{ev.output}</pre>
+                    )}
+                    {ev.from_model && ev.model && (
+                      <div style={{ marginTop: 4, color: "#fbbf24" }}>
+                        Switched <code>{ev.from_model}</code> → <code>{ev.model}</code>{ev.reason ? ` (${ev.reason})` : ""}
+                      </div>
+                    )}
+                    {ev.final_answer && <div style={{ marginTop: 6, color: "#cbd5e1", whiteSpace: "pre-wrap" }}>{ev.final_answer}</div>}
+                    {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
+                  </details>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {pendingApproval && (
+          <div style={{ ...cardStyle, borderColor: "#f59e0b" }}>
+            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
+            <div style={{ fontSize: 13, marginBottom: 10 }}>
+              Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => void resolveApproval(true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
+                Approve
+              </button>
+              <button onClick={() => void resolveApproval(false)} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer" }}>
+                Deny
               </button>
             </div>
           </div>
-        </main>
+        )}
 
-        {/* RIGHT SIDEBAR: Conversations, Workspaces/Projects, Settings */}
-        <aside style={{ display: "flex", flexDirection: "column", gap: 12, position: "sticky", top: 16 }}>
-          <div style={cardStyle}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <strong>Conversations</strong>
-              <button
-                type="button"
-                onClick={() => void createSession()}
-                style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}
-              >
-                + New
-              </button>
-            </div>
+        <div style={cardStyle}>
+          <textarea
+            rows={3}
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            placeholder="Message Trussium Agent Harness (coding, browser, or subagent delegation)..."
+            style={inputStyle}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 10, flexWrap: "wrap" }}>
             <select
-              aria-label="Session"
-              value={activeSessionId}
-              onChange={(e) => setActiveSessionId(e.target.value)}
-              style={{ ...inputStyle, fontSize: 12 }}
+              aria-label="Model"
+              value={workspaceModel}
+              onChange={(e) => setWorkspaceModel(e.target.value)}
+              style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 12 }}
             >
-              <option value="">One-off run (no session)</option>
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>{s.title}</option>
+              <option value="">
+                Default ({activeProject?.coding_model || settings?.coding_model || "auto"})
+              </option>
+              <option value="auto">Auto (role + fallback)</option>
+              {availableModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
               ))}
             </select>
+            <button onClick={() => void startRun()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
+              Run Agent
+            </button>
           </div>
+        </div>
+      </main>
 
-          <div style={cardStyle}>
-            <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-              {(["workspace", "projects", "settings"] as Tab[]).map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  style={{
-                    flex: 1,
-                    padding: "5px 8px",
-                    borderRadius: 6,
-                    border: "1px solid #334155",
-                    background: tab === t ? "#2563eb" : "#0f172a",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 11,
-                    textTransform: "capitalize",
-                  }}
-                >
-                  {t}
-                </button>
-              ))}
+      {/* RIGHT PANE: Internal Browser */}
+      <aside style={{ ...cardStyle, position: "sticky", top: 12, height: "calc(100vh - 24px)", overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
+          <strong>Internal Browser</strong>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
+              <button
+                onClick={() => void toggleTakeover()}
+                style={{
+                  padding: "4px 8px",
+                  borderRadius: 6,
+                  border: "1px solid #f59e0b",
+                  background: isPaused ? "#f59e0b" : "transparent",
+                  color: isPaused ? "#0f172a" : "#fbbf24",
+                  cursor: "pointer",
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+              >
+                {isPaused ? "Resume" : "Take Control"}
+              </button>
+            )}
+            <button
+              onClick={() => setLiveStream((v) => !v)}
+              style={{
+                padding: "4px 8px",
+                borderRadius: 6,
+                border: "1px solid #475569",
+                background: liveStream ? "#16a34a" : "#0f172a",
+                color: "#fff",
+                cursor: "pointer",
+                fontSize: 11,
+              }}
+            >
+              {liveStream ? "Live: On" : "Live: Off"}
+            </button>
+            <button onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
+              Refresh
+            </button>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+          <input
+            value={browserUrl}
+            onChange={(e) => setBrowserUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void callBrowserApi("/api/browser/navigate", { url: browserUrl });
+            }}
+            placeholder="https://example.com"
+            style={{ ...inputStyle, flex: 1, fontSize: 12 }}
+          />
+          <button onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading} style={{ padding: "6px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12 }}>
+            Go
+          </button>
+        </div>
+        {browserError && <div style={{ fontSize: 11, color: "#f87171", marginBottom: 6 }}>{browserError}</div>}
+        {previewSrc ? (
+          <div>
+            <img
+              src={previewSrc}
+              alt="Live agent viewport"
+              onClick={(e) => void handleViewportClick(e)}
+              title="Click anywhere on the viewport to click in the browser"
+              style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
+            />
+            <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+              <input
+                value={browserTypeText}
+                onChange={(e) => setBrowserTypeText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void callBrowserApi("/api/browser/type", { text: browserTypeText });
+                }}
+                placeholder="Type text..."
+                style={{ ...inputStyle, flex: 1, fontSize: 12 }}
+              />
+              <button onClick={() => void callBrowserApi("/api/browser/type", { text: browserTypeText })} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}>
+                Send
+              </button>
             </div>
-
-            {tab === "workspace" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }}>
-                <label>
-                  Active Workspace / Project
-                  <select
-                    value={activeProjectId}
-                    onChange={(e) => setActiveProjectId(e.target.value)}
-                    style={{ ...inputStyle, marginTop: 4, fontSize: 12 }}
-                  >
-                    <option value="">Default workspace</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} ({p.target})</option>
-                    ))}
-                  </select>
-                </label>
-                {activeProject && (
-                  <div style={{ fontSize: 11, color: "#94a3b8", fontFamily: "monospace" }}>
-                    {activeProject.folder_path}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {tab === "projects" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 12 }} />
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input placeholder="Folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 12 }} />
-                  {isTauri && (
-                    <button type="button" onClick={() => void browseFolder()} style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
-                      Browse…
-                    </button>
-                  )}
-                </div>
-                <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 12 }}>
-                  <option value="local">Local Host</option>
-                  <option value="kubernetes">Kubernetes</option>
-                </select>
-                <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-                  <option value="">Coding: Inherit Settings</option>
-                  <option value="auto">Coding: auto</option>
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
-                <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-                  <option value="">Vision: Inherit Settings</option>
-                  <option value="auto">Vision: auto</option>
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
-                <button onClick={() => void createProject()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                  Create &amp; Link
-                </button>
-                {projects.map((p) => (
-                  <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 6, borderRadius: 6, background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}>
-                    <span>{p.name}</span>
-                    <button onClick={() => void deleteProject(p.id)} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: 10 }}>
-                      Delete
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {tab === "settings" && settings && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <label style={{ fontSize: 11 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-                <label style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-                <label style={{ fontSize: 11 }}>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-                <label style={{ fontSize: 11 }}>
-                  coding_model
-                  <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                    <option value="auto">auto (role + fallback)</option>
-                    {Array.from(new Set([...availableModels, settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
-                </label>
-                <label style={{ fontSize: 11 }}>
-                  vision_model
-                  <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                    <option value="auto">auto (role + fallback)</option>
-                    {Array.from(new Set([...availableModels, settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
-                </label>
-                <label style={{ fontSize: 11 }}>
-                  fallback_model
-                  <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                    <option value="">None (auto-pick next available)</option>
-                    {Array.from(new Set([...availableModels, settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
-                </label>
-                <label style={{ fontSize: 11 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
-                <button onClick={() => void saveSettings()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-                  Save Settings
-                </button>
-                {savedNotice && <span style={{ fontSize: 11, color: "#4ade80" }}>Settings saved</span>}
-              </div>
-            )}
           </div>
-        </aside>
-      </div>
+        ) : (
+          <div style={{ fontSize: 12, color: "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</div>
+        )}
+      </aside>
     </div>
   );
 }
