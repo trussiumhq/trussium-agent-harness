@@ -55,10 +55,33 @@ class HarnessSettings(BaseModel):
 class RunRecord(BaseModel):
     id: str
     project_id: str | None = None
+    session_id: str | None = None
     goal: str
     status: str
     steps: int = 0
     final_answer: str = ""
+    created_at: str
+
+
+class SessionRecord(BaseModel):
+    id: str
+    project_id: str | None = None
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class SessionCreate(BaseModel):
+    project_id: str | None = None
+    title: str = Field(default="New Session", min_length=1, max_length=160)
+
+
+class SessionMessage(BaseModel):
+    id: int
+    session_id: str
+    run_id: str | None = None
+    role: str
+    content: str
     created_at: str
 
 
@@ -112,10 +135,26 @@ class HarnessStore:
                 CREATE TABLE IF NOT EXISTS runs (
                     id TEXT PRIMARY KEY,
                     project_id TEXT,
+                    session_id TEXT,
                     goal TEXT NOT NULL,
                     status TEXT NOT NULL,
                     steps INTEGER NOT NULL DEFAULT 0,
                     final_answer TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS session_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    run_id TEXT,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
                 """
@@ -125,6 +164,9 @@ class HarnessStore:
                 self._conn.execute(
                     "ALTER TABLE settings ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''"
                 )
+            run_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
+            if "session_id" not in run_cols:
+                self._conn.execute("ALTER TABLE runs ADD COLUMN session_id TEXT")
             cur = self._conn.execute("SELECT COUNT(*) FROM settings WHERE id = 1")
             if int(cur.fetchone()[0]) == 0:
                 defaults = HarnessSettings()
@@ -236,21 +278,29 @@ class HarnessStore:
             self._conn.commit()
         return self.get_settings()
 
-    def create_run(self, *, project_id: str | None, goal: str) -> RunRecord:
+    def create_run(
+        self,
+        *,
+        project_id: str | None,
+        goal: str,
+        session_id: str | None = None,
+    ) -> RunRecord:
         record = RunRecord(
             id=f"run-{uuid.uuid4().hex[:8]}",
             project_id=project_id,
+            session_id=session_id,
             goal=goal,
             status="running",
             created_at=datetime.now(UTC).isoformat(),
         )
         with self._lock:
             self._conn.execute(
-                "INSERT INTO runs (id, project_id, goal, status, steps, final_answer, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO runs (id, project_id, session_id, goal, status, steps, final_answer, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     record.id,
                     record.project_id,
+                    record.session_id,
                     record.goal,
                     record.status,
                     record.steps,
@@ -272,8 +322,94 @@ class HarnessStore:
     def list_runs(self, limit: int = 25) -> list[RunRecord]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, project_id, goal, status, steps, final_answer, created_at "
+                "SELECT id, project_id, session_id, goal, status, steps, final_answer, created_at "
                 "FROM runs ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [RunRecord.model_validate(dict(r)) for r in rows]
+
+    def create_session(
+        self,
+        *,
+        project_id: str | None = None,
+        title: str = "New Session",
+    ) -> SessionRecord:
+        now = datetime.now(UTC).isoformat()
+        record = SessionRecord(
+            id=f"sess-{uuid.uuid4().hex[:8]}",
+            project_id=project_id,
+            title=title.strip() or "New Session",
+            created_at=now,
+            updated_at=now,
+        )
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO sessions (id, project_id, title, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (record.id, record.project_id, record.title, record.created_at, record.updated_at),
+            )
+            self._conn.commit()
+        return record
+
+    def list_sessions(self, limit: int = 25) -> list[SessionRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, project_id, title, created_at, updated_at "
+                "FROM sessions ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [SessionRecord.model_validate(dict(r)) for r in rows]
+
+    def get_session(self, session_id: str) -> SessionRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, project_id, title, created_at, updated_at FROM sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+        return SessionRecord.model_validate(dict(row)) if row else None
+
+    def delete_session(self, session_id: str) -> bool:
+        with self._lock:
+            self._conn.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
+            cur = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def append_session_message(
+        self,
+        session_id: str,
+        *,
+        role: str,
+        content: str,
+        run_id: str | None = None,
+    ) -> SessionMessage:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO session_messages (session_id, run_id, role, content, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (session_id, run_id, role, content, now),
+            )
+            self._conn.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
+            self._conn.commit()
+            msg_id = int(cur.lastrowid or 0)
+        return SessionMessage(
+            id=msg_id,
+            session_id=session_id,
+            run_id=run_id,
+            role=role,
+            content=content,
+            created_at=now,
+        )
+
+    def list_session_messages(self, session_id: str, limit: int = 40) -> list[SessionMessage]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, session_id, run_id, role, content, created_at "
+                "FROM session_messages WHERE session_id = ? ORDER BY id ASC LIMIT ?",
+                (session_id, limit),
+            ).fetchall()
+        return [SessionMessage.model_validate(dict(r)) for r in rows]

@@ -28,13 +28,39 @@ interface Settings {
   approval_mode: string;
 }
 
+interface SessionRecord {
+  id: string;
+  project_id?: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface SessionMessage {
+  id: number;
+  session_id: string;
+  run_id?: string | null;
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+interface SubagentCard {
+  id: string;
+  role: string;
+  model: string;
+  status: string;
+}
+
 interface RunEvent {
   type: string;
   step?: number;
+  subagent_id?: string;
   agent?: string;
   model?: string;
   from_model?: string;
   reason?: string;
+  status?: string;
   tool?: string;
   arguments?: Record<string, unknown>;
   output?: string;
@@ -82,6 +108,10 @@ export function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
   const [liveModels, setLiveModels] = useState<Record<string, string>>({});
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>("");
+  const [sessionMessages, setSessionMessages] = useState<SessionMessage[]>([]);
+  const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -95,6 +125,14 @@ export function App() {
   useEffect(() => {
     void refreshData();
   }, []);
+
+  useEffect(() => {
+    if (!activeSessionId) {
+      setSessionMessages([]);
+      return;
+    }
+    void fetchSessionMessages(activeSessionId);
+  }, [activeSessionId]);
 
   useEffect(() => {
     if (!liveStream) return;
@@ -130,10 +168,11 @@ export function App() {
   }, [liveStream]);
 
   async function refreshData() {
-    const [projRes, setRes, modRes] = await Promise.all([
+    const [projRes, setRes, modRes, sessRes] = await Promise.all([
       fetch(`${API_BASE}/api/projects`),
       fetch(`${API_BASE}/api/settings`),
       fetch(`${API_BASE}/api/models`),
+      fetch(`${API_BASE}/api/sessions`),
     ]);
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
@@ -141,10 +180,41 @@ export function App() {
       const modData = (await modRes.json()) as { models?: string[] };
       setAvailableModels(modData.models ?? []);
     }
+    if (sessRes.ok) {
+      const sessData = (await sessRes.json()) as SessionRecord[];
+      setSessions(sessData);
+      if (sessData.length > 0 && !activeSessionId) {
+        setActiveSessionId(sessData[0].id);
+      }
+    }
     setProjects(projData);
     setSettings(setData);
     if (projData.length > 0 && !activeProjectId) {
       setActiveProjectId(projData[0].id);
+    }
+  }
+
+  async function fetchSessionMessages(sessionId: string) {
+    const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/messages`);
+    if (res.ok) {
+      setSessionMessages((await res.json()) as SessionMessage[]);
+    }
+  }
+
+  async function createSession() {
+    const res = await fetch(`${API_BASE}/api/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: activeProjectId || null,
+        title: `Session ${sessions.length + 1}`,
+      }),
+    });
+    if (res.ok) {
+      const created = (await res.json()) as SessionRecord;
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      setSessionMessages([]);
     }
   }
 
@@ -206,6 +276,7 @@ export function App() {
     setPendingApproval(null);
     setPreviewSrc(null);
     setLiveModels({});
+    setSubagents({});
     setRunStatus("Running...");
 
     const res = await fetch(`${API_BASE}/api/runs`, {
@@ -214,6 +285,7 @@ export function App() {
       body: JSON.stringify({
         goal,
         project_id: activeProjectId || null,
+        session_id: activeSessionId || null,
         coding_model: workspaceModel || null,
         vision_model: workspaceModel || null,
       }),
@@ -225,7 +297,23 @@ export function App() {
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
       setEvents((prev) => [...prev, ev]);
-      if (ev.agent) {
+      if (ev.subagent_id) {
+        setSubagents((prev) => {
+          const existing = prev[ev.subagent_id as string];
+          const nextStatus =
+            ev.type === "subagent_completed" ? ev.status || "completed" : existing?.status || "running";
+          return {
+            ...prev,
+            [ev.subagent_id as string]: {
+              id: ev.subagent_id as string,
+              role: ev.agent || existing?.role || "coding",
+              model: ev.model || existing?.model || "",
+              status: nextStatus,
+            },
+          };
+        });
+      }
+      if (ev.agent && !ev.subagent_id) {
         setActiveAgent(ev.agent);
         if (ev.model) {
           setLiveModels((prev) => ({ ...prev, [ev.agent as string]: ev.model as string }));
@@ -247,9 +335,9 @@ export function App() {
       } else if (ev.type === "resumed") {
         setIsPaused(false);
         setRunStatus("Running...");
-      } else if (ev.type === "completed") {
+      } else if (ev.type === "completed" && !ev.subagent_id) {
         setRunStatus("Completed");
-      } else if (ev.type === "error") {
+      } else if (ev.type === "error" && !ev.subagent_id) {
         setRunStatus("Error");
       }
     };
@@ -259,6 +347,9 @@ export function App() {
       setIsPaused(false);
       setActiveAgent(null);
       setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
+      if (activeSessionId) {
+        void fetchSessionMessages(activeSessionId);
+      }
     });
   }
 
@@ -361,16 +452,36 @@ export function App() {
             <div style={cardStyle}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
                 <strong>Run Goal</strong>
-                <select
-                  value={activeProjectId}
-                  onChange={(e) => setActiveProjectId(e.target.value)}
-                  style={{ ...inputStyle, width: "auto" }}
-                >
-                  <option value="">Default workspace</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <select
+                    aria-label="Session"
+                    value={activeSessionId}
+                    onChange={(e) => setActiveSessionId(e.target.value)}
+                    style={{ ...inputStyle, width: "auto" }}
+                  >
+                    <option value="">One-off run (no session)</option>
+                    {sessions.map((s) => (
+                      <option key={s.id} value={s.id}>{s.title}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void createSession()}
+                    style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
+                  >
+                    + New Session
+                  </button>
+                  <select
+                    value={activeProjectId}
+                    onChange={(e) => setActiveProjectId(e.target.value)}
+                    style={{ ...inputStyle, width: "auto" }}
+                  >
+                    <option value="">Default workspace</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <textarea
                 rows={3}
@@ -427,9 +538,37 @@ export function App() {
                       </span>
                     );
                   })}
+                  {Object.values(subagents).map((sub) => (
+                    <span
+                      key={sub.id}
+                      style={{
+                        fontSize: 11,
+                        padding: "3px 8px",
+                        borderRadius: 999,
+                        border: `1px solid ${sub.status === "running" ? "#10b981" : "#475569"}`,
+                        background: sub.status === "running" ? "#065f46" : "#0f172a",
+                        color: "#e2e8f0",
+                      }}
+                    >
+                      <strong>{sub.id}</strong> ({sub.role}): <code>{sub.model}</code>
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
+
+            {sessionMessages.length > 0 && (
+              <div style={cardStyle}>
+                <strong style={{ display: "block", marginBottom: 8 }}>Session Conversation ({sessionMessages.length} turns)</strong>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                  {sessionMessages.map((m) => (
+                    <div key={m.id} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
+                      <strong style={{ color: m.role === "user" ? "#93c5fd" : "#a7f3d0" }}>{m.role}:</strong> {m.content}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {pendingApproval && (
               <div style={{ ...cardStyle, borderColor: "#f59e0b" }}>
@@ -460,9 +599,9 @@ export function App() {
                         <span>
                           <strong>{ev.type}</strong> {ev.step ? `· step ${ev.step}` : ""} {ev.tool ? `· ${ev.tool}` : ""}
                         </span>
-                        {(ev.agent || ev.model) && (
+                        {(ev.agent || ev.model || ev.subagent_id) && (
                           <span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 999, background: "#1e293b", border: "1px solid #475569", color: "#93c5fd" }}>
-                            {ev.agent ? `${ev.agent} · ` : ""}{ev.model ?? ""}
+                            {ev.subagent_id ? `${ev.subagent_id} · ` : ""}{ev.agent ? `${ev.agent} · ` : ""}{ev.model ?? ""}
                           </span>
                         )}
                       </div>
@@ -481,9 +620,37 @@ export function App() {
                       {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
                     </div>
                   ))}
+                  {Object.values(subagents).map((sub) => (
+                    <span
+                      key={sub.id}
+                      style={{
+                        fontSize: 11,
+                        padding: "3px 8px",
+                        borderRadius: 999,
+                        border: `1px solid ${sub.status === "running" ? "#10b981" : "#475569"}`,
+                        background: sub.status === "running" ? "#065f46" : "#0f172a",
+                        color: "#e2e8f0",
+                      }}
+                    >
+                      <strong>{sub.id}</strong> ({sub.role}): <code>{sub.model}</code>
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
+
+            {sessionMessages.length > 0 && (
+              <div style={cardStyle}>
+                <strong style={{ display: "block", marginBottom: 8 }}>Session Conversation ({sessionMessages.length} turns)</strong>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                  {sessionMessages.map((m) => (
+                    <div key={m.id} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
+                      <strong style={{ color: m.role === "user" ? "#93c5fd" : "#a7f3d0" }}>{m.role}:</strong> {m.content}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div style={cardStyle}>
