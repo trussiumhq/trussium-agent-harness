@@ -278,3 +278,15 @@ def test_browser_stream_websocket_fallback(tmp_path: Path) -> None:
             "url": "https://example.com/",
         }
     store.close()
+
+
+def test_list_models_includes_configured_defaults(tmp_path: Path) -> None:
+    store = HarnessStore(tmp_path / "harness.db")
+    app = create_app(store=store)
+    with TestClient(app) as client:
+        res = client.get("/api/models")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["coding_model"] in body["models"]
+        assert body["vision_model"] in body["models"]
+    store.close()

@@ -30,6 +30,7 @@ interface Settings {
 interface RunEvent {
   type: string;
   step?: number;
+  agent?: string;
   model?: string;
   tool?: string;
   arguments?: Record<string, unknown>;
@@ -76,6 +77,8 @@ export function App() {
   const [browserError, setBrowserError] = useState<string | null>(null);
   const [liveStream, setLiveStream] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [activeAgent, setActiveAgent] = useState<string | null>(null);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -120,9 +123,17 @@ export function App() {
   }, [liveStream]);
 
   async function refreshData() {
-    const [projRes, setRes] = await Promise.all([fetch(`${API_BASE}/api/projects`), fetch(`${API_BASE}/api/settings`)]);
+    const [projRes, setRes, modRes] = await Promise.all([
+      fetch(`${API_BASE}/api/projects`),
+      fetch(`${API_BASE}/api/settings`),
+      fetch(`${API_BASE}/api/models`),
+    ]);
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
+    if (modRes.ok) {
+      const modData = (await modRes.json()) as { models?: string[] };
+      setAvailableModels(modData.models ?? []);
+    }
     setProjects(projData);
     setSettings(setData);
     if (projData.length > 0 && !activeProjectId) {
@@ -193,6 +204,9 @@ export function App() {
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
       setEvents((prev) => [...prev, ev]);
+      if (ev.agent) {
+        setActiveAgent(ev.agent);
+      }
       if (ev.type === "approval_required" && ev.tool) {
         setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
         setRunStatus("Waiting for approval");
@@ -219,6 +233,7 @@ export function App() {
       es.close();
       setPendingApproval(null);
       setIsPaused(false);
+      setActiveAgent(null);
       setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
     });
   }
@@ -346,6 +361,32 @@ export function App() {
                   Run Agent
                 </button>
               </div>
+              {settings && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155" }}>
+                  {[
+                    { role: "coding", label: "Coding Agent", model: activeProject?.coding_model || settings.coding_model },
+                    { role: "vision", label: "Vision Agent", model: activeProject?.vision_model || settings.vision_model },
+                    { role: "browser", label: "Browser Agent", model: activeProject?.coding_model || settings.coding_model },
+                  ].map((item) => {
+                    const isActive = activeAgent === item.role;
+                    return (
+                      <span
+                        key={item.role}
+                        style={{
+                          fontSize: 11,
+                          padding: "3px 8px",
+                          borderRadius: 999,
+                          border: `1px solid ${isActive ? "#3b82f6" : "#334155"}`,
+                          background: isActive ? "#1d4ed8" : "#0f172a",
+                          color: isActive ? "#fff" : "#cbd5e1",
+                        }}
+                      >
+                        <strong>{item.label}</strong>: <code>{item.model}</code>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {pendingApproval && (
@@ -373,7 +414,16 @@ export function App() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {events.map((ev, i) => (
                     <div key={i} style={{ padding: 10, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
-                      <strong>{ev.type}</strong> {ev.step ? `· step ${ev.step}` : ""} {ev.model ? `· ${ev.model}` : ""} {ev.tool ? `· ${ev.tool}` : ""}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>
+                          <strong>{ev.type}</strong> {ev.step ? `· step ${ev.step}` : ""} {ev.tool ? `· ${ev.tool}` : ""}
+                        </span>
+                        {(ev.agent || ev.model) && (
+                          <span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 999, background: "#1e293b", border: "1px solid #475569", color: "#93c5fd" }}>
+                            {ev.agent ? `${ev.agent} · ` : ""}{ev.model ?? ""}
+                          </span>
+                        )}
+                      </div>
                       {ev.arguments && Object.keys(ev.arguments).length > 0 && (
                         <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#93c5fd", overflowX: "auto", fontSize: 11 }}>{JSON.stringify(ev.arguments)}</pre>
                       )}
@@ -606,8 +656,13 @@ export function App() {
           <label style={{ fontSize: 12 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={inputStyle} /></label>
-          <label style={{ fontSize: 12 }}>coding_model<input value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={inputStyle} /></label>
-          <label style={{ fontSize: 12 }}>vision_model<input value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>coding_model<input list="trussium-models" value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>vision_model<input list="trussium-models" value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={inputStyle} /></label>
+          <datalist id="trussium-models">
+            {availableModels.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
           <label style={{ fontSize: 12 }}>DESKTOP_BACKEND<input value={settings.desktop_backend} onChange={(e) => setSettings({ ...settings, desktop_backend: e.target.value })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>SCREENSHOT_MAX_DIM<input type="number" value={settings.screenshot_max_dim} onChange={(e) => setSettings({ ...settings, screenshot_max_dim: Number(e.target.value) })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={inputStyle}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>

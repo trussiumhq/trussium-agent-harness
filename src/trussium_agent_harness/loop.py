@@ -191,11 +191,14 @@ class AgentHarness:
         messages.append({"role": "user", "content": goal})
 
         has_vision_context = False
+        retried_tool_format = False
+        is_ui_goal = any(keyword in goal.lower() for keyword in _UI_KEYWORDS)
         for step in range(1, self._config.max_steps + 1):
             if self._wait_if_paused is not None:
                 self._wait_if_paused()
+            agent = "vision" if has_vision_context else ("browser" if is_ui_goal else "coding")
             model = self._config.vision_model if has_vision_context else self._config.coding_model
-            self._emit({"type": "step_started", "step": step, "model": model})
+            self._emit({"type": "step_started", "step": step, "agent": agent, "model": model})
             completion = self._trussium.complete(
                 {
                     "model": model,
@@ -210,7 +213,32 @@ class AgentHarness:
             tool_calls = assistant_msg.get("tool_calls") or []
             if not tool_calls:
                 answer = str(assistant_msg.get("content") or "")
-                self._emit({"type": "completed", "step": step, "final_answer": answer})
+                stripped = answer.strip()
+                looks_like_raw_tool_json = (
+                    stripped.startswith(("{", "```json")) and '"name"' in stripped
+                )
+                if not retried_tool_format and (not stripped or looks_like_raw_tool_json):
+                    retried_tool_format = True
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Do not output raw JSON or an empty reply. Either invoke one of "
+                                "your provided tools (e.g. run_command, write_file, "
+                                "browser_navigate) or return a concise plain-text answer."
+                            ),
+                        }
+                    )
+                    continue
+                self._emit(
+                    {
+                        "type": "completed",
+                        "step": step,
+                        "agent": agent,
+                        "model": model,
+                        "final_answer": answer,
+                    }
+                )
                 return AgentRunResult(
                     status="completed",
                     steps=step,
@@ -238,10 +266,16 @@ class AgentHarness:
                 tool_content, saw_image = self._format_tool_content(structured)
                 if saw_image:
                     has_vision_context = True
+                tool_agent = (
+                    "browser"
+                    if tool_name.startswith("browser_")
+                    else ("vision" if saw_image else agent)
+                )
                 event_payload: dict[str, Any] = {
                     "type": "tool_executed",
                     "step": step,
                     "tool": tool_name,
+                    "agent": tool_agent,
                     "model": model,
                     "arguments": dict(arguments),
                     "saw_image": saw_image,

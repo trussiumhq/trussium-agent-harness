@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
 
+import httpx
 import uvicorn
 import websockets
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -178,6 +179,45 @@ def create_app(
     @app.put("/api/settings")
     async def update_settings(payload: HarnessSettings) -> HarnessSettings:
         return active_store.update_settings(payload)
+
+    @app.get("/api/models")
+    async def list_models() -> dict[str, Any]:
+        settings = active_store.get_settings()
+        discovered: list[str] = []
+
+        def _fetch() -> list[str]:
+            found: list[str] = []
+            with httpx.Client(timeout=2.0) as client:
+                for url in (
+                    f"{settings.trussium_url.rstrip('/')}/v1/models",
+                    "http://127.0.0.1:11434/api/tags",
+                ):
+                    try:
+                        resp = client.get(url)
+                        if resp.status_code != 200:
+                            continue
+                        data = resp.json()
+                        for key in ("data", "models"):
+                            items = data.get(key)
+                            if isinstance(items, list):
+                                for item in items:
+                                    if isinstance(item, Mapping):
+                                        name = item.get("id") or item.get("name")
+                                        if isinstance(name, str) and name not in found:
+                                            found.append(name)
+                    except (httpx.HTTPError, ValueError):
+                        continue
+            return found
+
+        discovered = await asyncio.to_thread(_fetch)
+        for configured in (settings.coding_model, settings.vision_model):
+            if configured and configured not in discovered:
+                discovered.append(configured)
+        return {
+            "models": discovered,
+            "coding_model": settings.coding_model,
+            "vision_model": settings.vision_model,
+        }
 
     @app.get("/api/runs")
     async def list_runs() -> list[RunRecord]:

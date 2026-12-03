@@ -372,3 +372,125 @@ def test_harness_scopes_to_coding_tools_for_coding_goals() -> None:
         "browser_screenshot",
         "desktop_click",
     ]
+
+
+def test_harness_emits_agent_roles_and_retries_raw_tool_json() -> None:
+    events: list[dict[str, Any]] = []
+    calls = 0
+
+    def trussium_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        body = json.loads(req.content.decode("utf-8"))
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "c1",
+                    "provider": "ollama",
+                    "model": body["model"],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": '{"name": "print", "arguments": {"content": "hi"}}',
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+                },
+            )
+        if calls == 2:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "c2",
+                    "provider": "ollama",
+                    "model": body["model"],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "id": "tc1",
+                                        "name": "run_command",
+                                        "arguments": {"command": "python3 -c 'print(1)'"},
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_call",
+                        }
+                    ],
+                    "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "c3",
+                "provider": "ollama",
+                "model": body["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "Printed 1"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+            },
+        )
+
+    def sandbox_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content.decode("utf-8"))
+        if payload["method"] == "tools/list":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "tools": [{"name": "run_command", "inputSchema": {"type": "object"}}]
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {"structuredContent": {"exit_code": 0, "stdout": "1\n"}},
+            },
+        )
+
+    cfg = HarnessConfig.from_env(target="local", approval_mode="auto")
+    harness = AgentHarness(
+        cfg,
+        trussium_client=TrussiumClient(
+            cfg.trussium_url,
+            http_client=httpx.Client(
+                base_url=cfg.trussium_url,
+                transport=httpx.MockTransport(trussium_handler),
+            ),
+        ),
+        sandbox_client=MCPSandboxClient(
+            cfg.mcp_sandbox_url,
+            cfg.mcp_sandbox_token,
+            http_client=httpx.Client(transport=httpx.MockTransport(sandbox_handler)),
+        ),
+        on_event=events.append,
+    )
+    try:
+        res = harness.run("print 1 using python")
+    finally:
+        harness.close()
+
+    assert res.status == "completed"
+    assert res.final_answer == "Printed 1"
+    assert calls == 3
+    assert events[0]["agent"] == "coding"
+    assert [e["agent"] for e in events if e["type"] == "tool_executed"] == ["coding"]
