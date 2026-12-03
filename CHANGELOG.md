@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.7.0 (2026-12-03)
+
+### Features
+
+- **ui,server,harness**: Add interactive browser control and human takeover
+  ([#24](https://github.com/trussiumhq/trussium-agent-harness/pull/24),
+  [`5e80359`](https://github.com/trussiumhq/trussium-agent-harness/commit/5e803599054a10850498e243f3d031b0961a4831))
+
+
 ## v0.6.0 (2026-12-03)
 
 ### Bug Fixes
