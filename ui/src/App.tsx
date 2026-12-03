@@ -34,6 +34,7 @@ interface RunEvent {
   tool?: string;
   arguments?: Record<string, unknown>;
   output?: string;
+  url?: string;
   final_answer?: string;
   image_data?: string;
   image_media_type?: string;
@@ -69,6 +70,9 @@ export function App() {
   const [runStatus, setRunStatus] = useState("Idle");
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [browserUrl, setBrowserUrl] = useState("https://example.com");
+  const [browserLoading, setBrowserLoading] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -156,8 +160,13 @@ export function App() {
       if (ev.type === "approval_required" && ev.tool) {
         setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
         setRunStatus("Waiting for approval");
-      } else if (ev.type === "tool_executed" && ev.image_data && ev.image_media_type) {
-        setPreviewSrc(`data:${ev.image_media_type};base64,${ev.image_data}`);
+      } else if (ev.type === "tool_executed") {
+        if (ev.url) {
+          setBrowserUrl(ev.url);
+        }
+        if (ev.image_data && ev.image_media_type) {
+          setPreviewSrc(`data:${ev.image_media_type};base64,${ev.image_data}`);
+        }
       } else if (ev.type === "completed") {
         setRunStatus("Completed");
       } else if (ev.type === "error") {
@@ -180,6 +189,33 @@ export function App() {
     });
     setPendingApproval(null);
     setRunStatus("Running...");
+  }
+
+  async function callBrowserApi(path: string, body?: Record<string, unknown>) {
+    setBrowserLoading(true);
+    setBrowserError(null);
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body ?? {}),
+      });
+      const data = (await res.json()) as { url?: string; image_data?: string; image_media_type?: string; detail?: string };
+      if (!res.ok) {
+        setBrowserError(data.detail ?? `Browser request failed (${res.status})`);
+        return;
+      }
+      if (data.url) {
+        setBrowserUrl(data.url);
+      }
+      if (data.image_data && data.image_media_type) {
+        setPreviewSrc(`data:${data.image_media_type};base64,${data.image_data}`);
+      }
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : "Browser request failed");
+    } finally {
+      setBrowserLoading(false);
+    }
   }
 
   const activeProject = projects.find((p) => p.id === activeProjectId);
@@ -289,11 +325,62 @@ export function App() {
           </div>
 
           <div style={cardStyle}>
-            <strong style={{ display: "block", marginBottom: 8 }}>Vision Context Preview</strong>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <strong>Internal Browser</strong>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  disabled={browserLoading}
+                  onClick={() => void callBrowserApi("/api/browser/scroll", { delta_x: 0, delta_y: -450 })}
+                  title="Scroll up"
+                  style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
+                >
+                  ↑
+                </button>
+                <button
+                  disabled={browserLoading}
+                  onClick={() => void callBrowserApi("/api/browser/scroll", { delta_x: 0, delta_y: 450 })}
+                  title="Scroll down"
+                  style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
+                >
+                  ↓
+                </button>
+                <button
+                  disabled={browserLoading}
+                  onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })}
+                  style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}
+                >
+                  {browserLoading ? "Loading…" : "Refresh"}
+                </button>
+              </div>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (browserUrl.trim()) {
+                  void callBrowserApi("/api/browser/navigate", { url: browserUrl.trim() });
+                }
+              }}
+              style={{ display: "flex", gap: 6, marginBottom: 10 }}
+            >
+              <input
+                value={browserUrl}
+                onChange={(e) => setBrowserUrl(e.target.value)}
+                placeholder="https://example.com"
+                style={{ ...inputStyle, padding: "6px 10px", fontSize: 12 }}
+              />
+              <button
+                type="submit"
+                disabled={browserLoading || !browserUrl.trim()}
+                style={{ background: "#2563eb", color: "#fff", border: "none", borderRadius: 8, padding: "6px 12px", fontWeight: 600, fontSize: 12, cursor: "pointer" }}
+              >
+                Go
+              </button>
+            </form>
+            {browserError && <div style={{ fontSize: 12, color: "#f87171", marginBottom: 8 }}>{browserError}</div>}
             {previewSrc ? (
-              <img src={previewSrc} alt="Sandbox screenshot" style={{ width: "100%", borderRadius: 8, border: "1px solid #334155" }} />
+              <img src={previewSrc} alt="Internal browser viewport" style={{ width: "100%", borderRadius: 8, border: "1px solid #334155" }} />
             ) : (
-              <div style={{ fontSize: 12, color: "#94a3b8" }}>Screenshots from browser_screenshot or desktop_screenshot appear here.</div>
+              <div style={{ fontSize: 12, color: "#94a3b8" }}>Enter a URL above and click Go, or run a browser/desktop goal to view the live viewport.</div>
             )}
           </div>
         </div>

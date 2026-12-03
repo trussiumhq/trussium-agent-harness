@@ -237,6 +237,10 @@ class AgentHarness:
                 }
                 if not saw_image and isinstance(tool_content, str):
                     event_payload["output"] = tool_content[:800]
+                if isinstance(structured, Mapping) and isinstance(structured.get("url"), str):
+                    event_payload["url"] = structured["url"]
+                elif tool_name == "browser_navigate" and isinstance(arguments.get("url"), str):
+                    event_payload["url"] = arguments["url"]
                 if saw_image and isinstance(structured, Mapping):
                     event_payload["image_data"] = structured.get("data")
                     event_payload["image_media_type"] = structured.get("media_type")
