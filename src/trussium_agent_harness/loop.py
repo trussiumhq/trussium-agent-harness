@@ -29,10 +29,35 @@ SIDE_EFFECT_TOOLS = frozenset(
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are Trussium Agent Harness, an autonomous coding and computer-use execution agent. "
-    "You have workspace, shell, browser, and desktop tools provided via the tool definitions "
-    "(such as `run_command`, `write_file`, `read_file`, `edit_file`, `search_files`). "
-    "Always use your real tools to run code, verify outputs, and inspect files rather than "
-    "inventing non-existent tools or replying with unexecuted code snippets."
+    "Always use your provided tools (`run_command`, `write_file`, `read_file`, `edit_file`, "
+    "`search_files`) to execute code and inspect files rather than inventing tools or replying "
+    "with unexecuted code snippets. "
+    "For example, to run or print something in Python, call `run_command` with `python3 -c '...'` "
+    "(always use `python3`, not `python`)."
+)
+
+CODING_TOOLS = frozenset(
+    {
+        "read_file",
+        "write_file",
+        "edit_file",
+        "search_files",
+        "run_command",
+    }
+)
+
+_UI_KEYWORDS = (
+    "browser",
+    "web",
+    "url",
+    "http",
+    "page",
+    "click",
+    "screenshot",
+    "desktop",
+    "window",
+    "screen",
+    "app ",
 )
 
 
@@ -148,7 +173,8 @@ class AgentHarness:
             self._sandbox.close()
 
     def run(self, goal: str, *, system_prompt: str | None = None) -> AgentRunResult:
-        tools = self._sandbox.list_tools()
+        all_tools = self._sandbox.list_tools()
+        tools = self._select_tools(all_tools, goal)
         messages: list[dict[str, Any]] = []
         effective_system = DEFAULT_SYSTEM_PROMPT if system_prompt is None else system_prompt
         if effective_system:
@@ -238,6 +264,14 @@ class AgentHarness:
         if self._config.approval_mode == "deny_side_effects":
             return False
         return self._approval_prompt(tool_name, arguments)
+
+    @staticmethod
+    def _select_tools(all_tools: list[dict[str, Any]], goal: str) -> list[dict[str, Any]]:
+        lowered = goal.lower()
+        if any(keyword in lowered for keyword in _UI_KEYWORDS):
+            return all_tools
+        scoped = [tool for tool in all_tools if tool.get("name") in CODING_TOOLS]
+        return scoped or all_tools
 
     @staticmethod
     def _default_prompt(tool_name: str, arguments: Mapping[str, Any]) -> bool:

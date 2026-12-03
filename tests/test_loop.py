@@ -300,3 +300,75 @@ def test_harness_injects_default_system_prompt_and_emits_tool_output() -> None:
     assert len(tool_events) == 1
     assert tool_events[0]["arguments"] == {"command": "python3 -c 'print(42)'"}
     assert "42" in tool_events[0]["output"]
+
+
+def test_harness_scopes_to_coding_tools_for_coding_goals() -> None:
+    captured_tools: list[list[str]] = []
+
+    def trussium_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        captured_tools.append([tool["name"] for tool in body["tools"]])
+        return httpx.Response(
+            200,
+            json={
+                "id": "c1",
+                "provider": "ollama",
+                "model": body["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "Done"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+            },
+        )
+
+    def sandbox_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {
+                    "tools": [
+                        {"name": "run_command", "inputSchema": {"type": "object"}},
+                        {"name": "read_file", "inputSchema": {"type": "object"}},
+                        {"name": "browser_screenshot", "inputSchema": {"type": "object"}},
+                        {"name": "desktop_click", "inputSchema": {"type": "object"}},
+                    ]
+                },
+            },
+        )
+
+    cfg = HarnessConfig.from_env(target="local", approval_mode="auto")
+    harness = AgentHarness(
+        cfg,
+        trussium_client=TrussiumClient(
+            cfg.trussium_url,
+            http_client=httpx.Client(
+                base_url=cfg.trussium_url,
+                transport=httpx.MockTransport(trussium_handler),
+            ),
+        ),
+        sandbox_client=MCPSandboxClient(
+            cfg.mcp_sandbox_url,
+            cfg.mcp_sandbox_token,
+            http_client=httpx.Client(transport=httpx.MockTransport(sandbox_handler)),
+        ),
+    )
+    try:
+        harness.run("print hello world using python")
+        harness.run("Open https://example.com and take a screenshot")
+    finally:
+        harness.close()
+
+    assert captured_tools[0] == ["run_command", "read_file"]
+    assert captured_tools[1] == [
+        "run_command",
+        "read_file",
+        "browser_screenshot",
+        "desktop_click",
+    ]
