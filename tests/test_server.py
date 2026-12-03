@@ -69,7 +69,13 @@ def test_server_projects_settings_and_sse_approval(tmp_path: Path) -> None:
         def close(self) -> None:
             return None
 
-        def run(self, goal: str, *, system_prompt: str | None = None) -> AgentRunResult:
+        def run(
+            self,
+            goal: str,
+            *,
+            system_prompt: str | None = None,
+            history: Any = None,
+        ) -> AgentRunResult:
             self._send_event({"type": "step_started", "step": 1, "model": self._cfg.coding_model})
             approved = self._prompt("write_file", {"path": "out.txt"})
             self._send_event(

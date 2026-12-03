@@ -365,12 +365,13 @@ def test_harness_scopes_to_coding_tools_for_coding_goals() -> None:
     finally:
         harness.close()
 
-    assert captured_tools[0] == ["run_command", "read_file"]
+    assert captured_tools[0] == ["run_command", "read_file", "delegate_subagent"]
     assert captured_tools[1] == [
         "run_command",
         "read_file",
         "browser_screenshot",
         "desktop_click",
+        "delegate_subagent",
     ]
 
 

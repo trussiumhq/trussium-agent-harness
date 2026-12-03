@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+import threading
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -126,6 +129,25 @@ class MCPSandboxClient:
         return result
 
 
+DELEGATE_SUBAGENT_TOOL: dict[str, Any] = {
+    "name": "delegate_subagent",
+    "description": (
+        "Delegate a focused subtask to a specialized subagent (coding, browser, or vision) "
+        "with its own isolated context and model. Multiple delegate_subagent calls in one "
+        "turn execute concurrently."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "role": {"type": "string", "enum": ["coding", "browser", "vision"]},
+            "goal": {"type": "string"},
+            "model": {"type": "string"},
+        },
+        "required": ["role", "goal"],
+    },
+}
+
+
 class AgentHarness:
     """Autonomous plan-act-observe loop on top of Trussium and trussium-mcp-sandbox."""
 
@@ -138,6 +160,9 @@ class AgentHarness:
         approval_prompt: Callable[[str, Mapping[str, Any]], bool] | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         wait_if_paused: Callable[[], None] | None = None,
+        subagent_id: str | None = None,
+        forced_role: str | None = None,
+        allow_subagents: bool = True,
     ) -> None:
         self._config = config
         if trussium_client is not None:
@@ -166,14 +191,22 @@ class AgentHarness:
         self._owns_sandbox = sandbox_client is None
         self._approval_prompt = approval_prompt or self._default_prompt
         self._on_event = on_event
+        self._emit_lock = threading.Lock()
         self._wait_if_paused = wait_if_paused
+        self._subagent_id = subagent_id
+        self._forced_role = forced_role
+        self._allow_subagents = allow_subagents
 
     def set_pause_hook(self, wait_if_paused: Callable[[], None] | None) -> None:
         self._wait_if_paused = wait_if_paused
 
     def _emit(self, event: dict[str, Any]) -> None:
         if self._on_event is not None:
-            self._on_event(event)
+            payload = dict(event)
+            if self._subagent_id is not None and "subagent_id" not in payload:
+                payload["subagent_id"] = self._subagent_id
+            with self._emit_lock:
+                self._on_event(payload)
 
     def _resolve_model_for_agent(self, agent: str, *, role_overrides: dict[str, str]) -> str:
         if agent in role_overrides:
@@ -267,24 +300,127 @@ class AgentHarness:
         if self._owns_sandbox:
             self._sandbox.close()
 
-    def run(self, goal: str, *, system_prompt: str | None = None) -> AgentRunResult:
+    def _run_subagent(
+        self,
+        *,
+        step: int,
+        role: str,
+        goal: str,
+        requested_model: str | None,
+    ) -> dict[str, Any]:
+        sub_id = f"sub-{uuid.uuid4().hex[:6]}"
+        normalized_role = role if role in {"coding", "browser", "vision"} else "coding"
+        sub_config = self._config
+        if requested_model and requested_model.strip():
+            model_val = requested_model.strip()
+            sub_config = replace(self._config, coding_model=model_val, vision_model=model_val)
+        resolved_model = self._resolve_model_for_agent_with_config(sub_config, normalized_role)
+        self._emit(
+            {
+                "type": "subagent_started",
+                "step": step,
+                "subagent_id": sub_id,
+                "agent": normalized_role,
+                "model": resolved_model,
+                "goal": goal,
+            }
+        )
+        child = AgentHarness(
+            sub_config,
+            trussium_client=self._trussium,
+            sandbox_client=self._sandbox,
+            approval_prompt=self._approval_prompt,
+            on_event=self._on_event,
+            wait_if_paused=self._wait_if_paused,
+            subagent_id=sub_id,
+            forced_role=normalized_role,
+            allow_subagents=False,
+        )
+        result = child.run(goal)
+        self._emit(
+            {
+                "type": "subagent_completed",
+                "step": step,
+                "subagent_id": sub_id,
+                "agent": normalized_role,
+                "model": resolved_model,
+                "status": result.status,
+                "steps": result.steps,
+            }
+        )
+        return {
+            "subagent_id": sub_id,
+            "role": normalized_role,
+            "model": resolved_model,
+            "status": result.status,
+            "steps": result.steps,
+            "final_answer": result.final_answer,
+        }
+
+    def _resolve_model_for_agent_with_config(self, cfg: HarnessConfig, agent: str) -> str:
+        configured = (cfg.vision_model if agent == "vision" else cfg.coding_model).strip()
+        if configured and configured.lower() != "auto":
+            return configured
+        available = [m for m in cfg.available_models if m and m.lower() != "auto"]
+        if agent in {"vision", "browser"}:
+            for candidate in available:
+                if candidate.lower().startswith(("gemini-", "gpt-4o", "gpt-4.1")):
+                    return candidate
+            for candidate in available:
+                if "vl" in candidate.lower():
+                    return candidate
+        else:
+            for candidate in available:
+                lower = candidate.lower()
+                if any(
+                    tok in lower
+                    for tok in ("coder", "qwen", "deepseek", "llama", "gemini-", "gpt-")
+                ):
+                    return candidate
+        if available:
+            return available[0]
+        if cfg.fallback_model.strip():
+            return cfg.fallback_model.strip()
+        return "gpt-4.1-mini"
+
+    def run(
+        self,
+        goal: str,
+        *,
+        system_prompt: str | None = None,
+        history: Sequence[Mapping[str, Any]] | None = None,
+    ) -> AgentRunResult:
         all_tools = self._sandbox.list_tools()
         tools = self._select_tools(all_tools, goal)
+        if self._allow_subagents:
+            tools = [*tools, DELEGATE_SUBAGENT_TOOL]
         messages: list[dict[str, Any]] = []
         effective_system = DEFAULT_SYSTEM_PROMPT if system_prompt is None else system_prompt
         if effective_system:
             messages.append({"role": "system", "content": effective_system})
+        if history:
+            for entry in history:
+                role = str(entry.get("role", "user"))
+                content = str(entry.get("content", ""))
+                if role in {"user", "assistant"} and content:
+                    messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": goal})
 
-        has_vision_context = False
+        has_vision_context = self._forced_role == "vision"
         retried_tool_format = False
         switched_on_format_failure = False
         role_overrides: dict[str, str] = {}
-        is_ui_goal = any(keyword in goal.lower() for keyword in _UI_KEYWORDS)
+        is_ui_goal = self._forced_role == "browser" or any(
+            keyword in goal.lower() for keyword in _UI_KEYWORDS
+        )
         for step in range(1, self._config.max_steps + 1):
             if self._wait_if_paused is not None:
                 self._wait_if_paused()
-            agent = "vision" if has_vision_context else ("browser" if is_ui_goal else "coding")
+            agent = (
+                self._forced_role
+                if self._forced_role in {"coding", "browser", "vision"}
+                else ("vision" if has_vision_context else ("browser" if is_ui_goal else "coding"))
+            )
             model = self._resolve_model_for_agent(agent, role_overrides=role_overrides)
             self._emit({"type": "step_started", "step": step, "agent": agent, "model": model})
             completion, model = self._complete_with_fallback(
@@ -354,7 +490,40 @@ class AgentHarness:
                     final_answer=answer,
                 )
 
-            for call in tool_calls:
+            delegate_calls = [c for c in tool_calls if str(c.get("name")) == "delegate_subagent"]
+            regular_calls = [c for c in tool_calls if str(c.get("name")) != "delegate_subagent"]
+
+            if delegate_calls:
+                with ThreadPoolExecutor(max_workers=min(4, len(delegate_calls))) as pool:
+                    futures = [
+                        (
+                            str(call["id"]),
+                            pool.submit(
+                                self._run_subagent,
+                                step=step,
+                                role=str((call.get("arguments") or {}).get("role", "coding")),
+                                goal=str((call.get("arguments") or {}).get("goal", "")),
+                                requested_model=(
+                                    str(call["arguments"]["model"])
+                                    if isinstance(call.get("arguments"), Mapping)
+                                    and call["arguments"].get("model")
+                                    else None
+                                ),
+                            ),
+                        )
+                        for call in delegate_calls
+                    ]
+                    for call_id, fut in futures:
+                        sub_out = fut.result()
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call_id,
+                                "content": json.dumps(sub_out),
+                            }
+                        )
+
+            for call in regular_calls:
                 tool_name = str(call["name"])
                 call_id = str(call["id"])
                 arguments = call.get("arguments") or {}

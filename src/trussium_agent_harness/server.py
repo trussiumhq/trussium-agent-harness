@@ -35,12 +35,16 @@ from trussium_agent_harness.store import (
     ProjectCreate,
     ProjectRecord,
     RunRecord,
+    SessionCreate,
+    SessionMessage,
+    SessionRecord,
 )
 
 
 class RunStartRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=8000)
     project_id: str | None = None
+    session_id: str | None = None
     coding_model: str | None = None
     vision_model: str | None = None
     max_steps: int = Field(default=20, ge=1, le=100)
@@ -228,6 +232,25 @@ def create_app(
             "fallback_model": settings.fallback_model,
         }
 
+    @app.get("/api/sessions")
+    async def list_sessions() -> list[SessionRecord]:
+        return active_store.list_sessions()
+
+    @app.post("/api/sessions", status_code=201)
+    async def create_session(payload: SessionCreate) -> SessionRecord:
+        return active_store.create_session(project_id=payload.project_id, title=payload.title)
+
+    @app.get("/api/sessions/{session_id}/messages")
+    async def list_session_messages(session_id: str) -> list[SessionMessage]:
+        if active_store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="session_not_found")
+        return active_store.list_session_messages(session_id)
+
+    @app.delete("/api/sessions/{session_id}", status_code=204)
+    async def delete_session(session_id: str) -> None:
+        if not active_store.delete_session(session_id):
+            raise HTTPException(status_code=404, detail="session_not_found")
+
     @app.get("/api/runs")
     async def list_runs() -> list[RunRecord]:
         return active_store.list_runs()
@@ -238,6 +261,14 @@ def create_app(
         project = active_store.get_project(payload.project_id) if payload.project_id else None
         if payload.project_id and project is None:
             raise HTTPException(status_code=404, detail="project_not_found")
+        history: list[dict[str, str]] = []
+        if payload.session_id:
+            if active_store.get_session(payload.session_id) is None:
+                raise HTTPException(status_code=404, detail="session_not_found")
+            history = [
+                {"role": m.role, "content": m.content}
+                for m in active_store.list_session_messages(payload.session_id)
+            ]
 
         trussium_url = settings.trussium_url
         sandbox_url = settings.mcp_sandbox_url
@@ -270,7 +301,11 @@ def create_app(
             max_steps=payload.max_steps,
         )
 
-        record = active_store.create_run(project_id=payload.project_id, goal=payload.goal)
+        record = active_store.create_run(
+            project_id=payload.project_id,
+            goal=payload.goal,
+            session_id=payload.session_id,
+        )
         run_state = _ActiveRun()
         with runs_lock:
             active_runs[record.id] = run_state
@@ -298,13 +333,27 @@ def create_app(
             try:
                 harness = factory(config, prompt_fn, run_state.push)
                 harness.set_pause_hook(run_state.wait_if_paused)
-                result = harness.run(payload.goal)
+                result = harness.run(payload.goal, history=history)
                 active_store.finish_run(
                     record.id,
                     status=result.status,
                     steps=result.steps,
                     final_answer=result.final_answer,
                 )
+                if payload.session_id:
+                    active_store.append_session_message(
+                        payload.session_id,
+                        role="user",
+                        content=payload.goal,
+                        run_id=record.id,
+                    )
+                    if result.final_answer:
+                        active_store.append_session_message(
+                            payload.session_id,
+                            role="assistant",
+                            content=result.final_answer,
+                            run_id=record.id,
+                        )
             except (RuntimeError, ValueError, OSError) as exc:
                 active_store.finish_run(
                     record.id,

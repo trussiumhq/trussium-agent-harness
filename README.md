@@ -27,8 +27,8 @@ uv sync
 uv run trussium-agent ui --host 127.0.0.1 --port 8787
 ```
 
-Open `http://127.0.0.1:8787` to create projects linked to local folders or
-Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
+Open `http://127.0.0.1:8787` to create persistent conversation sessions (`GET/POST /api/sessions`) and projects linked to local folders or
+Kubernetes targets, delegate concurrent subtasks (`delegate_subagent`) with live per-subagent model cards, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
 `vision_model`, `fallback_model` (including `auto` role-based routing + automatic
 fallback on provider errors or invalid tool output, plus Workspace/Settings
 model dropdowns), `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
