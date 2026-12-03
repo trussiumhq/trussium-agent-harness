@@ -44,3 +44,35 @@ jobs:
           kubectl create namespace trussium-system
           kubectl -n trussium-system create secret generic trussium-mcp-sandbox --from-literal=token=ci-test-token
           kubectl apply --dry-run=server -f deploy/kubernetes.yaml
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop/src-tauri -> target"
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Install and build UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - name: Cargo check
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Build Tauri bundle
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: cd desktop && ../ui/node_modules/.bin/tauri build

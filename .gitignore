@@ -8,3 +8,4 @@ dist/
 build/
 *.egg-info/
 ui/node_modules/
+desktop/src-tauri/target/
