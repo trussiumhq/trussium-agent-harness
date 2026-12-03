@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-03)
+
+### Bug Fixes
+
+- **harness**: Increase TrussiumClient HTTP timeout for local vision models
+  ([#28](https://github.com/trussiumhq/trussium-agent-harness/pull/28),
+  [`5721c08`](https://github.com/trussiumhq/trussium-agent-harness/commit/5721c0875f92f7fe4f3fb59029aee5521b327c54))
+
+### Features
+
+- **harness,ui**: Per-agent model attribution, small-model retry, and model discovery
+  ([#30](https://github.com/trussiumhq/trussium-agent-harness/pull/30),
+  [`16ebdb2`](https://github.com/trussiumhq/trussium-agent-harness/commit/16ebdb2fd6f9744239b28d914b36525f638c5dc6))
+
+
 ## v0.8.1 (2026-12-03)
 
 ### Bug Fixes
