@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const API_BASE = isTauri ? "http://127.0.0.1:8787" : "";
 
 type Tab = "workspace" | "projects" | "settings";
 type Target = "local" | "kubernetes";
@@ -75,7 +79,7 @@ export function App() {
   }, []);
 
   async function refreshData() {
-    const [projRes, setRes] = await Promise.all([fetch("/api/projects"), fetch("/api/settings")]);
+    const [projRes, setRes] = await Promise.all([fetch(`${API_BASE}/api/projects`), fetch(`${API_BASE}/api/settings`)]);
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
     setProjects(projData);
@@ -85,9 +89,17 @@ export function App() {
     }
   }
 
+  async function browseFolder() {
+    if (!isTauri) return;
+    const selected = await openDialog({ directory: true, multiple: false, title: "Select Project Folder" });
+    if (typeof selected === "string" && selected.trim()) {
+      setNewPath(selected);
+    }
+  }
+
   async function createProject() {
     if (!newName.trim() || !newPath.trim()) return;
-    const res = await fetch("/api/projects", {
+    const res = await fetch(`${API_BASE}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: newName, folder_path: newPath, target: newTarget }),
@@ -103,13 +115,13 @@ export function App() {
   }
 
   async function deleteProject(id: string) {
-    await fetch(`/api/projects/${id}`, { method: "DELETE" });
+    await fetch(`${API_BASE}/api/projects/${id}`, { method: "DELETE" });
     setProjects((prev) => prev.filter((p) => p.id !== id));
   }
 
   async function saveSettings() {
     if (!settings) return;
-    const res = await fetch("/api/settings", {
+    const res = await fetch(`${API_BASE}/api/settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(settings),
@@ -128,7 +140,7 @@ export function App() {
     setPreviewSrc(null);
     setRunStatus("Running...");
 
-    const res = await fetch("/api/runs", {
+    const res = await fetch(`${API_BASE}/api/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ goal, project_id: activeProjectId || null }),
@@ -136,7 +148,7 @@ export function App() {
     const run = (await res.json()) as { id: string };
     setRunId(run.id);
 
-    const es = new EventSource(`/api/runs/${run.id}/events`);
+    const es = new EventSource(`${API_BASE}/api/runs/${run.id}/events`);
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
       setEvents((prev) => [...prev, ev]);
@@ -160,7 +172,7 @@ export function App() {
 
   async function resolveApproval(approved: boolean) {
     if (!runId) return;
-    await fetch(`/api/runs/${runId}/approve`, {
+    await fetch(`${API_BASE}/api/runs/${runId}/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ approved }),
@@ -307,7 +319,14 @@ export function App() {
             <strong style={{ display: "block", marginBottom: 10 }}>Create Project</strong>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={inputStyle} />
-              <input placeholder="Linked folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={inputStyle} />
+              <div style={{ display: "flex", gap: 6 }}>
+                <input placeholder="Linked folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1 }} />
+                {isTauri && (
+                  <button type="button" onClick={() => void browseFolder()} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 12 }}>
+                    Browse…
+                  </button>
+                )}
+              </div>
               <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={inputStyle}>
                 <option value="local">Local Host</option>
                 <option value="kubernetes">Kubernetes</option>

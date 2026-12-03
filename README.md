@@ -31,6 +31,22 @@ Open `http://127.0.0.1:8787` to create projects linked to local folders or
 Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
 `vision_model`, `SCREENSHOT_MAX_DIM`, and approve/deny side-effecting tools live.
 
+### Native Desktop App (Tauri v2: `.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`)
+
+The `desktop/` directory wraps the built `ui/` frontend in a Tauri v2 native shell
+with a native OS directory picker (`tauri-plugin-dialog`) and automatic sidecar
+startup/health check for `trussium-agent ui` on `127.0.0.1:8787`.
+
+```bash
+# Development (hot-reloads Vite UI + opens native Tauri window)
+cd desktop && ../ui/node_modules/.bin/tauri dev
+
+# Production installers (.dmg/.app on macOS, .msi/.exe on Windows, .AppImage/.deb on Linux)
+cd desktop && ../ui/node_modules/.bin/tauri build
+```
+
+Built installers are written to `desktop/src-tauri/target/release/bundle/`.
+
 ### CLI Run
 
 ```bash
