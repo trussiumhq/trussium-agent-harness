@@ -1,0 +1,343 @@
+import { useEffect, useState } from "react";
+
+type Tab = "workspace" | "projects" | "settings";
+type Target = "local" | "kubernetes";
+
+interface Project {
+  id: string;
+  name: string;
+  folder_path: string;
+  target: Target;
+  coding_model?: string | null;
+  vision_model?: string | null;
+}
+
+interface Settings {
+  trussium_url: string;
+  mcp_sandbox_url: string;
+  mcp_sandbox_token: string;
+  coding_model: string;
+  vision_model: string;
+  desktop_backend: string;
+  screenshot_max_dim: number;
+  approval_mode: string;
+}
+
+interface RunEvent {
+  type: string;
+  step?: number;
+  model?: string;
+  tool?: string;
+  arguments?: Record<string, unknown>;
+  final_answer?: string;
+  image_data?: string;
+  image_media_type?: string;
+  message?: string;
+}
+
+const cardStyle: React.CSSProperties = {
+  background: "#1e293b",
+  border: "1px solid #334155",
+  borderRadius: 12,
+  padding: 16,
+};
+
+const inputStyle: React.CSSProperties = {
+  width: "100%",
+  boxSizing: "border-box",
+  background: "#0f172a",
+  color: "#e2e8f0",
+  border: "1px solid #475569",
+  borderRadius: 8,
+  padding: "8px 10px",
+  fontSize: 13,
+};
+
+export function App() {
+  const [tab, setTab] = useState<Tab>("workspace");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>("");
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [goal, setGoal] = useState("");
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [runStatus, setRunStatus] = useState("Idle");
+  const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const [newName, setNewName] = useState("");
+  const [newPath, setNewPath] = useState("");
+  const [newTarget, setNewTarget] = useState<Target>("local");
+
+  useEffect(() => {
+    void refreshData();
+  }, []);
+
+  async function refreshData() {
+    const [projRes, setRes] = await Promise.all([fetch("/api/projects"), fetch("/api/settings")]);
+    const projData = (await projRes.json()) as Project[];
+    const setData = (await setRes.json()) as Settings;
+    setProjects(projData);
+    setSettings(setData);
+    if (projData.length > 0 && !activeProjectId) {
+      setActiveProjectId(projData[0].id);
+    }
+  }
+
+  async function createProject() {
+    if (!newName.trim() || !newPath.trim()) return;
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newName, folder_path: newPath, target: newTarget }),
+    });
+    if (res.ok) {
+      const created = (await res.json()) as Project;
+      setProjects((prev) => [created, ...prev]);
+      setActiveProjectId(created.id);
+      setNewName("");
+      setNewPath("");
+      setTab("workspace");
+    }
+  }
+
+  async function deleteProject(id: string) {
+    await fetch(`/api/projects/${id}`, { method: "DELETE" });
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+  }
+
+  async function saveSettings() {
+    if (!settings) return;
+    const res = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    });
+    if (res.ok) {
+      setSettings((await res.json()) as Settings);
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 1800);
+    }
+  }
+
+  async function startRun() {
+    if (!goal.trim()) return;
+    setEvents([]);
+    setPendingApproval(null);
+    setPreviewSrc(null);
+    setRunStatus("Running...");
+
+    const res = await fetch("/api/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ goal, project_id: activeProjectId || null }),
+    });
+    const run = (await res.json()) as { id: string };
+    setRunId(run.id);
+
+    const es = new EventSource(`/api/runs/${run.id}/events`);
+    es.onmessage = (msg) => {
+      const ev = JSON.parse(msg.data) as RunEvent;
+      setEvents((prev) => [...prev, ev]);
+      if (ev.type === "approval_required" && ev.tool) {
+        setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
+        setRunStatus("Waiting for approval");
+      } else if (ev.type === "tool_executed" && ev.image_data && ev.image_media_type) {
+        setPreviewSrc(`data:${ev.image_media_type};base64,${ev.image_data}`);
+      } else if (ev.type === "completed") {
+        setRunStatus("Completed");
+      } else if (ev.type === "error") {
+        setRunStatus("Error");
+      }
+    };
+    es.addEventListener("done", () => {
+      es.close();
+      setPendingApproval(null);
+      setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
+    });
+  }
+
+  async function resolveApproval(approved: boolean) {
+    if (!runId) return;
+    await fetch(`/api/runs/${runId}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved }),
+    });
+    setPendingApproval(null);
+    setRunStatus("Running...");
+  }
+
+  const activeProject = projects.find((p) => p.id === activeProjectId);
+
+  return (
+    <div style={{ maxWidth: 1120, margin: "0 auto", padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
+      <header style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, borderBottom: "1px solid #334155", paddingBottom: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 18 }}>Trussium Agent Harness</h1>
+          <div style={{ fontSize: 12, color: "#94a3b8" }}>
+            {activeProject ? `${activeProject.name} (${activeProject.folder_path})` : "No project linked"}
+          </div>
+        </div>
+        <nav style={{ display: "flex", gap: 8 }}>
+          {(["workspace", "projects", "settings"] as Tab[]).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              style={{
+                padding: "6px 14px",
+                borderRadius: 8,
+                border: "1px solid #475569",
+                background: tab === t ? "#2563eb" : "#1e293b",
+                color: "#f8fafc",
+                cursor: "pointer",
+                fontSize: 13,
+                textTransform: "capitalize",
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      {tab === "workspace" && (
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div style={cardStyle}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                <strong>Run Goal</strong>
+                <select
+                  value={activeProjectId}
+                  onChange={(e) => setActiveProjectId(e.target.value)}
+                  style={{ ...inputStyle, width: "auto" }}
+                >
+                  <option value="">Default workspace</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </div>
+              <textarea
+                rows={3}
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                placeholder="Describe coding, Playwright browser, or desktop UI goal..."
+                style={inputStyle}
+              />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+                <span style={{ fontSize: 12, color: "#94a3b8" }}>Status: {runStatus}</span>
+                <button onClick={() => void startRun()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
+                  Run Agent
+                </button>
+              </div>
+            </div>
+
+            {pendingApproval && (
+              <div style={{ ...cardStyle, borderColor: "#f59e0b" }}>
+                <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
+                <div style={{ fontSize: 13, marginBottom: 10 }}>
+                  Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button onClick={() => void resolveApproval(true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
+                    Approve
+                  </button>
+                  <button onClick={() => void resolveApproval(false)} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer" }}>
+                    Deny
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div style={cardStyle}>
+              <strong style={{ display: "block", marginBottom: 8 }}>Execution Timeline</strong>
+              {events.length === 0 ? (
+                <div style={{ fontSize: 13, color: "#94a3b8" }}>No events yet.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {events.map((ev, i) => (
+                    <div key={i} style={{ padding: 10, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
+                      <strong>{ev.type}</strong> {ev.step ? `· step ${ev.step}` : ""} {ev.model ? `· ${ev.model}` : ""} {ev.tool ? `· ${ev.tool}` : ""}
+                      {ev.final_answer && <div style={{ marginTop: 4, color: "#cbd5e1" }}>{ev.final_answer}</div>}
+                      {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div style={cardStyle}>
+            <strong style={{ display: "block", marginBottom: 8 }}>Vision Context Preview</strong>
+            {previewSrc ? (
+              <img src={previewSrc} alt="Sandbox screenshot" style={{ width: "100%", borderRadius: 8, border: "1px solid #334155" }} />
+            ) : (
+              <div style={{ fontSize: 12, color: "#94a3b8" }}>Screenshots from browser_screenshot or desktop_screenshot appear here.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "projects" && (
+        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+          <div style={cardStyle}>
+            <strong style={{ display: "block", marginBottom: 10 }}>Linked Projects</strong>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {projects.map((p) => (
+                <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 10, borderRadius: 8, background: "#0f172a", border: "1px solid #334155" }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>{p.name} ({p.target})</div>
+                    <div style={{ fontSize: 12, color: "#94a3b8", fontFamily: "monospace" }}>{p.folder_path}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button onClick={() => { setActiveProjectId(p.id); setTab("workspace"); }} style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid #475569", background: "#1e293b", color: "#fff", cursor: "pointer", fontSize: 12 }}>
+                      Open
+                    </button>
+                    <button onClick={() => void deleteProject(p.id)} style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: 12 }}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={cardStyle}>
+            <strong style={{ display: "block", marginBottom: 10 }}>Create Project</strong>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={inputStyle} />
+              <input placeholder="Linked folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={inputStyle} />
+              <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={inputStyle}>
+                <option value="local">Local Host</option>
+                <option value="kubernetes">Kubernetes</option>
+              </select>
+              <button onClick={() => void createProject()} style={{ padding: "8px 12px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
+                Create &amp; Link
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "settings" && settings && (
+        <div style={{ ...cardStyle, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+          <label style={{ fontSize: 12 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>coding_model<input value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>vision_model<input value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>DESKTOP_BACKEND<input value={settings.desktop_backend} onChange={(e) => setSettings({ ...settings, desktop_backend: e.target.value })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>SCREENSHOT_MAX_DIM<input type="number" value={settings.screenshot_max_dim} onChange={(e) => setSettings({ ...settings, screenshot_max_dim: Number(e.target.value) })} style={inputStyle} /></label>
+          <label style={{ fontSize: 12 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={inputStyle}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
+          <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 12, color: "#4ade80" }}>{savedNotice ? "Settings saved" : ""}</span>
+            <button onClick={() => void saveSettings()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
+              Save Settings
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

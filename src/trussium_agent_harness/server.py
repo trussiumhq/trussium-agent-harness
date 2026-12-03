@@ -1,0 +1,265 @@
+"""Local FastAPI + SSE server for the Trussium Agent Harness UI."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import queue
+import threading
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from trussium_agent_harness.config import (
+    DEFAULT_K8S_SANDBOX_URL,
+    DEFAULT_K8S_TRUSSIUM_URL,
+    HarnessConfig,
+)
+from trussium_agent_harness.loop import AgentHarness
+from trussium_agent_harness.store import (
+    HarnessSettings,
+    HarnessStore,
+    ProjectCreate,
+    ProjectRecord,
+    RunRecord,
+)
+
+
+class RunStartRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=8000)
+    project_id: str | None = None
+    max_steps: int = Field(default=20, ge=1, le=100)
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+
+
+@dataclass
+class _ActiveRun:
+    events: queue.Queue[dict[str, Any] | None] = field(default_factory=queue.Queue)
+    history: list[dict[str, Any]] = field(default_factory=list)
+    approval_event: threading.Event = field(default_factory=threading.Event)
+    approval_decision: bool = False
+    pending_approval: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def push(self, event: dict[str, Any] | None) -> None:
+        if event is not None:
+            with self.lock:
+                self.history.append(event)
+        self.events.put(event)
+
+
+HarnessFactory = Callable[
+    [
+        HarnessConfig,
+        Callable[[str, Mapping[str, Any]], bool],
+        Callable[[dict[str, Any]], None],
+    ],
+    AgentHarness,
+]
+
+
+def _default_harness_factory(
+    config: HarnessConfig,
+    approval_prompt: Callable[[str, Mapping[str, Any]], bool],
+    on_event: Callable[[dict[str, Any]], None],
+) -> AgentHarness:
+    return AgentHarness(config, approval_prompt=approval_prompt, on_event=on_event)
+
+
+def create_app(
+    *,
+    store: HarnessStore | None = None,
+    static_dir: Path | None = None,
+    harness_factory: HarnessFactory | None = None,
+) -> FastAPI:
+    owned_store = store is None
+    active_store = store or HarnessStore()
+    factory = harness_factory or _default_harness_factory
+    ui_dir = static_dir or (Path(__file__).resolve().parent / "static")
+    active_runs: dict[str, _ActiveRun] = {}
+    runs_lock = threading.Lock()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if owned_store:
+                active_store.close()
+
+    app = FastAPI(title="Trussium Agent Harness UI", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/health/live")
+    async def health_live() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/projects")
+    async def list_projects() -> list[ProjectRecord]:
+        return active_store.list_projects()
+
+    @app.post("/api/projects", status_code=201)
+    async def create_project(payload: ProjectCreate) -> ProjectRecord:
+        return active_store.create_project(payload)
+
+    @app.delete("/api/projects/{project_id}")
+    async def delete_project(project_id: str) -> dict[str, bool]:
+        if not active_store.delete_project(project_id):
+            raise HTTPException(status_code=404, detail="project_not_found")
+        return {"deleted": True}
+
+    @app.get("/api/settings")
+    async def get_settings() -> HarnessSettings:
+        return active_store.get_settings()
+
+    @app.put("/api/settings")
+    async def update_settings(payload: HarnessSettings) -> HarnessSettings:
+        return active_store.update_settings(payload)
+
+    @app.get("/api/runs")
+    async def list_runs() -> list[RunRecord]:
+        return active_store.list_runs()
+
+    @app.post("/api/runs", status_code=201)
+    async def start_run(payload: RunStartRequest) -> RunRecord:
+        settings = active_store.get_settings()
+        project = active_store.get_project(payload.project_id) if payload.project_id else None
+        if payload.project_id and project is None:
+            raise HTTPException(status_code=404, detail="project_not_found")
+
+        trussium_url = settings.trussium_url
+        sandbox_url = settings.mcp_sandbox_url
+        if project is not None and project.target == "kubernetes":
+            if trussium_url == "http://127.0.0.1:9000":
+                trussium_url = DEFAULT_K8S_TRUSSIUM_URL
+            if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
+                sandbox_url = DEFAULT_K8S_SANDBOX_URL
+
+        coding_model = (project.coding_model if project else None) or settings.coding_model
+        vision_model = (project.vision_model if project else None) or settings.vision_model
+        config = HarnessConfig(
+            trussium_url=trussium_url,
+            coding_model=coding_model,
+            vision_model=vision_model,
+            mcp_sandbox_url=sandbox_url,
+            mcp_sandbox_token=settings.mcp_sandbox_token,
+            approval_mode=settings.approval_mode,
+            max_steps=payload.max_steps,
+        )
+
+        record = active_store.create_run(project_id=payload.project_id, goal=payload.goal)
+        run_state = _ActiveRun()
+        with runs_lock:
+            active_runs[record.id] = run_state
+
+        def prompt_fn(tool_name: str, arguments: Mapping[str, Any]) -> bool:
+            with run_state.lock:
+                run_state.approval_decision = False
+                run_state.approval_event.clear()
+                run_state.pending_approval = True
+            run_state.push(
+                {
+                    "type": "approval_required",
+                    "run_id": record.id,
+                    "tool": tool_name,
+                    "arguments": dict(arguments),
+                }
+            )
+            signaled = run_state.approval_event.wait(timeout=300.0)
+            with run_state.lock:
+                run_state.pending_approval = False
+                return run_state.approval_decision if signaled else False
+
+        def worker() -> None:
+            harness: AgentHarness | None = None
+            try:
+                harness = factory(config, prompt_fn, run_state.push)
+                result = harness.run(payload.goal)
+                active_store.finish_run(
+                    record.id,
+                    status=result.status,
+                    steps=result.steps,
+                    final_answer=result.final_answer,
+                )
+            except (RuntimeError, ValueError, OSError) as exc:
+                active_store.finish_run(
+                    record.id,
+                    status="error",
+                    steps=0,
+                    final_answer=str(exc),
+                )
+                run_state.push({"type": "error", "message": str(exc)})
+            finally:
+                if harness is not None:
+                    harness.close()
+                run_state.push(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return record
+
+    @app.post("/api/runs/{run_id}/approve")
+    async def approve_run(run_id: str, payload: ApprovalDecisionRequest) -> dict[str, bool]:
+        with runs_lock:
+            run_state = active_runs.get(run_id)
+        if run_state is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        with run_state.lock:
+            if not run_state.pending_approval:
+                raise HTTPException(status_code=409, detail="no_pending_approval")
+            run_state.approval_decision = payload.approved
+            run_state.approval_event.set()
+        return {"approved": payload.approved}
+
+    @app.get("/api/runs/{run_id}/events")
+    async def stream_run_events(run_id: str) -> StreamingResponse:
+        with runs_lock:
+            run_state = active_runs.get(run_id)
+        if run_state is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+
+        async def event_stream() -> AsyncIterator[str]:
+            while True:
+                item = await asyncio.to_thread(run_state.events.get)
+                if item is None:
+                    yield "event: done\ndata: {}\n\n"
+                    break
+                yield f"data: {json.dumps(item)}\n\n"
+
+        return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+    assets_dir = ui_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/")
+    async def index() -> Any:
+        index_file = ui_dir / "index.html"
+        if index_file.is_file():
+            return FileResponse(index_file)
+        return HTMLResponse(
+            "<html><body><h1>Trussium Agent Harness API</h1>"
+            "<p>Build the frontend in <code>ui/</code> to serve the web UI.</p></body></html>"
+        )
+
+    return app
+
+
+def serve_ui(*, host: str = "127.0.0.1", port: int = 8787) -> None:
+    uvicorn.run(create_app(), host=host, port=port)

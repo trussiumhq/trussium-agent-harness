@@ -7,6 +7,7 @@ import sys
 
 from trussium_agent_harness.config import ApprovalMode, HarnessConfig, RuntimeTarget
 from trussium_agent_harness.loop import AgentHarness
+from trussium_agent_harness.server import serve_ui
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,11 +33,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Policy for side-effecting coding and browser tools.",
     )
     run_cmd.add_argument("--max-steps", type=int, default=None, help="Maximum agent loop steps.")
+
+    ui_cmd = sub.add_parser("ui", help="Start the local Harness UI and REST/SSE server.")
+    ui_cmd.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1).")
+    ui_cmd.add_argument("--port", type=int, default=8787, help="Bind port (default 8787).")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "ui":
+        serve_ui(host=args.host, port=args.port)
+        return 0
     if args.command != "run":
         return 2
 

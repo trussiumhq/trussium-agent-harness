@@ -10,8 +10,11 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = [
+    "fastapi>=0.115.0",
     "httpx>=0.28.1",
+    "pydantic>=2.10.0",
     "trussium-sdk @ git+https://github.com/trussiumhq/trussium-python.git@main",
+    "uvicorn[standard]>=0.34.0",
 ]
 
 [project.scripts]

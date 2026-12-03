@@ -18,6 +18,21 @@ built on `trussium-sdk` (`trussium-python`) and `trussium-mcp-sandbox`.
 
 ## Local Usage (Linux / macOS / Windows)
 
+### Interactive Web UI (Projects, Folder Linking & Settings)
+
+Start the local Harness UI server (SQLite-backed projects/settings + REST/SSE):
+
+```bash
+uv sync
+uv run trussium-agent ui --host 127.0.0.1 --port 8787
+```
+
+Open `http://127.0.0.1:8787` to create projects linked to local folders or
+Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
+`vision_model`, `SCREENSHOT_MAX_DIM`, and approve/deny side-effecting tools live.
+
+### CLI Run
+
 ```bash
 uv sync
 MCP_SANDBOX_TOKEN=dev-sandbox-token uv run trussium-agent run \
