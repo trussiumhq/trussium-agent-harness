@@ -113,6 +113,8 @@ export function App() {
   const [sessionMessages, setSessionMessages] = useState<SessionMessage[]>([]);
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+  const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
+  const [showRightBrowser, setShowRightBrowser] = useState<boolean>(true);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -416,9 +418,9 @@ export function App() {
   const activeProject = projects.find((p) => p.id === activeProjectId);
 
   return (
-    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#0f172a", color: "#e2e8f0", minHeight: "100vh", display: "grid", gridTemplateColumns: "250px minmax(0, 1fr) 420px", gap: 12, padding: 12, boxSizing: "border-box" }}>
+    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#0f172a", color: "#e2e8f0", minHeight: "100vh", display: "grid", gridTemplateColumns: `${showLeftSidebar ? "250px " : ""}minmax(0, 1fr)${showRightBrowser ? " 420px" : ""}`, gap: 12, padding: 12, boxSizing: "border-box" }}>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
-      <aside style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 12, height: "calc(100vh - 24px)", position: "sticky", top: 12, overflowY: "auto" }}>
+      {showLeftSidebar && <aside style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 12, height: "calc(100vh - 24px)", position: "sticky", top: 12, overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <strong style={{ fontSize: 14 }}>Trussium</strong>
           <span style={{ fontSize: 11, color: "#94a3b8" }}>{isTauri ? "Desktop" : "Web"}</span>
@@ -592,15 +594,39 @@ export function App() {
             {savedNotice && <span style={{ fontSize: 11, color: "#4ade80" }}>Settings saved</span>}
           </div>
         )}
-      </aside>
+      </aside>}
 
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: "calc(100vh - 24px)" }}>
         <div style={{ ...cardStyle, flex: 1 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
-            <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                aria-label="Toggle left sidebar"
+                title={showLeftSidebar ? "Minimize left sidebar" : "Expand left sidebar"}
+                onClick={() => setShowLeftSidebar((v) => !v)}
+                style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: showLeftSidebar ? "#1e293b" : "#0f172a", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                  <line x1="5.5" y1="2.5" x2="5.5" y2="13.5" />
+                </svg>
+              </button>
               <strong>{activeProject ? activeProject.name : "Default Workspace"}</strong>
-              <span style={{ fontSize: 11, color: "#94a3b8", marginLeft: 8 }}>Status: {runStatus}</span>
+              <span style={{ fontSize: 11, color: "#94a3b8" }}>Status: {runStatus}</span>
+              <button
+                type="button"
+                aria-label="Toggle right browser"
+                title={showRightBrowser ? "Minimize right browser" : "Expand right browser"}
+                onClick={() => setShowRightBrowser((v) => !v)}
+                style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: showRightBrowser ? "#1e293b" : "#0f172a", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                  <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
+                </svg>
+              </button>
             </div>
             {settings && (
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -745,7 +771,7 @@ export function App() {
       </main>
 
       {/* RIGHT PANE: Internal Browser */}
-      <aside style={{ ...cardStyle, position: "sticky", top: 12, height: "calc(100vh - 24px)", overflowY: "auto" }}>
+      {showRightBrowser && <aside style={{ ...cardStyle, position: "sticky", top: 12, height: "calc(100vh - 24px)", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
           <strong>Internal Browser</strong>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -827,7 +853,7 @@ export function App() {
         ) : (
           <div style={{ fontSize: 12, color: "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</div>
         )}
-      </aside>
+      </aside>}
     </div>
   );
 }
