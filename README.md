@@ -29,7 +29,9 @@ uv run trussium-agent ui --host 127.0.0.1 --port 8787
 
 Open `http://127.0.0.1:8787` to create projects linked to local folders or
 Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
-`vision_model`, `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
+`vision_model`, `fallback_model` (including `auto` role-based routing + automatic
+fallback on provider errors or invalid tool output, plus Workspace/Settings
+model dropdowns), `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
 and use the interactive **Internal Browser** panel (click-on-viewport, typing,
 Back/Forward, **Live: On/Off** WebSocket CDP screencast stream, and **Take
 Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`, with

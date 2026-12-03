@@ -175,6 +175,92 @@ class AgentHarness:
         if self._on_event is not None:
             self._on_event(event)
 
+    def _resolve_model_for_agent(self, agent: str, *, role_overrides: dict[str, str]) -> str:
+        if agent in role_overrides:
+            return role_overrides[agent]
+        configured = (
+            self._config.vision_model if agent == "vision" else self._config.coding_model
+        ).strip()
+        if configured and configured.lower() != "auto":
+            return configured
+        available = [m for m in self._config.available_models if m and m.lower() != "auto"]
+        if agent in {"vision", "browser"}:
+            for candidate in available:
+                if candidate.lower().startswith(("gemini-", "gpt-4o", "gpt-4.1")):
+                    return candidate
+            for candidate in available:
+                if "vl" in candidate.lower():
+                    return candidate
+        else:
+            for candidate in available:
+                lower = candidate.lower()
+                if any(
+                    tok in lower
+                    for tok in ("coder", "qwen", "deepseek", "llama", "gemini-", "gpt-")
+                ):
+                    return candidate
+        if available:
+            return available[0]
+        if self._config.fallback_model.strip():
+            return self._config.fallback_model.strip()
+        return "gpt-4.1-mini"
+
+    def _fallback_candidates(self, current_model: str) -> list[str]:
+        candidates: list[str] = []
+        explicit = self._config.fallback_model.strip()
+        if explicit and explicit.lower() != "auto" and explicit != current_model:
+            candidates.append(explicit)
+        for candidate in self._config.available_models:
+            if (
+                candidate
+                and candidate.lower() != "auto"
+                and candidate != current_model
+                and candidate not in candidates
+            ):
+                candidates.append(candidate)
+        return candidates
+
+    def _resolve_fallback_model(self, current_model: str) -> str | None:
+        candidates = self._fallback_candidates(current_model)
+        return candidates[0] if candidates else None
+
+    def _complete_with_fallback(
+        self,
+        *,
+        step: int,
+        agent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        role_overrides: dict[str, str],
+    ) -> tuple[dict[str, Any], str]:
+        payload = {"model": model, "messages": messages, "tools": tools}
+        try:
+            return self._trussium.complete(payload), model
+        except Exception as exc:  # noqa: BLE001
+            last_exc: Exception = exc
+            prev_model = model
+            for fallback in self._fallback_candidates(model):
+                role_overrides[agent] = fallback
+                self._emit(
+                    {
+                        "type": "model_switched",
+                        "step": step,
+                        "agent": agent,
+                        "from_model": prev_model,
+                        "model": fallback,
+                        "reason": str(last_exc),
+                    }
+                )
+                try:
+                    return self._trussium.complete(
+                        {"model": fallback, "messages": messages, "tools": tools}
+                    ), fallback
+                except Exception as next_exc:  # noqa: BLE001
+                    last_exc = next_exc
+                    prev_model = fallback
+            raise last_exc
+
     def close(self) -> None:
         if self._owns_trussium:
             self._trussium.close()
@@ -192,19 +278,22 @@ class AgentHarness:
 
         has_vision_context = False
         retried_tool_format = False
+        switched_on_format_failure = False
+        role_overrides: dict[str, str] = {}
         is_ui_goal = any(keyword in goal.lower() for keyword in _UI_KEYWORDS)
         for step in range(1, self._config.max_steps + 1):
             if self._wait_if_paused is not None:
                 self._wait_if_paused()
             agent = "vision" if has_vision_context else ("browser" if is_ui_goal else "coding")
-            model = self._config.vision_model if has_vision_context else self._config.coding_model
+            model = self._resolve_model_for_agent(agent, role_overrides=role_overrides)
             self._emit({"type": "step_started", "step": step, "agent": agent, "model": model})
-            completion = self._trussium.complete(
-                {
-                    "model": model,
-                    "messages": messages,
-                    "tools": tools,
-                }
+            completion, model = self._complete_with_fallback(
+                step=step,
+                agent=agent,
+                model=model,
+                messages=messages,
+                tools=tools,
+                role_overrides=role_overrides,
             )
             choice = completion["choices"][0]
             assistant_msg = dict(choice["message"])
@@ -230,6 +319,26 @@ class AgentHarness:
                         }
                     )
                     continue
+                if (
+                    retried_tool_format
+                    and not switched_on_format_failure
+                    and (not stripped or looks_like_raw_tool_json)
+                ):
+                    fallback = self._resolve_fallback_model(model)
+                    if fallback is not None:
+                        switched_on_format_failure = True
+                        role_overrides[agent] = fallback
+                        self._emit(
+                            {
+                                "type": "model_switched",
+                                "step": step,
+                                "agent": agent,
+                                "from_model": model,
+                                "model": fallback,
+                                "reason": "empty_or_invalid_tool_output",
+                            }
+                        )
+                        continue
                 self._emit(
                     {
                         "type": "completed",

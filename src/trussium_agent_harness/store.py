@@ -46,6 +46,7 @@ class HarnessSettings(BaseModel):
     mcp_sandbox_token: str = ""
     coding_model: str = "gpt-4.1-mini"
     vision_model: str = "gpt-4.1-mini"
+    fallback_model: str = ""
     desktop_backend: DesktopBackend = "auto"
     screenshot_max_dim: int = Field(default=1024, ge=64, le=8192)
     approval_mode: ApprovalMode = "prompt"
@@ -103,6 +104,7 @@ class HarnessStore:
                     mcp_sandbox_token TEXT NOT NULL,
                     coding_model TEXT NOT NULL,
                     vision_model TEXT NOT NULL,
+                    fallback_model TEXT NOT NULL DEFAULT '',
                     desktop_backend TEXT NOT NULL,
                     screenshot_max_dim INTEGER NOT NULL,
                     approval_mode TEXT NOT NULL
@@ -118,6 +120,11 @@ class HarnessStore:
                 );
                 """
             )
+            cols = {row[1] for row in self._conn.execute("PRAGMA table_info(settings)").fetchall()}
+            if "fallback_model" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE settings ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''"
+                )
             cur = self._conn.execute("SELECT COUNT(*) FROM settings WHERE id = 1")
             if int(cur.fetchone()[0]) == 0:
                 defaults = HarnessSettings()
@@ -125,9 +132,9 @@ class HarnessStore:
                     """
                     INSERT INTO settings (
                         id, trussium_url, mcp_sandbox_url, mcp_sandbox_token,
-                        coding_model, vision_model, desktop_backend,
+                        coding_model, vision_model, fallback_model, desktop_backend,
                         screenshot_max_dim, approval_mode
-                    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         defaults.trussium_url,
@@ -135,6 +142,7 @@ class HarnessStore:
                         defaults.mcp_sandbox_token,
                         defaults.coding_model,
                         defaults.vision_model,
+                        defaults.fallback_model,
                         defaults.desktop_backend,
                         defaults.screenshot_max_dim,
                         defaults.approval_mode,
@@ -198,7 +206,7 @@ class HarnessStore:
         with self._lock:
             row = self._conn.execute(
                 "SELECT trussium_url, mcp_sandbox_url, mcp_sandbox_token, coding_model, "
-                "vision_model, desktop_backend, screenshot_max_dim, approval_mode "
+                "vision_model, fallback_model, desktop_backend, screenshot_max_dim, approval_mode "
                 "FROM settings WHERE id = 1"
             ).fetchone()
         return HarnessSettings.model_validate(dict(row))
@@ -209,7 +217,7 @@ class HarnessStore:
                 """
                 UPDATE settings
                 SET trussium_url = ?, mcp_sandbox_url = ?, mcp_sandbox_token = ?,
-                    coding_model = ?, vision_model = ?, desktop_backend = ?,
+                    coding_model = ?, vision_model = ?, fallback_model = ?, desktop_backend = ?,
                     screenshot_max_dim = ?, approval_mode = ?
                 WHERE id = 1
                 """,
@@ -219,6 +227,7 @@ class HarnessStore:
                     settings.mcp_sandbox_token,
                     settings.coding_model,
                     settings.vision_model,
+                    settings.fallback_model,
                     settings.desktop_backend,
                     settings.screenshot_max_dim,
                     settings.approval_mode,
