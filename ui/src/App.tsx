@@ -72,18 +72,18 @@ interface RunEvent {
 }
 
 const cardStyle: React.CSSProperties = {
-  background: "#1e293b",
-  border: "1px solid #334155",
-  borderRadius: 12,
-  padding: 16,
+  background: "#18181b",
+  border: "1px solid #27272a",
+  borderRadius: 10,
+  padding: 14,
 };
 
 const inputStyle: React.CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
-  background: "#0f172a",
-  color: "#e2e8f0",
-  border: "1px solid #475569",
+  background: "#111113",
+  color: "#e4e4e7",
+  border: "1px solid #27272a",
   borderRadius: 8,
   padding: "8px 10px",
   fontSize: 13,
@@ -418,9 +418,9 @@ export function App() {
   const activeProject = projects.find((p) => p.id === activeProjectId);
 
   return (
-    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#0f172a", color: "#e2e8f0", minHeight: "100vh", display: "grid", gridTemplateColumns: `${showLeftSidebar ? "250px " : ""}minmax(0, 1fr)${showRightBrowser ? " 420px" : ""}`, gap: 12, padding: 12, boxSizing: "border-box" }}>
+    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#141416", color: "#e4e4e7", width: "100vw", height: "100vh", overflow: "hidden", display: "grid", gridTemplateColumns: `${showLeftSidebar ? "250px " : ""}minmax(0, 1fr)${showRightBrowser ? " 420px" : ""}`, gap: 0, padding: 0, boxSizing: "border-box" }}>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
-      {showLeftSidebar && <aside style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 12, height: "calc(100vh - 24px)", position: "sticky", top: 12, overflowY: "auto" }}>
+      {showLeftSidebar && <aside style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
@@ -611,8 +611,8 @@ export function App() {
       </aside>}
 
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
-      <main style={{ display: "flex", flexDirection: "column", gap: 12, minHeight: "calc(100vh - 24px)" }}>
-        <div style={{ ...cardStyle, flex: 1 }}>
+      <main style={{ background: "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
+        <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
@@ -758,7 +758,7 @@ export function App() {
           </div>
         )}
 
-        <div style={{ ...cardStyle, borderRadius: 16, padding: "12px 14px" }}>
+        <div style={{ margin: "0 16px 14px 16px", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}>
           <textarea
             rows={2}
             value={goal}
@@ -840,7 +840,7 @@ export function App() {
       </main>
 
       {/* RIGHT PANE: Internal Browser */}
-      {showRightBrowser && <aside style={{ ...cardStyle, position: "sticky", top: 12, height: "calc(100vh - 24px)", overflowY: "auto" }}>
+      {showRightBrowser && <aside style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
           <strong>Internal Browser</strong>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
