@@ -120,10 +120,7 @@ class HarnessStore:
                 );
                 """
             )
-            cols = {
-                row[1]
-                for row in self._conn.execute("PRAGMA table_info(settings)").fetchall()
-            }
+            cols = {row[1] for row in self._conn.execute("PRAGMA table_info(settings)").fetchall()}
             if "fallback_model" not in cols:
                 self._conn.execute(
                     "ALTER TABLE settings ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''"

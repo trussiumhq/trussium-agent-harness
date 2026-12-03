@@ -205,7 +205,10 @@ def create_app(
                                         found.append(name)
                 except (httpx.HTTPError, ValueError):
                     continue
-        if os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip():
+        if (
+            os.environ.get("GEMINI_API_KEY", "").strip()
+            or os.environ.get("GOOGLE_API_KEY", "").strip()
+        ):
             for gem in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
                 if gem not in found:
                     found.append(gem)

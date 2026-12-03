@@ -77,7 +77,9 @@ class _InvalidFormatPrimaryTrussium:
         model = str(payload["model"])
         self.models_called.append(model)
         if model == "qwen3:0.6b":
-            return {"choices": [{"message": {"role": "assistant", "content": '{"name":"read_file"}'}}]}
+            return {
+                "choices": [{"message": {"role": "assistant", "content": '{"name":"read_file"}'}}]
+            }
         return {
             "choices": [
                 {
@@ -169,13 +171,18 @@ def test_fallback_model_on_provider_error_and_invalid_tool_json() -> None:
     ).run("Read file")
     assert res_fmt.status == "completed"
     assert res_fmt.final_answer == "valid answer from gemini-3.5-flash-lite"
-    assert any(ev["type"] == "model_switched" and ev["model"] == "gemini-3.5-flash-lite" for ev in fmt_events)
+    assert any(
+        ev["type"] == "model_switched" and ev["model"] == "gemini-3.5-flash-lite"
+        for ev in fmt_events
+    )
 
 
 def test_store_persists_fallback_model(tmp_path: Path) -> None:
     store = HarnessStore(tmp_path / "harness.db")
     updated = store.update_settings(
-        HarnessSettings(coding_model="auto", vision_model="auto", fallback_model="gemini-3.5-flash-lite")
+        HarnessSettings(
+            coding_model="auto", vision_model="auto", fallback_model="gemini-3.5-flash-lite"
+        )
     )
     assert updated.coding_model == "auto"
     assert updated.vision_model == "auto"

@@ -192,7 +192,10 @@ class AgentHarness:
         else:
             for candidate in available:
                 lower = candidate.lower()
-                if any(tok in lower for tok in ("coder", "qwen", "deepseek", "llama", "gemini-", "gpt-")):
+                if any(
+                    tok in lower
+                    for tok in ("coder", "qwen", "deepseek", "llama", "gemini-", "gpt-")
+                ):
                     return candidate
         if available:
             return available[0]
