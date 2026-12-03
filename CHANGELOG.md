@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.3.0 (2026-12-03)
+
+### Features
+
+- **desktop**: Add Tauri v2 native desktop app and installer bundling
+  ([#16](https://github.com/trussiumhq/trussium-agent-harness/pull/16),
+  [`5386320`](https://github.com/trussiumhq/trussium-agent-harness/commit/53863203655b1049a4185ffb58dae014e78afb6f))
+
+
 ## v0.2.0 (2026-12-03)
 
 ### Continuous Integration
