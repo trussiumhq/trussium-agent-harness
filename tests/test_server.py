@@ -121,3 +121,78 @@ def test_server_projects_settings_and_sse_approval(tmp_path: Path) -> None:
         assert collected[-1]["final_answer"] == "done:True"
 
     store.close()
+
+
+def test_internal_browser_endpoints(tmp_path: Path) -> None:
+    import httpx
+
+    from trussium_agent_harness.loop import MCPSandboxClient
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def sandbox_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content.decode("utf-8"))
+        params = payload["params"]
+        name = str(params["name"])
+        args = dict(params["arguments"])
+        calls.append((name, args))
+        if name == "browser_screenshot":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "structuredContent": {
+                            "url": "https://example.com/",
+                            "data": "ZmFrZV9wbmc=",
+                            "media_type": "image/png",
+                        }
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {"structuredContent": {"url": args.get("url", "https://example.com/")}},
+            },
+        )
+
+    store = HarnessStore(tmp_path / "harness.db")
+    app = create_app(
+        store=store,
+        sandbox_factory=lambda url, token: MCPSandboxClient(
+            url,
+            token,
+            http_client=httpx.Client(transport=httpx.MockTransport(sandbox_handler)),
+        ),
+    )
+
+    with TestClient(app) as client:
+        nav = client.post("/api/browser/navigate", json={"url": "example.com"})
+        assert nav.status_code == 200
+        assert nav.json() == {
+            "url": "https://example.com/",
+            "image_data": "ZmFrZV9wbmc=",
+            "image_media_type": "image/png",
+        }
+
+        scroll = client.post("/api/browser/scroll", json={"delta_x": 0, "delta_y": 450})
+        assert scroll.status_code == 200
+        assert scroll.json()["image_data"] == "ZmFrZV9wbmc="
+
+        shot = client.post("/api/browser/screenshot", json={"full_page": False})
+        assert shot.status_code == 200
+        assert shot.json()["url"] == "https://example.com/"
+
+    assert [c[0] for c in calls] == [
+        "browser_navigate",
+        "browser_screenshot",
+        "browser_scroll",
+        "browser_screenshot",
+        "browser_screenshot",
+    ]
+    assert calls[0][1] == {"url": "https://example.com"}
+    store.close()

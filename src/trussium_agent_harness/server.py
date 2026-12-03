@@ -24,7 +24,7 @@ from trussium_agent_harness.config import (
     DEFAULT_K8S_TRUSSIUM_URL,
     HarnessConfig,
 )
-from trussium_agent_harness.loop import AgentHarness
+from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
 from trussium_agent_harness.store import (
     HarnessSettings,
     HarnessStore,
@@ -42,6 +42,19 @@ class RunStartRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     approved: bool
+
+
+class BrowserNavigateRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+class BrowserScrollRequest(BaseModel):
+    delta_x: int = Field(default=0, ge=-5000, le=5000)
+    delta_y: int = Field(default=500, ge=-5000, le=5000)
+
+
+class BrowserScreenshotRequest(BaseModel):
+    full_page: bool = False
 
 
 @dataclass
@@ -83,10 +96,12 @@ def create_app(
     store: HarnessStore | None = None,
     static_dir: Path | None = None,
     harness_factory: HarnessFactory | None = None,
+    sandbox_factory: Callable[[str, str], MCPSandboxClient] | None = None,
 ) -> FastAPI:
     owned_store = store is None
     active_store = store or HarnessStore()
     factory = harness_factory or _default_harness_factory
+    make_sandbox = sandbox_factory or MCPSandboxClient
     ui_dir = static_dir or (Path(__file__).resolve().parent / "static")
     active_runs: dict[str, _ActiveRun] = {}
     runs_lock = threading.Lock()
@@ -243,6 +258,72 @@ def create_app(
                 yield f"data: {json.dumps(item)}\n\n"
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+    def _run_browser_action(
+        action: tuple[str, Mapping[str, Any]] | None,
+        *,
+        full_page: bool = False,
+        fallback_url: str | None = None,
+    ) -> dict[str, Any]:
+        settings = active_store.get_settings()
+        client = make_sandbox(settings.mcp_sandbox_url, settings.mcp_sandbox_token)
+        try:
+            url = fallback_url or ""
+            if action is not None:
+                res = client.call_tool(action[0], action[1])
+                structured = res.get("structuredContent")
+                if res.get("isError") or (
+                    isinstance(structured, Mapping) and structured.get("error")
+                ):
+                    err = (
+                        structured.get("error") if isinstance(structured, Mapping) else None
+                    ) or "browser_action_failed"
+                    raise HTTPException(status_code=502, detail=str(err))
+                if isinstance(structured, Mapping) and isinstance(structured.get("url"), str):
+                    url = structured["url"]
+            shot = client.call_tool("browser_screenshot", {"full_page": full_page})
+            shot_data = shot.get("structuredContent")
+            if shot.get("isError") or not isinstance(shot_data, Mapping) or shot_data.get("error"):
+                err = (
+                    shot_data.get("error") if isinstance(shot_data, Mapping) else None
+                ) or "invalid_browser_screenshot"
+                raise HTTPException(status_code=502, detail=str(err))
+            return {
+                "url": str(shot_data.get("url") or url),
+                "image_data": shot_data.get("data"),
+                "image_media_type": shot_data.get("media_type") or "image/png",
+            }
+        except HTTPException:
+            raise
+        except (RuntimeError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            client.close()
+
+    @app.post("/api/browser/navigate")
+    async def browser_navigate(payload: BrowserNavigateRequest) -> dict[str, Any]:
+        url = payload.url.strip()
+        if "://" not in url:
+            url = f"https://{url}"
+        return await asyncio.to_thread(
+            _run_browser_action,
+            ("browser_navigate", {"url": url}),
+            fallback_url=url,
+        )
+
+    @app.post("/api/browser/screenshot")
+    async def browser_screenshot(
+        payload: BrowserScreenshotRequest | None = None,
+    ) -> dict[str, Any]:
+        full_page = payload.full_page if payload is not None else False
+        return await asyncio.to_thread(_run_browser_action, None, full_page=full_page)
+
+    @app.post("/api/browser/scroll")
+    async def browser_scroll(payload: BrowserScrollRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_browser_action,
+            ("browser_scroll", {"delta_x": payload.delta_x, "delta_y": payload.delta_y}),
+        )
 
     assets_dir = ui_dir / "assets"
     if assets_dir.is_dir():

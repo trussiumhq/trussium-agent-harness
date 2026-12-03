@@ -29,7 +29,8 @@ uv run trussium-agent ui --host 127.0.0.1 --port 8787
 
 Open `http://127.0.0.1:8787` to create projects linked to local folders or
 Kubernetes targets, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
-`vision_model`, `SCREENSHOT_MAX_DIM`, and approve/deny side-effecting tools live.
+`vision_model`, `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
+and use the built-in **Internal Browser** panel backed by `trussium-mcp-sandbox`.
 
 ### Native Desktop App (Tauri v2: `.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`)
 
