@@ -186,8 +186,10 @@ class AgentHarness:
         available = [m for m in self._config.available_models if m and m.lower() != "auto"]
         if agent in {"vision", "browser"}:
             for candidate in available:
-                lower = candidate.lower()
-                if lower.startswith(("gemini-", "gpt-4o", "gpt-4.1")) or "vl" in lower:
+                if candidate.lower().startswith(("gemini-", "gpt-4o", "gpt-4.1")):
+                    return candidate
+            for candidate in available:
+                if "vl" in candidate.lower():
                     return candidate
         else:
             for candidate in available:
@@ -203,14 +205,24 @@ class AgentHarness:
             return self._config.fallback_model.strip()
         return "gpt-4.1-mini"
 
-    def _resolve_fallback_model(self, current_model: str) -> str | None:
+    def _fallback_candidates(self, current_model: str) -> list[str]:
+        candidates: list[str] = []
         explicit = self._config.fallback_model.strip()
         if explicit and explicit.lower() != "auto" and explicit != current_model:
-            return explicit
+            candidates.append(explicit)
         for candidate in self._config.available_models:
-            if candidate and candidate.lower() != "auto" and candidate != current_model:
-                return candidate
-        return None
+            if (
+                candidate
+                and candidate.lower() != "auto"
+                and candidate != current_model
+                and candidate not in candidates
+            ):
+                candidates.append(candidate)
+        return candidates
+
+    def _resolve_fallback_model(self, current_model: str) -> str | None:
+        candidates = self._fallback_candidates(current_model)
+        return candidates[0] if candidates else None
 
     def _complete_with_fallback(
         self,
@@ -225,24 +237,29 @@ class AgentHarness:
         payload = {"model": model, "messages": messages, "tools": tools}
         try:
             return self._trussium.complete(payload), model
-        except Exception as exc:
-            fallback = self._resolve_fallback_model(model)
-            if fallback is None:
-                raise
-            role_overrides[agent] = fallback
-            self._emit(
-                {
-                    "type": "model_switched",
-                    "step": step,
-                    "agent": agent,
-                    "from_model": model,
-                    "model": fallback,
-                    "reason": str(exc),
-                }
-            )
-            return self._trussium.complete(
-                {"model": fallback, "messages": messages, "tools": tools}
-            ), fallback
+        except Exception as exc:  # noqa: BLE001
+            last_exc: Exception = exc
+            prev_model = model
+            for fallback in self._fallback_candidates(model):
+                role_overrides[agent] = fallback
+                self._emit(
+                    {
+                        "type": "model_switched",
+                        "step": step,
+                        "agent": agent,
+                        "from_model": prev_model,
+                        "model": fallback,
+                        "reason": str(last_exc),
+                    }
+                )
+                try:
+                    return self._trussium.complete(
+                        {"model": fallback, "messages": messages, "tools": tools}
+                    ), fallback
+                except Exception as next_exc:  # noqa: BLE001
+                    last_exc = next_exc
+                    prev_model = fallback
+            raise last_exc
 
     def close(self) -> None:
         if self._owns_trussium:
