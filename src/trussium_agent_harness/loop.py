@@ -136,6 +136,7 @@ class AgentHarness:
         sandbox_client: MCPSandboxClient | None = None,
         approval_prompt: Callable[[str, Mapping[str, Any]], bool] | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        wait_if_paused: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         if trussium_client is not None:
@@ -161,6 +162,10 @@ class AgentHarness:
         self._owns_sandbox = sandbox_client is None
         self._approval_prompt = approval_prompt or self._default_prompt
         self._on_event = on_event
+        self._wait_if_paused = wait_if_paused
+
+    def set_pause_hook(self, wait_if_paused: Callable[[], None] | None) -> None:
+        self._wait_if_paused = wait_if_paused
 
     def _emit(self, event: dict[str, Any]) -> None:
         if self._on_event is not None:
@@ -183,6 +188,8 @@ class AgentHarness:
 
         has_vision_context = False
         for step in range(1, self._config.max_steps + 1):
+            if self._wait_if_paused is not None:
+                self._wait_if_paused()
             model = self._config.vision_model if has_vision_context else self._config.coding_model
             self._emit({"type": "step_started", "step": step, "model": model})
             completion = self._trussium.complete(
