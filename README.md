@@ -52,10 +52,10 @@ cd desktop && ../ui/node_modules/.bin/tauri dev
 cd desktop && ../ui/node_modules/.bin/tauri build
 ```
 
-Built installers are written to `desktop/src-tauri/target/release/bundle/`. Tagged
+Built installers are written to `desktop/src-tauri/target/release/bundle/` (or `target/universal-apple-darwin/release/bundle/` for universal macOS builds). Tagged
 releases (`v*`) also sync `desktop/src-tauri/tauri.conf.json` and `Cargo.toml`
-versions to the release tag and build/attach `.dmg`, `.msi`, `.exe`,
-`.AppImage`, `.deb`, and `SHA256SUMS-*.txt` files to GitHub Releases via
+versions to the release tag and build/attach a universal `.dmg` (Intel `x86_64` + Apple Silicon `arm64`), `.msi`, `.exe`,
+`.AppImage`, `.deb`, and `SHA256SUMS-*.txt` files (with dot-normalized GitHub Release filenames) to GitHub Releases via
 [release-desktop.yml](.github/workflows/release-desktop.yml).
 
 #### Optional Signing & Installer Verification
