@@ -674,18 +674,20 @@ export function App() {
                 ))}
               </div>
             )}
-              <button
-                type="button"
-                aria-label="Toggle right browser"
-                title={showRightBrowser ? "Minimize right browser" : "Expand right browser"}
-                onClick={() => setShowRightBrowser((v) => !v)}
-                style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: showRightBrowser ? "#1e293b" : "#0f172a", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                  <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-                  <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
-                </svg>
-              </button>
+              {!showRightBrowser && (
+                <button
+                  type="button"
+                  aria-label="Toggle right browser"
+                  title="Expand right browser"
+                  onClick={() => setShowRightBrowser(true)}
+                  style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+                    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                    <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
+                  </svg>
+                </button>
+              )}
             </div>
           </div>
 
@@ -826,6 +828,18 @@ export function App() {
             </button>
             <button onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
               Refresh
+            </button>
+            <button
+              type="button"
+              aria-label="Toggle right browser"
+              title="Minimize right browser"
+              onClick={() => setShowRightBrowser(false)}
+              style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
+              </svg>
             </button>
           </div>
         </div>
