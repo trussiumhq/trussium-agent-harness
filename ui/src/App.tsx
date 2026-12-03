@@ -22,6 +22,7 @@ interface Settings {
   mcp_sandbox_token: string;
   coding_model: string;
   vision_model: string;
+  fallback_model: string;
   desktop_backend: string;
   screenshot_max_dim: number;
   approval_mode: string;
@@ -32,6 +33,8 @@ interface RunEvent {
   step?: number;
   agent?: string;
   model?: string;
+  from_model?: string;
+  reason?: string;
   tool?: string;
   arguments?: Record<string, unknown>;
   output?: string;
@@ -78,12 +81,16 @@ export function App() {
   const [liveStream, setLiveStream] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
+  const [liveModels, setLiveModels] = useState<Record<string, string>>({});
+  const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [newPath, setNewPath] = useState("");
   const [newTarget, setNewTarget] = useState<Target>("local");
+  const [newCodingModel, setNewCodingModel] = useState<string>("");
+  const [newVisionModel, setNewVisionModel] = useState<string>("");
 
   useEffect(() => {
     void refreshData();
@@ -154,7 +161,13 @@ export function App() {
     const res = await fetch(`${API_BASE}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newName, folder_path: newPath, target: newTarget }),
+      body: JSON.stringify({
+        name: newName,
+        folder_path: newPath,
+        target: newTarget,
+        coding_model: newCodingModel || null,
+        vision_model: newVisionModel || null,
+      }),
     });
     if (res.ok) {
       const created = (await res.json()) as Project;
@@ -162,6 +175,8 @@ export function App() {
       setActiveProjectId(created.id);
       setNewName("");
       setNewPath("");
+      setNewCodingModel("");
+      setNewVisionModel("");
       setTab("workspace");
     }
   }
@@ -190,12 +205,18 @@ export function App() {
     setEvents([]);
     setPendingApproval(null);
     setPreviewSrc(null);
+    setLiveModels({});
     setRunStatus("Running...");
 
     const res = await fetch(`${API_BASE}/api/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal, project_id: activeProjectId || null }),
+      body: JSON.stringify({
+        goal,
+        project_id: activeProjectId || null,
+        coding_model: workspaceModel || null,
+        vision_model: workspaceModel || null,
+      }),
     });
     const run = (await res.json()) as { id: string };
     setRunId(run.id);
@@ -206,6 +227,9 @@ export function App() {
       setEvents((prev) => [...prev, ev]);
       if (ev.agent) {
         setActiveAgent(ev.agent);
+        if (ev.model) {
+          setLiveModels((prev) => ({ ...prev, [ev.agent as string]: ev.model as string }));
+        }
       }
       if (ev.type === "approval_required" && ev.tool) {
         setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
@@ -355,18 +379,36 @@ export function App() {
                 placeholder="Describe coding, Playwright browser, or desktop UI goal..."
                 style={inputStyle}
               />
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 10, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 12, color: "#94a3b8" }}>Status: {runStatus}</span>
-                <button onClick={() => void startRun()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
-                  Run Agent
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <select
+                    aria-label="Model"
+                    value={workspaceModel}
+                    onChange={(e) => setWorkspaceModel(e.target.value)}
+                    style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 12 }}
+                  >
+                    <option value="">
+                      Default ({activeProject?.coding_model || settings?.coding_model || "auto"})
+                    </option>
+                    <option value="auto">Auto (role + fallback)</option>
+                    {availableModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <button onClick={() => void startRun()} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
+                    Run Agent
+                  </button>
+                </div>
               </div>
               {settings && (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155" }}>
                   {[
-                    { role: "coding", label: "Coding Agent", model: activeProject?.coding_model || settings.coding_model },
-                    { role: "vision", label: "Vision Agent", model: activeProject?.vision_model || settings.vision_model },
-                    { role: "browser", label: "Browser Agent", model: activeProject?.coding_model || settings.coding_model },
+                    { role: "coding", label: "Coding Agent", model: liveModels.coding || workspaceModel || activeProject?.coding_model || settings.coding_model },
+                    { role: "vision", label: "Vision Agent", model: liveModels.vision || workspaceModel || activeProject?.vision_model || settings.vision_model },
+                    { role: "browser", label: "Browser Agent", model: liveModels.browser || workspaceModel || activeProject?.coding_model || settings.coding_model },
                   ].map((item) => {
                     const isActive = activeAgent === item.role;
                     return (
@@ -429,6 +471,11 @@ export function App() {
                       )}
                       {ev.output && (
                         <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#a7f3d0", overflowX: "auto", whiteSpace: "pre-wrap", fontSize: 11 }}>{ev.output}</pre>
+                      )}
+                      {ev.from_model && ev.model && (
+                        <div style={{ marginTop: 4, color: "#fbbf24" }}>
+                          Switched <code>{ev.from_model}</code> → <code>{ev.model}</code>{ev.reason ? ` (${ev.reason})` : ""}
+                        </div>
                       )}
                       {ev.final_answer && <div style={{ marginTop: 6, color: "#cbd5e1", whiteSpace: "pre-wrap" }}>{ev.final_answer}</div>}
                       {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
@@ -643,6 +690,20 @@ export function App() {
                 <option value="local">Local Host</option>
                 <option value="kubernetes">Kubernetes</option>
               </select>
+              <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={inputStyle}>
+                <option value="">Coding model: Inherit Settings</option>
+                <option value="auto">Coding model: auto</option>
+                {availableModels.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+              <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={inputStyle}>
+                <option value="">Vision model: Inherit Settings</option>
+                <option value="auto">Vision model: auto</option>
+                {availableModels.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
               <button onClick={() => void createProject()} style={{ padding: "8px 12px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
                 Create &amp; Link
               </button>
@@ -656,13 +717,33 @@ export function App() {
           <label style={{ fontSize: 12 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={inputStyle} /></label>
-          <label style={{ fontSize: 12 }}>coding_model<input list="trussium-models" value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={inputStyle} /></label>
-          <label style={{ fontSize: 12 }}>vision_model<input list="trussium-models" value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={inputStyle} /></label>
-          <datalist id="trussium-models">
-            {availableModels.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
+          <label style={{ fontSize: 12 }}>
+            coding_model
+            <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={inputStyle}>
+              <option value="auto">auto (role + fallback)</option>
+              {Array.from(new Set([...availableModels, settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          <label style={{ fontSize: 12 }}>
+            vision_model
+            <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={inputStyle}>
+              <option value="auto">auto (role + fallback)</option>
+              {Array.from(new Set([...availableModels, settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          <label style={{ fontSize: 12 }}>
+            fallback_model
+            <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={inputStyle}>
+              <option value="">None (auto-pick next available)</option>
+              {Array.from(new Set([...availableModels, settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </label>
           <label style={{ fontSize: 12 }}>DESKTOP_BACKEND<input value={settings.desktop_backend} onChange={(e) => setSettings({ ...settings, desktop_backend: e.target.value })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>SCREENSHOT_MAX_DIM<input type="number" value={settings.screenshot_max_dim} onChange={(e) => setSettings({ ...settings, screenshot_max_dim: Number(e.target.value) })} style={inputStyle} /></label>
           <label style={{ fontSize: 12 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={inputStyle}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>

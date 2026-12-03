@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import queue
 import threading
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -40,6 +41,8 @@ from trussium_agent_harness.store import (
 class RunStartRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=8000)
     project_id: str | None = None
+    coding_model: str | None = None
+    vision_model: str | None = None
     max_steps: int = Field(default=20, ge=1, le=100)
 
 
@@ -180,43 +183,46 @@ def create_app(
     async def update_settings(payload: HarnessSettings) -> HarnessSettings:
         return active_store.update_settings(payload)
 
+    def _discover_models(settings: HarnessSettings) -> list[str]:
+        found: list[str] = []
+        with httpx.Client(timeout=2.0) as client:
+            for url in (
+                f"{settings.trussium_url.rstrip('/')}/v1/models",
+                "http://127.0.0.1:11434/api/tags",
+            ):
+                try:
+                    resp = client.get(url)
+                    if resp.status_code != 200:
+                        continue
+                    data = resp.json()
+                    for key in ("data", "models"):
+                        items = data.get(key)
+                        if isinstance(items, list):
+                            for item in items:
+                                if isinstance(item, Mapping):
+                                    name = item.get("id") or item.get("name")
+                                    if isinstance(name, str) and name not in found:
+                                        found.append(name)
+                except (httpx.HTTPError, ValueError):
+                    continue
+        if os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip():
+            for gem in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
+                if gem not in found:
+                    found.append(gem)
+        for configured in (settings.coding_model, settings.vision_model, settings.fallback_model):
+            if configured and configured.lower() != "auto" and configured not in found:
+                found.append(configured)
+        return found
+
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
         settings = active_store.get_settings()
-        discovered: list[str] = []
-
-        def _fetch() -> list[str]:
-            found: list[str] = []
-            with httpx.Client(timeout=2.0) as client:
-                for url in (
-                    f"{settings.trussium_url.rstrip('/')}/v1/models",
-                    "http://127.0.0.1:11434/api/tags",
-                ):
-                    try:
-                        resp = client.get(url)
-                        if resp.status_code != 200:
-                            continue
-                        data = resp.json()
-                        for key in ("data", "models"):
-                            items = data.get(key)
-                            if isinstance(items, list):
-                                for item in items:
-                                    if isinstance(item, Mapping):
-                                        name = item.get("id") or item.get("name")
-                                        if isinstance(name, str) and name not in found:
-                                            found.append(name)
-                    except (httpx.HTTPError, ValueError):
-                        continue
-            return found
-
-        discovered = await asyncio.to_thread(_fetch)
-        for configured in (settings.coding_model, settings.vision_model):
-            if configured and configured not in discovered:
-                discovered.append(configured)
+        discovered = await asyncio.to_thread(_discover_models, settings)
         return {
             "models": discovered,
             "coding_model": settings.coding_model,
             "vision_model": settings.vision_model,
+            "fallback_model": settings.fallback_model,
         }
 
     @app.get("/api/runs")
@@ -238,14 +244,25 @@ def create_app(
             if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
                 sandbox_url = DEFAULT_K8S_SANDBOX_URL
 
-        coding_model = (project.coding_model if project else None) or settings.coding_model
-        vision_model = (project.vision_model if project else None) or settings.vision_model
+        coding_model = (
+            payload.coding_model
+            or (project.coding_model if project else None)
+            or settings.coding_model
+        )
+        vision_model = (
+            payload.vision_model
+            or (project.vision_model if project else None)
+            or settings.vision_model
+        )
+        discovered = await asyncio.to_thread(_discover_models, settings)
         config = HarnessConfig(
             trussium_url=trussium_url,
             coding_model=coding_model,
             vision_model=vision_model,
             mcp_sandbox_url=sandbox_url,
             mcp_sandbox_token=settings.mcp_sandbox_token,
+            fallback_model=settings.fallback_model,
+            available_models=tuple(discovered),
             approval_mode=settings.approval_mode,
             max_steps=payload.max_steps,
         )

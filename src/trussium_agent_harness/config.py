@@ -27,6 +27,8 @@ class HarnessConfig:
     mcp_sandbox_url: str
     mcp_sandbox_token: str
     trussium_api_key: str | None = None
+    fallback_model: str = ""
+    available_models: tuple[str, ...] = ()
     approval_mode: ApprovalMode = "prompt"
     max_steps: int = 20
 
@@ -59,6 +61,7 @@ class HarnessConfig:
             vision_model=resolved_vision,
             mcp_sandbox_url=os.environ.get("MCP_SANDBOX_URL", default_sandbox),
             mcp_sandbox_token=os.environ.get("MCP_SANDBOX_TOKEN", ""),
+            fallback_model=os.environ.get("TRUSSIUM_FALLBACK_MODEL", ""),
             approval_mode=resolved_approval,
             max_steps=max_steps or int(os.environ.get("TRUSSIUM_MAX_STEPS", "20")),
         )
