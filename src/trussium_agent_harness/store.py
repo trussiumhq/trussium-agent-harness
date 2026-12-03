@@ -76,6 +76,10 @@ class SessionCreate(BaseModel):
     title: str = Field(default="New Session", min_length=1, max_length=160)
 
 
+class SessionUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+
+
 class SessionMessage(BaseModel):
     id: int
     session_id: str
@@ -374,6 +378,21 @@ class HarnessStore:
             cur = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             self._conn.commit()
             return cur.rowcount > 0
+
+    def rename_session(self, session_id: str, title: str) -> SessionRecord | None:
+        cleaned = title.strip()
+        if not cleaned:
+            return None
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
+                (cleaned, now, session_id),
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_session(session_id)
 
     def append_session_message(
         self,

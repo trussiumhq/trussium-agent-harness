@@ -110,6 +110,7 @@ export function App() {
   const [liveModels, setLiveModels] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
+  const [sessionFilter, setSessionFilter] = useState<string>("");
   const [sessionMessages, setSessionMessages] = useState<SessionMessage[]>([]);
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
@@ -218,6 +219,36 @@ export function App() {
       setActiveSessionId(created.id);
       setSessionMessages([]);
     }
+  }
+
+  async function renameActiveSession() {
+    if (!activeSessionId) return;
+    const current = sessions.find((s) => s.id === activeSessionId);
+    const nextTitle = window.prompt("Rename conversation:", current?.title || "");
+    if (!nextTitle || !nextTitle.trim()) return;
+    const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: nextTitle.trim() }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as SessionRecord;
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    }
+  }
+
+  async function exportActiveSession() {
+    if (!activeSessionId) return;
+    const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}/export?format=markdown`);
+    if (!res.ok) return;
+    const data = (await res.json()) as { title: string; markdown: string };
+    const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "session"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function browseFolder() {
@@ -471,7 +502,25 @@ export function App() {
         </div>
 
         <div>
-          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 4 }}>Conversations</div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: "#94a3b8" }}>Conversations</span>
+            {activeSessionId && (
+              <div style={{ display: "flex", gap: 4 }}>
+                <button type="button" title="Rename conversation" onClick={() => void renameActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
+                  ✎
+                </button>
+                <button type="button" title="Export markdown" onClick={() => void exportActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
+                  ↓
+                </button>
+              </div>
+            )}
+          </div>
+          <input
+            value={sessionFilter}
+            onChange={(e) => setSessionFilter(e.target.value)}
+            placeholder="Search conversations..."
+            style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
+          />
           <select
             aria-label="Session"
             value={activeSessionId}
@@ -479,9 +528,11 @@ export function App() {
             style={{ ...inputStyle, fontSize: 12 }}
           >
             <option value="">One-off run (no session)</option>
-            {sessions.map((s) => (
-              <option key={s.id} value={s.id}>{s.title}</option>
-            ))}
+            {sessions
+              .filter((s) => !sessionFilter.trim() || s.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
+              .map((s) => (
+                <option key={s.id} value={s.id}>{s.title}</option>
+              ))}
           </select>
         </div>
 
