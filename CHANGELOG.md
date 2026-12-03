@@ -1,0 +1,28 @@
+# CHANGELOG
+
+<!-- version list -->
+
+## v0.2.0 (2026-12-03)
+
+### Continuous Integration
+
+- Add Docker Compose and kind Kubernetes manifest smoke tests
+  ([#10](https://github.com/trussiumhq/trussium-agent-harness/pull/10),
+  [`f503b45`](https://github.com/trussiumhq/trussium-agent-harness/commit/f503b4501d093bd69e72da2c3feec5f90b82bdb8))
+
+### Documentation
+
+- **governance**: Add standard Trussium governance and security policies
+  ([#12](https://github.com/trussiumhq/trussium-agent-harness/pull/12),
+  [`105db31`](https://github.com/trussiumhq/trussium-agent-harness/commit/105db3159591fa1e6a810c202c873c6a30cb8b72))
+
+### Features
+
+- **ui**: Add local Harness REST/SSE server, SQLite store, and React/Vite UI
+  ([#14](https://github.com/trussiumhq/trussium-agent-harness/pull/14),
+  [`37876ca`](https://github.com/trussiumhq/trussium-agent-harness/commit/37876caa3d65c22ed6f8c5d606d20da3292e8703))
+
+
+## v0.1.0 (2026-12-02)
+
+- Initial Release
