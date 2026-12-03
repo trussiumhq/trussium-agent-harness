@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.8.0 (2026-12-03)
+
+### Features
+
+- **release,ui,server**: Add desktop release installers and live WS browser stream
+  ([#26](https://github.com/trussiumhq/trussium-agent-harness/pull/26),
+  [`76a88d1`](https://github.com/trussiumhq/trussium-agent-harness/commit/76a88d183183ea302de1719d51710223dd56b5e6))
+
+
 ## v0.7.0 (2026-12-03)
 
 ### Features
