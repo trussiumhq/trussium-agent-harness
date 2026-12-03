@@ -182,3 +182,28 @@ def test_session_history_persists_across_runs(tmp_path: Path) -> None:
     msgs = client.get(f"/api/sessions/{session_id}/messages")
     assert msgs.status_code == 200
     assert len(msgs.json()) == 4
+
+
+def test_session_rename_and_export(tmp_path: Path) -> None:
+    store = HarnessStore(tmp_path / "harness.db")
+    app = create_app(store=store)
+    client = TestClient(app)
+
+    created = client.post("/api/sessions", json={"title": "Initial Title"}).json()
+    session_id = created["id"]
+    store.append_session_message(session_id, role="user", content="Hello")
+    store.append_session_message(session_id, role="assistant", content="Hi there")
+
+    renamed = client.patch(f"/api/sessions/{session_id}", json={"title": "Renamed Session"})
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "Renamed Session"
+
+    md_export = client.get(f"/api/sessions/{session_id}/export?format=markdown")
+    assert md_export.status_code == 200
+    assert "# Renamed Session" in md_export.json()["markdown"]
+    assert "Hello" in md_export.json()["markdown"]
+
+    json_export = client.get(f"/api/sessions/{session_id}/export?format=json")
+    assert json_export.status_code == 200
+    assert json_export.json()["session"]["title"] == "Renamed Session"
+    assert len(json_export.json()["messages"]) == 2

@@ -38,6 +38,7 @@ from trussium_agent_harness.store import (
     SessionCreate,
     SessionMessage,
     SessionRecord,
+    SessionUpdate,
 )
 
 
@@ -250,6 +251,32 @@ def create_app(
     async def delete_session(session_id: str) -> None:
         if not active_store.delete_session(session_id):
             raise HTTPException(status_code=404, detail="session_not_found")
+
+    @app.patch("/api/sessions/{session_id}")
+    async def rename_session(session_id: str, payload: SessionUpdate) -> SessionRecord:
+        updated = active_store.rename_session(session_id, payload.title)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="session_not_found")
+        return updated
+
+    @app.get("/api/sessions/{session_id}/export")
+    async def export_session(session_id: str, format: str = "markdown") -> dict[str, Any]:
+        session = active_store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="session_not_found")
+        messages = active_store.list_session_messages(session_id, limit=200)
+        if format == "json":
+            return {
+                "session": session.model_dump(),
+                "messages": [m.model_dump() for m in messages],
+            }
+        lines = [f"# {session.title}", ""]
+        for msg in messages:
+            lines.append(f"## {msg.role.capitalize()}")
+            lines.append("")
+            lines.append(msg.content)
+            lines.append("")
+        return {"session_id": session.id, "title": session.title, "markdown": "\n".join(lines)}
 
     @app.get("/api/runs")
     async def list_runs() -> list[RunRecord]:
