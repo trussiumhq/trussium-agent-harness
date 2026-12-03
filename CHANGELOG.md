@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.1 (2026-12-03)
+
+### Bug Fixes
+
+- **ci**: Unset empty Apple/Tauri signing env vars in release-desktop.yml
+  ([#38](https://github.com/trussiumhq/trussium-agent-harness/pull/38),
+  [`33ea77e`](https://github.com/trussiumhq/trussium-agent-harness/commit/33ea77e42b000300b7a73a97cba0448990fbdcd5))
+
+
 ## v0.10.0 (2026-12-03)
 
 ### Bug Fixes
