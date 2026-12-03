@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-03)
+
+### Bug Fixes
+
+- **server**: Surface MCP sandbox isError details from browser endpoints
+  ([#22](https://github.com/trussiumhq/trussium-agent-harness/pull/22),
+  [`979d00b`](https://github.com/trussiumhq/trussium-agent-harness/commit/979d00be576eb2d7015d3a7b50d92e4cfeb8f8c3))
+
+### Features
+
+- **ui,server**: Add interactive Internal Browser panel backed by MCP sandbox
+  ([#22](https://github.com/trussiumhq/trussium-agent-harness/pull/22),
+  [`979d00b`](https://github.com/trussiumhq/trussium-agent-harness/commit/979d00be576eb2d7015d3a7b50d92e4cfeb8f8c3))
+
+
 ## v0.5.0 (2026-12-03)
 
 ### Features
