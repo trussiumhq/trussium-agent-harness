@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.20.0 (2026-12-04)
+
+### Features
+
+- **auth,ui**: Add Trussium Cloud sign-in endpoints/UI, sticky header, and usage time series
+  ([#62](https://github.com/trussiumhq/trussium-agent-harness/pull/62),
+  [`7470b59`](https://github.com/trussiumhq/trussium-agent-harness/commit/7470b59b396ebedd623d2b6e34c28b8c4b2a812a))
+
+
 ## v0.19.0 (2026-12-04)
 
 ### Documentation
