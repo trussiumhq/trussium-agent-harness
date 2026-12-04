@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-04)
+
+### Features
+
+- **ui,budgets**: Add utilization pill, context meter, and budget fields
+  ([#56](https://github.com/trussiumhq/trussium-agent-harness/pull/56),
+  [`6e2b6b5`](https://github.com/trussiumhq/trussium-agent-harness/commit/6e2b6b5905dda2b65bb29987d4eff0a73d826a7a))
+
+
 ## v0.15.0 (2026-12-04)
 
 ### Features
