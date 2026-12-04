@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.19.0 (2026-12-04)
+
+### Documentation
+
+- **readme**: Document Utilization Pill, Context Window Meter, and OS theme
+  ([#60](https://github.com/trussiumhq/trussium-agent-harness/pull/60),
+  [`a6809ad`](https://github.com/trussiumhq/trussium-agent-harness/commit/a6809ad1ec1a3fdd6f90bafcc19532a2037267df))
+
+### Features
+
+- **ui**: Add inline Steps dropdown, localStorage persistence, and Stop/Queue button
+  ([#61](https://github.com/trussiumhq/trussium-agent-harness/pull/61),
+  [`57c4fee`](https://github.com/trussiumhq/trussium-agent-harness/commit/57c4fee54d5f6e9be6e533b381c8375e9c0b22a7))
+
+
 ## v0.18.1 (2026-12-04)
 
 ### Bug Fixes
