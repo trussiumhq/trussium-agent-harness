@@ -116,6 +116,17 @@ export function App() {
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
+  const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
+  const isRunActive = runStatus === "Running..." || runStatus === "Waiting for approval" || isPaused;
+
+  useEffect(() => {
+    if (!isRunActive && queuedMessages.length > 0 && (runStatus === "Completed" || runStatus === "Cancelled" || runStatus === "Idle")) {
+      const [next, ...rest] = queuedMessages;
+      setQueuedMessages(rest);
+      setGoal(next);
+    }
+  }, [isRunActive, queuedMessages, runStatus]);
+
   const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
   const [telemetry, setTelemetry] = useState<{
     totals: { requests: number; fallbacks: number; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number };
@@ -141,6 +152,30 @@ export function App() {
       clearInterval(id);
     };
   }, []);
+
+  useEffect(() => {
+    if (!activeSessionId || events.length === 0) return;
+    try {
+      localStorage.setItem(`trussium_steps_${activeSessionId}`, JSON.stringify(events));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [activeSessionId, events]);
+
+  useEffect(() => {
+    if (!activeSessionId) return;
+    try {
+      const saved = localStorage.getItem(`trussium_steps_${activeSessionId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setEvents(parsed);
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }, [activeSessionId]);
 
   const [isLight, setIsLight] = useState<boolean>(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
@@ -883,8 +918,10 @@ export function App() {
 
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              {sessionMessages.map((m) => {
+              {sessionMessages.map((m, idx) => {
                 const isUser = m.role === "user";
+                const isLastAssistant = !isUser && idx === sessionMessages.length - 1;
+                const runSteps = isLastAssistant ? events : [];
                 return (
                   <div
                     key={m.id}
@@ -906,6 +943,42 @@ export function App() {
                       wordBreak: "break-word",
                     }}
                   >
+                    {runSteps.length > 0 && (
+                      <details style={{ marginBottom: 8, fontSize: 12, opacity: 0.85 }}>
+                        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+                          Steps ({runSteps.length})
+                        </summary>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                          {runSteps.map((s, i) => (
+                            <div
+                              key={i}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 8,
+                                padding: "6px 10px",
+                                borderRadius: 8,
+                                background: isLight ? "#e2e8f0" : "#0f172a",
+                                border: isLight ? "1px solid #cbd5e1" : "1px solid #1e293b",
+                                fontSize: 12,
+                              }}
+                            >
+                              <span>
+                                <strong>{String(s.type)}</strong>
+                                {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
+                                {s.tool ? ` · ${String(s.tool)}` : ""}
+                              </span>
+                              {s.model && (
+                                <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
+                                  {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                     {m.content}
                   </div>
                 );
@@ -915,39 +988,44 @@ export function App() {
 
           {events.length === 0 && sessionMessages.length === 0 ? (
             <div style={{ fontSize: 13, color: "#94a3b8" }}>Start a new conversation or enter a goal below.</div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {events.map((ev, i) => {
-                const summaryTitle = `${ev.type}${ev.step ? ` · step ${ev.step}` : ""}${ev.tool ? ` · ${ev.tool}` : ""}${ev.final_answer ? ` — ${ev.final_answer.slice(0, 70)}${ev.final_answer.length > 70 ? "…" : ""}` : ""}`;
-                const openByDefault = ev.type === "completed" || ev.type === "error" || ev.type === "model_switched";
-                return (
-                  <details key={i} open={openByDefault} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
-                    <summary style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontWeight: 600 }}>{summaryTitle}</span>
-                      {(ev.agent || ev.model || ev.subagent_id) && (
-                        <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 999, background: "#1e293b", border: "1px solid #475569", color: "#93c5fd" }}>
-                          {ev.subagent_id ? `${ev.subagent_id} · ` : ""}{ev.agent ? `${ev.agent} · ` : ""}{ev.model ?? ""}
+          ) : events.length > 0 && sessionMessages[sessionMessages.length - 1]?.role !== "assistant" ? (
+            <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
+              <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
+                <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+                  Steps ({events.length})
+                </summary>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                  {events.map((s, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "6px 10px",
+                        borderRadius: 8,
+                        background: isLight ? "#e2e8f0" : "#0f172a",
+                        border: isLight ? "1px solid #cbd5e1" : "1px solid #1e293b",
+                        fontSize: 12,
+                      }}
+                    >
+                      <span>
+                        <strong>{String(s.type)}</strong>
+                        {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
+                        {s.tool ? ` · ${String(s.tool)}` : ""}
+                      </span>
+                      {s.model && (
+                        <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
+                          {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
                         </span>
                       )}
-                    </summary>
-                    {ev.arguments && Object.keys(ev.arguments).length > 0 && (
-                      <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#93c5fd", overflowX: "auto", fontSize: 11 }}>{JSON.stringify(ev.arguments)}</pre>
-                    )}
-                    {ev.output && (
-                      <pre style={{ marginTop: 6, marginBottom: 0, padding: 6, borderRadius: 6, background: "#020617", color: "#a7f3d0", overflowX: "auto", whiteSpace: "pre-wrap", fontSize: 11 }}>{ev.output}</pre>
-                    )}
-                    {ev.from_model && ev.model && (
-                      <div style={{ marginTop: 4, color: "#fbbf24" }}>
-                        Switched <code>{ev.from_model}</code> → <code>{ev.model}</code>{ev.reason ? ` (${ev.reason})` : ""}
-                      </div>
-                    )}
-                    {ev.final_answer && <div style={{ marginTop: 6, color: "#cbd5e1", whiteSpace: "pre-wrap" }}>{ev.final_answer}</div>}
-                    {ev.message && <div style={{ marginTop: 4, color: "#f87171" }}>{ev.message}</div>}
-                  </details>
-                );
-              })}
+                    </div>
+                  ))}
+                </div>
+              </details>
             </div>
-          )}
+          ) : null}
         </div>
 
         {pendingApproval && (
@@ -1030,15 +1108,38 @@ export function App() {
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                aria-label="Run Agent"
-                title="Send"
-                onClick={() => void startRun()}
-                style={{ width: 32, height: 32, borderRadius: 999, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-              >
-                ↑
-              </button>
+              {isRunActive && !goal.trim() ? (
+                <button
+                  type="button"
+                  aria-label="Stop Agent"
+                  title="Stop"
+                  onClick={() => {
+                    if (runId) {
+                      void fetch(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+                    }
+                  }}
+                  style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid #ef4444", background: "rgba(239, 68, 68, 0.2)", color: "#fca5a5", cursor: "pointer", fontWeight: 700, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                >
+                  ■
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Run Agent"
+                  title={isRunActive ? "Queue message" : "Send"}
+                  onClick={() => {
+                    if (isRunActive && goal.trim()) {
+                      setQueuedMessages((prev) => [...prev, goal.trim()]);
+                      setGoal("");
+                    } else {
+                      void startRun();
+                    }
+                  }}
+                  style={{ width: 32, height: 32, borderRadius: 999, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                >
+                  ↑
+                </button>
+              )}
             </div>
           </div>
           <div style={{ display: "flex", gap: 14, alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
