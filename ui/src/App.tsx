@@ -1018,15 +1018,29 @@ export function App() {
               <span>💻 {activeProject ? activeProject.target : "local"}</span>
             </div>
             {(() => {
-              const estTokens = Math.round(sessionMessages.reduce((acc, m) => acc + m.content.length, 0) / 4);
-              const pct = Math.min(100, Math.round((estTokens / 128000) * 100));
+              const activeModel = liveModels.coding || workspaceModel || activeProject?.coding_model || settings?.coding_model || "";
+              const lowered = activeModel.toLowerCase();
+              const maxCtx =
+                lowered.includes("gemini-3") || lowered.includes("gemini-2") || lowered.includes("gemini-1.5")
+                  ? 1048576
+                  : lowered.includes("claude")
+                  ? 200000
+                  : lowered.includes("gpt-4o") || lowered.includes("o3") || lowered.includes("o1")
+                  ? 128000
+                  : 32768;
+              const usedTokens =
+                (telemetry?.totals.total_tokens ?? 0) > 0
+                  ? (telemetry?.totals.total_tokens ?? 0)
+                  : Math.round(sessionMessages.reduce((acc, m) => acc + m.content.length, 0) / 4);
+              const pct = Math.min(100, Number(((usedTokens / maxCtx) * 100).toFixed(2)));
               const barColor = pct > 80 ? "#ef4444" : pct > 50 ? "#f59e0b" : "#10b981";
+              const maxLabel = maxCtx >= 1000000 ? `${(maxCtx / 1048576).toFixed(0)}M` : `${Math.round(maxCtx / 1000)}k`;
               return (
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }} title={`~${estTokens.toLocaleString()} / 128,000 context tokens`}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }} title={`${usedTokens.toLocaleString()} / ${maxCtx.toLocaleString()} context tokens (${activeModel || "default"})`}>
                   <div style={{ width: 64, height: 5, borderRadius: 999, background: "#334155", overflow: "hidden" }}>
-                    <div style={{ width: `${pct}%`, height: "100%", background: barColor }} />
+                    <div style={{ width: `${Math.max(pct, usedTokens > 0 ? 2 : 0)}%`, height: "100%", background: barColor }} />
                   </div>
-                  <span>{pct}% ctx</span>
+                  <span>{pct}% of {maxLabel} ctx</span>
                 </div>
               );
             })()}
