@@ -53,6 +53,13 @@ class RunStartRequest(BaseModel):
     max_cost_usd: float | None = Field(default=None, gt=0.0)
 
 
+class CloudAuthLoginRequest(BaseModel):
+    token: str = Field(min_length=1)
+    email: str | None = None
+    plan: str = "free"
+    cloud_url: str = "https://trussium.cloud"
+
+
 class ApprovalDecisionRequest(BaseModel):
     approved: bool
 
@@ -198,6 +205,69 @@ def create_app(
     @app.put("/api/settings")
     async def update_settings(payload: HarnessSettings) -> HarnessSettings:
         return active_store.update_settings(payload)
+
+    def _credentials_path() -> Path:
+        override = os.environ.get("TRUSSIUM_CREDENTIALS_PATH", "").strip()
+        return Path(override) if override else Path.home() / ".trussium" / "credentials.json"
+
+    @app.get("/api/auth/status")
+    async def get_auth_status() -> dict[str, Any]:
+        """Return Trussium Cloud sign-in status without exposing the raw token."""
+        cred_path = _credentials_path()
+        if cred_path.exists():
+            try:
+                data = json.loads(cred_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("token"):
+                    return {
+                        "signed_in": True,
+                        "email": data.get("email") or "Connected",
+                        "plan": data.get("plan") or "free",
+                        "cloud_url": data.get("cloud_url") or "https://trussium.cloud",
+                    }
+            except (OSError, ValueError):
+                pass
+        return {
+            "signed_in": False,
+            "email": None,
+            "plan": None,
+            "cloud_url": "https://trussium.cloud",
+        }
+
+    @app.post("/api/auth/login")
+    async def post_auth_login(req: CloudAuthLoginRequest) -> dict[str, Any]:
+        """Store Trussium Cloud credentials locally with 0600 permissions."""
+        cred_path = _credentials_path()
+        cred_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "token": req.token.strip(),
+            "email": (req.email or "").strip() or "Connected",
+            "plan": req.plan.strip() or "free",
+            "cloud_url": req.cloud_url.strip() or "https://trussium.cloud",
+        }
+        cred_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        try:
+            cred_path.chmod(0o600)
+        except OSError:
+            pass
+        return {
+            "signed_in": True,
+            "email": payload["email"],
+            "plan": payload["plan"],
+            "cloud_url": payload["cloud_url"],
+        }
+
+    @app.post("/api/auth/logout")
+    async def post_auth_logout() -> dict[str, Any]:
+        """Remove stored Trussium Cloud credentials."""
+        cred_path = _credentials_path()
+        if cred_path.exists():
+            cred_path.unlink()
+        return {
+            "signed_in": False,
+            "email": None,
+            "plan": None,
+            "cloud_url": "https://trussium.cloud",
+        }
 
     @app.get("/api/telemetry/providers")
     async def get_provider_telemetry() -> dict[str, Any]:
