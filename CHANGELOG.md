@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.17.0 (2026-12-04)
+
+### Features
+
+- **ui**: Use active model context_length and live tokens in ctx meter
+  ([#57](https://github.com/trussiumhq/trussium-agent-harness/pull/57),
+  [`bd2a2b2`](https://github.com/trussiumhq/trussium-agent-harness/commit/bd2a2b21c965857198a41ec1703d2a627b5e21a3))
+
+
 ## v0.16.0 (2026-12-04)
 
 ### Features
