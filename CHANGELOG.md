@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.18.1 (2026-12-04)
+
+### Bug Fixes
+
+- **loop,ui**: Retry transient errors 3x before fallback, skip :cloud models, fix select theme
+  ([#59](https://github.com/trussiumhq/trussium-agent-harness/pull/59),
+  [`713bba0`](https://github.com/trussiumhq/trussium-agent-harness/commit/713bba06ac79def81d5cef43843d6b36c46d1577))
+
+
 ## v0.18.0 (2026-12-04)
 
 ### Features
