@@ -503,6 +503,16 @@ export function App() {
       }}
     >
       <style>{`
+        [data-theme="dark"] select,
+        [data-theme="dark"] option {
+          background-color: #18181b;
+          color: #e4e4e7;
+        }
+        [data-theme="light"] select,
+        [data-theme="light"] option {
+          background-color: #ffffff;
+          color: #0f172a;
+        }
         [data-theme="dark"] button {
           background-color: rgba(255, 255, 255, 0.08) !important;
           backdrop-filter: blur(8px);

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -267,6 +268,28 @@ class AgentHarness:
         candidates = self._fallback_candidates(current_model)
         return candidates[0] if candidates else None
 
+    def _complete_with_retries(
+        self, payload: dict[str, Any], max_retries: int = 3
+    ) -> dict[str, Any]:
+        """Retry transient runtime errors up to max_retries times before falling back."""
+        last_exc: Exception | None = None
+        for attempt in range(max_retries + 1):
+            try:
+                result: dict[str, Any] = self._trussium.complete(payload)
+                return result
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                is_transient = any(
+                    code in msg
+                    for code in ("500", "502", "503", "429", "request failed", "timed out")
+                )
+                if not is_transient or attempt >= max_retries:
+                    raise
+                time.sleep(min(4.0, float(2**attempt)))
+        assert last_exc is not None
+        raise last_exc
+
     def _complete_with_fallback(
         self,
         *,
@@ -279,7 +302,7 @@ class AgentHarness:
     ) -> tuple[dict[str, Any], str]:
         payload = {"model": model, "messages": messages, "tools": tools}
         try:
-            return self._trussium.complete(payload), model
+            return self._complete_with_retries(payload), model
         except Exception as exc:  # noqa: BLE001
             last_exc: Exception = exc
             prev_model = model
