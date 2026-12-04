@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.18.0 (2026-12-04)
+
+### Features
+
+- **ui**: Add chat bubbles, OS light/dark theme, and translucent buttons
+  ([#58](https://github.com/trussiumhq/trussium-agent-harness/pull/58),
+  [`a7dffa4`](https://github.com/trussiumhq/trussium-agent-harness/commit/a7dffa45aa7f6803b5b0d8b425adca371ac69e5f))
+
+
 ## v0.17.0 (2026-12-04)
 
 ### Features
