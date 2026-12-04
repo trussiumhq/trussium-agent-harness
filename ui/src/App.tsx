@@ -127,9 +127,28 @@ export function App() {
     }
   }, [isRunActive, queuedMessages, runStatus]);
 
+  const [authStatus, setAuthStatus] = useState<{ signed_in: boolean; email: string | null; plan: string | null; cloud_url: string }>({
+    signed_in: false,
+    email: null,
+    plan: null,
+    cloud_url: "https://trussium.cloud",
+  });
+  const [cloudTokenInput, setCloudTokenInput] = useState("");
+  const [cloudEmailInput, setCloudEmailInput] = useState("");
+
+  useEffect(() => {
+    void fetch(`${API_BASE}/api/auth/status`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setAuthStatus(d);
+      })
+      .catch(() => {});
+  }, []);
+
   const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
   const [telemetry, setTelemetry] = useState<{
     totals: { requests: number; fallbacks: number; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number };
+    daily_history?: Array<{ date: string; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number }>;
   } | null>(null);
 
   useEffect(() => {
@@ -401,7 +420,7 @@ export function App() {
     const es = new EventSource(`${API_BASE}/api/runs/${run.id}/events`);
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
-      setEvents((prev) => [...prev, ev]);
+      setEvents((prev) => [...prev, { ...ev, _ts: Date.now() }]);
       if (ev.subagent_id) {
         setSubagents((prev) => {
           const existing = prev[ev.subagent_id as string];
@@ -607,7 +626,7 @@ export function App() {
         </button>
 
         <div style={{ display: "flex", gap: 6 }}>
-          {(["workspace", "projects", "settings"] as Tab[]).map((t) => (
+          {(["workspace", "projects"] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -784,14 +803,95 @@ export function App() {
               Save Settings
             </button>
             {savedNotice && <span style={{ fontSize: 11, color: "#4ade80" }}>Settings saved</span>}
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155", display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>TRUSSIUM CLOUD ACCOUNT</div>
+              {authStatus.signed_in ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+                  <div>
+                    <strong>{authStatus.email}</strong>{" "}
+                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, border: "1px solid #10b981", color: "#10b981", textTransform: "uppercase" }}>
+                      {authStatus.plan || "free"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`${API_BASE}/api/auth/logout`, { method: "POST" });
+                      if (res.ok) setAuthStatus(await res.json());
+                    }}
+                    style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #475569", color: "#fca5a5", cursor: "pointer", fontSize: 11 }}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <input
+                    type="email"
+                    placeholder="Account email (optional)"
+                    value={cloudEmailInput}
+                    onChange={(e) => setCloudEmailInput(e.target.value)}
+                    style={{ ...inputStyle, fontSize: 11 }}
+                  />
+                  <input
+                    type="password"
+                    placeholder="Paste Trussium Cloud token"
+                    value={cloudTokenInput}
+                    onChange={(e) => setCloudTokenInput(e.target.value)}
+                    style={{ ...inputStyle, fontSize: 11 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!cloudTokenInput.trim()) return;
+                      const res = await fetch(`${API_BASE}/api/auth/login`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ token: cloudTokenInput.trim(), email: cloudEmailInput.trim() || undefined }),
+                      });
+                      if (res.ok) {
+                        setAuthStatus(await res.json());
+                        setCloudTokenInput("");
+                      }
+                    }}
+                    style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#10b981", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 600 }}
+                  >
+                    Sign in to Trussium Cloud
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
+        <div style={{ marginTop: "auto", paddingTop: 10, borderTop: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "flex-start" }}>
+          <button
+            type="button"
+            title="Settings"
+            aria-label="Settings"
+            onClick={() => setTab(tab === "settings" ? "workspace" : "settings")}
+            style={{
+              width: 32,
+              height: 32,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 8,
+              border: "none",
+              background: tab === "settings" ? (isLight ? "rgba(37, 99, 235, 0.15)" : "rgba(59, 130, 246, 0.25)") : "transparent",
+              color: tab === "settings" ? "#3b82f6" : (isLight ? "#475569" : "#94a3b8"),
+              cursor: "pointer",
+              fontSize: 16,
+            }}
+          >
+            ⚙
+          </button>
+        </div>
       </aside>}
 
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main style={{ background: "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
+          <div style={{ position: "sticky", top: -12, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "12px 0 10px 0", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12, whiteSpace: "nowrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
@@ -825,36 +925,33 @@ export function App() {
                     <div>Cloud: {(telemetry?.totals.cloud_tokens ?? 0).toLocaleString()} tok</div>
                     <div>Local ($0): {(telemetry?.totals.local_tokens ?? 0).toLocaleString()} tok</div>
                     <div>Est. Cost: ${(telemetry?.totals.estimated_cost_usd ?? 0).toFixed(4)}</div>
+                    {(telemetry?.daily_history && telemetry.daily_history.length > 0) && (
+                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid #334155" }}>
+                        <div style={{ fontWeight: 600, marginBottom: 4 }}>Daily Usage (Time Series)</div>
+                        <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 36 }}>
+                          {(() => {
+                            const days = telemetry.daily_history.slice(-14);
+                            const maxTok = Math.max(1, ...days.map((d) => d.total_tokens));
+                            return days.map((d) => {
+                              const h = Math.max(4, Math.round((d.total_tokens / maxTok) * 32));
+                              return (
+                                <div
+                                  key={d.date}
+                                  title={`${d.date} · ${d.total_tokens.toLocaleString()} tok · $${d.estimated_cost_usd.toFixed(4)}`}
+                                  style={{ width: 10, height: h, borderRadius: 2, background: "#3b82f6" }}
+                                />
+                              );
+                            });
+                          })()}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              {settings && (
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {[
-                  { role: "coding", label: "Coding", model: liveModels.coding || workspaceModel || activeProject?.coding_model || settings.coding_model },
-                  { role: "vision", label: "Vision", model: liveModels.vision || workspaceModel || activeProject?.vision_model || settings.vision_model },
-                  { role: "browser", label: "Browser", model: liveModels.browser || workspaceModel || activeProject?.coding_model || settings.coding_model },
-                ].map((item) => {
-                  const isActive = activeAgent === item.role;
-                  return (
-                    <span
-                      key={item.role}
-                      style={{
-                        fontSize: 11,
-                        padding: "2px 7px",
-                        borderRadius: 999,
-                        border: `1px solid ${isActive ? "#3b82f6" : "#334155"}`,
-                        background: isActive ? "#1d4ed8" : "#0f172a",
-                        color: isActive ? "#fff" : "#cbd5e1",
-                      }}
-                    >
-                      <strong>{item.label}</strong>: <code>{item.model}</code>
-                    </span>
-                  );
-                })}
-                {Object.values(subagents).map((sub) => (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
+              {Object.values(subagents).map((sub) => (
                   <span
                     key={sub.id}
                     style={{
@@ -897,8 +994,6 @@ export function App() {
                     )}
                   </span>
                 ))}
-              </div>
-            )}
               {!showRightBrowser && (
                 <button
                   type="button"
@@ -947,35 +1042,51 @@ export function App() {
                       <details style={{ marginBottom: 8, fontSize: 12, opacity: 0.85 }}>
                         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
                           Steps ({runSteps.length})
+                          {(() => {
+                            const firstTs = (runSteps[0] as { _ts?: number })?._ts;
+                            const lastTs = (runSteps[runSteps.length - 1] as { _ts?: number })?._ts;
+                            if (firstTs && lastTs && lastTs >= firstTs) {
+                              return ` · ${((lastTs - firstTs) / 1000).toFixed(1)}s`;
+                            }
+                            return "";
+                          })()}
                         </summary>
                         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                          {runSteps.map((s, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 8,
-                                padding: "6px 10px",
-                                borderRadius: 8,
-                                background: isLight ? "#e2e8f0" : "#0f172a",
-                                border: isLight ? "1px solid #cbd5e1" : "1px solid #1e293b",
-                                fontSize: 12,
-                              }}
-                            >
-                              <span>
-                                <strong>{String(s.type)}</strong>
-                                {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
-                                {s.tool ? ` · ${String(s.tool)}` : ""}
-                              </span>
-                              {s.model && (
-                                <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                                  {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                          {runSteps.map((s, i) => {
+                            const ts = (s as { _ts?: number })._ts;
+                            const prevTs = i > 0 ? (runSteps[i - 1] as { _ts?: number })._ts : ts;
+                            const delta = ts && prevTs && ts >= prevTs ? `+${((ts - prevTs) / 1000).toFixed(1)}s` : "";
+                            return (
+                              <div
+                                key={i}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 8,
+                                  padding: "6px 10px",
+                                  borderRadius: 8,
+                                  background: isLight ? "#e2e8f0" : "#0f172a",
+                                  border: isLight ? "1px solid #cbd5e1" : "1px solid #1e293b",
+                                  fontSize: 12,
+                                }}
+                              >
+                                <span>
+                                  <strong>{String(s.type)}</strong>
+                                  {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
+                                  {s.tool ? ` · ${String(s.tool)}` : ""}
                                 </span>
-                              )}
-                            </div>
-                          ))}
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  {delta && <span style={{ fontSize: 11, color: "#94a3b8" }}>{delta}</span>}
+                                  {s.model && (
+                                    <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
+                                      {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
                       </details>
                     )}
