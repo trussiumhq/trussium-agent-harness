@@ -32,7 +32,7 @@ Kubernetes targets, delegate concurrent subtasks (`delegate_subagent` with optio
 `vision_model`, `fallback_model` (including `auto` role-based routing + automatic
 fallback on provider errors or invalid tool output, plus Workspace/Settings
 model dropdowns), `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
-and use the interactive **Internal Browser** panel (click-on-viewport, typing,
+monitor token and cost usage via the **Utilization Pill**, track conversation capacity with the **Context Window Meter**, switch appearance seamlessly with **OS Light/Dark Theme** support, and use the interactive **Internal Browser** panel (click-on-viewport, typing,
 Back/Forward, **Live: On/Off** WebSocket CDP screencast stream, and **Take
 Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`, with
 per-agent model attribution (`Coding Agent`, `Vision Agent`, `Browser Agent`)
