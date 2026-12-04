@@ -88,10 +88,19 @@ class _ActiveRun:
     pending_approval: bool = False
     resume_event: threading.Event = field(default_factory=threading.Event)
     paused: bool = False
+    cancelled_subagents: set[str] = field(default_factory=set)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
         self.resume_event.set()
+
+    def cancel_subagent(self, subagent_id: str) -> None:
+        with self.lock:
+            self.cancelled_subagents.add(subagent_id)
+
+    def is_subagent_cancelled(self, subagent_id: str) -> bool:
+        with self.lock:
+            return subagent_id in self.cancelled_subagents
 
     def pause(self) -> None:
         with self.lock:
@@ -360,6 +369,8 @@ def create_app(
             try:
                 harness = factory(config, prompt_fn, run_state.push)
                 harness.set_pause_hook(run_state.wait_if_paused)
+                if hasattr(harness, "set_subagent_cancel_checker"):
+                    harness.set_subagent_cancel_checker(run_state.is_subagent_cancelled)
                 result = harness.run(payload.goal, history=history)
                 active_store.finish_run(
                     record.id,
@@ -419,6 +430,18 @@ def create_app(
         run_state.pause()
         run_state.push({"type": "paused", "run_id": run_id})
         return {"paused": True}
+
+    @app.post("/api/runs/{run_id}/subagents/{subagent_id}/cancel")
+    async def cancel_subagent(run_id: str, subagent_id: str) -> dict[str, Any]:
+        with runs_lock:
+            run_state = active_runs.get(run_id)
+        if run_state is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        run_state.cancel_subagent(subagent_id)
+        run_state.push(
+            {"type": "subagent_cancel_requested", "run_id": run_id, "subagent_id": subagent_id}
+        )
+        return {"cancelled": True, "subagent_id": subagent_id}
 
     @app.post("/api/runs/{run_id}/resume")
     async def resume_run(run_id: str) -> dict[str, bool]:
