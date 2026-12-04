@@ -142,6 +142,8 @@ DELEGATE_SUBAGENT_TOOL: dict[str, Any] = {
             "role": {"type": "string", "enum": ["coding", "browser", "vision"]},
             "goal": {"type": "string"},
             "model": {"type": "string"},
+            "max_steps": {"type": "integer", "minimum": 1, "maximum": 20},
+            "allowed_tools": {"type": "array", "items": {"type": "string"}},
         },
         "required": ["role", "goal"],
     },
@@ -163,6 +165,8 @@ class AgentHarness:
         subagent_id: str | None = None,
         forced_role: str | None = None,
         allow_subagents: bool = True,
+        allowed_tools: frozenset[str] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> None:
         self._config = config
         if trussium_client is not None:
@@ -196,6 +200,12 @@ class AgentHarness:
         self._subagent_id = subagent_id
         self._forced_role = forced_role
         self._allow_subagents = allow_subagents
+        self._allowed_tools = allowed_tools
+        self._is_cancelled = is_cancelled
+        self._subagent_cancel_checker: Callable[[str], bool] | None = None
+
+    def set_subagent_cancel_checker(self, checker: Callable[[str], bool] | None) -> None:
+        self._subagent_cancel_checker = checker
 
     def set_pause_hook(self, wait_if_paused: Callable[[], None] | None) -> None:
         self._wait_if_paused = wait_if_paused
@@ -307,13 +317,21 @@ class AgentHarness:
         role: str,
         goal: str,
         requested_model: str | None,
+        max_steps: int | None = None,
+        allowed_tools: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         sub_id = f"sub-{uuid.uuid4().hex[:6]}"
         normalized_role = role if role in {"coding", "browser", "vision"} else "coding"
         sub_config = self._config
         if requested_model and requested_model.strip():
             model_val = requested_model.strip()
-            sub_config = replace(self._config, coding_model=model_val, vision_model=model_val)
+            sub_config = replace(sub_config, coding_model=model_val, vision_model=model_val)
+        if max_steps is not None:
+            bounded_steps = max(1, min(20, int(max_steps)))
+            sub_config = replace(sub_config, max_steps=bounded_steps)
+        scoped_tools = (
+            frozenset(str(t) for t in allowed_tools if str(t).strip()) if allowed_tools else None
+        )
         resolved_model = self._resolve_model_for_agent_with_config(sub_config, normalized_role)
         self._emit(
             {
@@ -323,8 +341,10 @@ class AgentHarness:
                 "agent": normalized_role,
                 "model": resolved_model,
                 "goal": goal,
+                "max_steps": sub_config.max_steps,
             }
         )
+        cancel_checker = self._subagent_cancel_checker
         child = AgentHarness(
             sub_config,
             trussium_client=self._trussium,
@@ -335,6 +355,8 @@ class AgentHarness:
             subagent_id=sub_id,
             forced_role=normalized_role,
             allow_subagents=False,
+            allowed_tools=scoped_tools,
+            is_cancelled=((lambda: cancel_checker(sub_id)) if cancel_checker is not None else None),
         )
         result = child.run(goal)
         self._emit(
@@ -392,6 +414,8 @@ class AgentHarness:
     ) -> AgentRunResult:
         all_tools = self._sandbox.list_tools()
         tools = self._select_tools(all_tools, goal)
+        if self._allowed_tools is not None:
+            tools = [t for t in tools if str(t.get("name")) in self._allowed_tools]
         if self._allow_subagents:
             tools = [*tools, DELEGATE_SUBAGENT_TOOL]
         messages: list[dict[str, Any]] = []
@@ -414,6 +438,13 @@ class AgentHarness:
             keyword in goal.lower() for keyword in _UI_KEYWORDS
         )
         for step in range(1, self._config.max_steps + 1):
+            if self._is_cancelled is not None and self._is_cancelled():
+                self._emit({"type": "cancelled", "step": step - 1})
+                return AgentRunResult(
+                    status="cancelled",
+                    steps=step - 1,
+                    final_answer="Subagent cancelled.",
+                )
             if self._wait_if_paused is not None:
                 self._wait_if_paused()
             agent = (
@@ -507,6 +538,18 @@ class AgentHarness:
                                     str(call["arguments"]["model"])
                                     if isinstance(call.get("arguments"), Mapping)
                                     and call["arguments"].get("model")
+                                    else None
+                                ),
+                                max_steps=(
+                                    int(call["arguments"]["max_steps"])
+                                    if isinstance(call.get("arguments"), Mapping)
+                                    and call["arguments"].get("max_steps") is not None
+                                    else None
+                                ),
+                                allowed_tools=(
+                                    list(call["arguments"]["allowed_tools"])
+                                    if isinstance(call.get("arguments"), Mapping)
+                                    and isinstance(call["arguments"].get("allowed_tools"), list)
                                     else None
                                 ),
                             ),

@@ -207,3 +207,95 @@ def test_session_rename_and_export(tmp_path: Path) -> None:
     assert json_export.status_code == 200
     assert json_export.json()["session"]["title"] == "Renamed Session"
     assert len(json_export.json()["messages"]) == 2
+
+
+def test_subagent_budget_allowed_tools_and_cancellation() -> None:
+    seen_tools: list[list[str]] = []
+
+    class _PolicyTrussium:
+        def complete(self, payload: dict[str, Any]) -> dict[str, Any]:
+            messages = payload["messages"]
+            last_role = str(messages[-1].get("role", ""))
+            user_text = str(messages[-1].get("content", ""))
+            if last_role == "tool":
+                return {
+                    "choices": [{"message": {"role": "assistant", "content": "Parent finished."}}]
+                }
+            if "Scoped subtask" in user_text:
+                seen_tools.append([t["name"] for t in payload["tools"]])
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "rf-1",
+                                        "name": "read_file",
+                                        "arguments": {"path": "README.md"},
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "del-pol",
+                                    "name": "delegate_subagent",
+                                    "arguments": {
+                                        "role": "coding",
+                                        "goal": "Scoped subtask",
+                                        "max_steps": 1,
+                                        "allowed_tools": ["read_file"],
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+
+    cfg = HarnessConfig(
+        trussium_url="http://127.0.0.1:9000",
+        coding_model="qwen2.5-coder:7b",
+        vision_model="gemini-3.5-flash-lite",
+        mcp_sandbox_url="http://127.0.0.1:8080/v1/mcp",
+        mcp_sandbox_token="tok",
+    )
+    events: list[dict[str, Any]] = []
+    harness = AgentHarness(
+        cfg,
+        trussium_client=_PolicyTrussium(),
+        sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
+        on_event=events.append,
+    )
+    res = harness.run("Test subagent budget")
+    assert res.status == "completed"
+    assert seen_tools == [["read_file"]]
+    completed = [ev for ev in events if ev["type"] == "subagent_completed"]
+    assert len(completed) == 1
+    assert completed[0]["status"] == "max_steps_reached"
+    assert completed[0]["steps"] == 1
+
+    # Also verify cooperative cancellation on a subagent
+    events_cancel: list[dict[str, Any]] = []
+    harness_cancel = AgentHarness(
+        cfg,
+        trussium_client=_PolicyTrussium(),
+        sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
+        on_event=events_cancel.append,
+    )
+    harness_cancel.set_subagent_cancel_checker(lambda _sid: True)
+    res_cancel = harness_cancel.run("Test subagent cancel")
+    assert res_cancel.status == "completed"
+    cancelled = [ev for ev in events_cancel if ev["type"] == "subagent_completed"]
+    assert len(cancelled) == 1
+    assert cancelled[0]["status"] == "cancelled"

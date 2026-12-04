@@ -712,6 +712,9 @@ export function App() {
                   <span
                     key={sub.id}
                     style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
                       fontSize: 11,
                       padding: "2px 7px",
                       borderRadius: 999,
@@ -720,7 +723,32 @@ export function App() {
                       color: "#e2e8f0",
                     }}
                   >
-                    <strong>{sub.id}</strong> ({sub.role}): <code>{sub.model}</code>
+                    <span>
+                      <strong>{sub.id}</strong> ({sub.role}): <code>{sub.model}</code>
+                    </span>
+                    {sub.status === "running" && runId && (
+                      <button
+                        type="button"
+                        title={`Cancel subagent ${sub.id}`}
+                        aria-label={`Cancel subagent ${sub.id}`}
+                        onClick={() => {
+                          void fetch(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/subagents/${encodeURIComponent(sub.id)}/cancel`, {
+                            method: "POST",
+                          });
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "#fca5a5",
+                          cursor: "pointer",
+                          padding: 0,
+                          fontSize: 13,
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
                   </span>
                 ))}
               </div>
