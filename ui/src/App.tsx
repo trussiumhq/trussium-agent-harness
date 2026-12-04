@@ -873,14 +873,33 @@ export function App() {
 
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              {sessionMessages.map((m) => (
-                <details key={m.id} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
-                  <summary style={{ cursor: "pointer", fontWeight: 600, color: m.role === "user" ? "#93c5fd" : "#a7f3d0" }}>
-                    {m.role === "user" ? "User" : "Assistant"}: {m.content.slice(0, 90)}{m.content.length > 90 ? "…" : ""}
-                  </summary>
-                  <div style={{ marginTop: 6, whiteSpace: "pre-wrap", color: "#cbd5e1" }}>{m.content}</div>
-                </details>
-              ))}
+              {sessionMessages.map((m) => {
+                const isUser = m.role === "user";
+                return (
+                  <div
+                    key={m.id}
+                    style={{
+                      alignSelf: isUser ? "flex-end" : "flex-start",
+                      maxWidth: isUser ? "75%" : "85%",
+                      padding: "10px 14px",
+                      borderRadius: 16,
+                      background: isUser
+                        ? (isLight ? "#dbeafe" : "rgba(37, 99, 235, 0.22)")
+                        : (isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)"),
+                      border: isUser
+                        ? (isLight ? "1px solid #bfdbfe" : "1px solid rgba(59, 130, 246, 0.35)")
+                        : (isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)"),
+                      color: isLight ? "#0f172a" : "#e4e4e7",
+                      fontSize: 14,
+                      lineHeight: 1.55,
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                    }}
+                  >
+                    {m.content}
+                  </div>
+                );
+              })}
             </div>
           )}
 
