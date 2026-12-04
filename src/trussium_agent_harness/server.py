@@ -243,7 +243,11 @@ def create_app(
                             for item in items:
                                 if isinstance(item, Mapping):
                                     name = item.get("id") or item.get("name")
-                                    if isinstance(name, str) and name not in found:
+                                    if (
+                                        isinstance(name, str)
+                                        and not name.endswith(":cloud")
+                                        and name not in found
+                                    ):
                                         found.append(name)
                 except (httpx.HTTPError, ValueError):
                     continue
