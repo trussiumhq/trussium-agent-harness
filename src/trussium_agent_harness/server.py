@@ -49,6 +49,8 @@ class RunStartRequest(BaseModel):
     coding_model: str | None = None
     vision_model: str | None = None
     max_steps: int = Field(default=20, ge=1, le=100)
+    max_tokens: int | None = Field(default=None, ge=1)
+    max_cost_usd: float | None = Field(default=None, gt=0.0)
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -196,6 +198,32 @@ def create_app(
     @app.put("/api/settings")
     async def update_settings(payload: HarnessSettings) -> HarnessSettings:
         return active_store.update_settings(payload)
+
+    @app.get("/api/telemetry/providers")
+    async def get_provider_telemetry() -> dict[str, Any]:
+        """Proxy per-provider token, cost, latency, and fallback telemetry from Trussium runtime."""
+        url = f"{HarnessSettings().trussium_url.rstrip('/')}/v1/telemetry/providers"
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                resp = await client.get(url)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, dict):
+                        return data
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {
+            "providers": [],
+            "totals": {
+                "requests": 0,
+                "fallbacks": 0,
+                "total_tokens": 0,
+                "cloud_tokens": 0,
+                "local_tokens": 0,
+                "estimated_cost_usd": 0.0,
+            },
+            "daily_history": [],
+        }
 
     def _discover_models(settings: HarnessSettings) -> list[str]:
         found: list[str] = []

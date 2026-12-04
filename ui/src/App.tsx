@@ -115,7 +115,44 @@ export function App() {
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
-  const [showRightBrowser, setShowRightBrowser] = useState<boolean>(true);
+  const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
+  const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
+  const [telemetry, setTelemetry] = useState<{
+    totals: { requests: number; fallbacks: number; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number };
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadTelemetry = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/telemetry/providers`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          if (data?.totals) setTelemetry(data);
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+    void loadTelemetry();
+    const id = setInterval(() => void loadTelemetry(), 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+
+  const [isLight, setIsLight] = useState<boolean>(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = (e: MediaQueryListEvent) => setIsLight(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -449,7 +486,52 @@ export function App() {
   const activeProject = projects.find((p) => p.id === activeProjectId);
 
   return (
-    <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#141416", color: "#e4e4e7", width: "100vw", height: "100vh", overflow: "hidden", display: "grid", gridTemplateColumns: `${showLeftSidebar ? "250px " : ""}minmax(0, 1fr)${showRightBrowser ? " 420px" : ""}`, gap: 0, padding: 0, boxSizing: "border-box" }}>
+    <div
+      data-theme={isLight ? "light" : "dark"}
+      style={{
+        fontFamily: "system-ui, -apple-system, sans-serif",
+        background: isLight ? "#f8fafc" : "#141416",
+        color: isLight ? "#0f172a" : "#e4e4e7",
+        width: "100vw",
+        height: "100vh",
+        overflow: "hidden",
+        display: "grid",
+        gridTemplateColumns: `${showLeftSidebar ? "250px " : ""}minmax(0, 1fr)${showRightBrowser ? " 420px" : ""}`,
+        gap: 0,
+        padding: 0,
+        boxSizing: "border-box",
+      }}
+    >
+      <style>{`
+        [data-theme="dark"] button {
+          background-color: rgba(255, 255, 255, 0.08) !important;
+          backdrop-filter: blur(8px);
+          transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        [data-theme="dark"] button:hover:not(:disabled) {
+          background-color: rgba(255, 255, 255, 0.14) !important;
+        }
+        [data-theme="light"] button {
+          background-color: rgba(15, 23, 42, 0.06) !important;
+          color: #0f172a !important;
+          border-color: rgba(15, 23, 42, 0.14) !important;
+          backdrop-filter: blur(8px);
+          transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        [data-theme="light"] button:hover:not(:disabled) {
+          background-color: rgba(15, 23, 42, 0.12) !important;
+        }
+        [data-theme="light"] aside {
+          background: #f1f5f9 !important;
+          border-color: #e2e8f0 !important;
+          color: #0f172a !important;
+        }
+        [data-theme="light"] textarea,
+        [data-theme="light"] input,
+        [data-theme="light"] select {
+          color: #0f172a !important;
+        }
+      `}</style>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
       {showLeftSidebar && <aside style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -682,6 +764,25 @@ export function App() {
               )}
               <strong>{activeProject ? activeProject.name : "Default Workspace"}</strong>
               <span style={{ fontSize: 11, color: "#94a3b8" }}>Status: {runStatus}</span>
+              <div style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowTelemetryPopover((v) => !v)}
+                  title="Token & Cost Utilization"
+                  style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px solid #334155", color: "#cbd5e1", cursor: "pointer" }}
+                >
+                  {(telemetry?.totals.total_tokens ?? 0).toLocaleString()} tok · ${(telemetry?.totals.estimated_cost_usd ?? 0).toFixed(4)}
+                </button>
+                {showTelemetryPopover && (
+                  <div style={{ position: "absolute", top: "120%", left: 0, zIndex: 30, minWidth: 220, padding: 10, borderRadius: 10, background: isLight ? "#ffffff" : "#18181b", border: "1px solid #334155", boxShadow: "0 8px 24px rgba(0,0,0,0.35)", fontSize: 11, color: isLight ? "#0f172a" : "#e2e8f0" }}>
+                    <div style={{ fontWeight: 700, marginBottom: 6 }}>Runtime Utilization</div>
+                    <div>Requests: {telemetry?.totals.requests ?? 0} · Fallbacks: {telemetry?.totals.fallbacks ?? 0}</div>
+                    <div>Cloud: {(telemetry?.totals.cloud_tokens ?? 0).toLocaleString()} tok</div>
+                    <div>Local ($0): {(telemetry?.totals.local_tokens ?? 0).toLocaleString()} tok</div>
+                    <div>Est. Cost: ${(telemetry?.totals.estimated_cost_usd ?? 0).toFixed(4)}</div>
+                  </div>
+                )}
+              </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               {settings && (
@@ -771,7 +872,7 @@ export function App() {
           </div>
 
           {sessionMessages.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               {sessionMessages.map((m) => (
                 <details key={m.id} style={{ padding: 8, borderRadius: 8, background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}>
                   <summary style={{ cursor: "pointer", fontWeight: 600, color: m.role === "user" ? "#93c5fd" : "#a7f3d0" }}>
@@ -837,7 +938,7 @@ export function App() {
           </div>
         )}
 
-        <div style={{ margin: "0 16px 14px 16px", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}>
+        <div style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}>
           <textarea
             rows={2}
             value={goal}
@@ -911,9 +1012,24 @@ export function App() {
               </button>
             </div>
           </div>
-          <div style={{ display: "flex", gap: 14, alignItems: "center", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
-            <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
-            <span>💻 {activeProject ? activeProject.target : "local"}</span>
+          <div style={{ display: "flex", gap: 14, alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
+            <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+              <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
+              <span>💻 {activeProject ? activeProject.target : "local"}</span>
+            </div>
+            {(() => {
+              const estTokens = Math.round(sessionMessages.reduce((acc, m) => acc + m.content.length, 0) / 4);
+              const pct = Math.min(100, Math.round((estTokens / 128000) * 100));
+              const barColor = pct > 80 ? "#ef4444" : pct > 50 ? "#f59e0b" : "#10b981";
+              return (
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }} title={`~${estTokens.toLocaleString()} / 128,000 context tokens`}>
+                  <div style={{ width: 64, height: 5, borderRadius: 999, background: "#334155", overflow: "hidden" }}>
+                    <div style={{ width: `${pct}%`, height: "100%", background: barColor }} />
+                  </div>
+                  <span>{pct}% ctx</span>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </main>
