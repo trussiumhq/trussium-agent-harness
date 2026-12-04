@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.15.0 (2026-12-04)
+
+### Features
+
+- **subagents**: Add per-subagent max_steps/allowed_tools policies and cancel endpoint
+  ([#54](https://github.com/trussiumhq/trussium-agent-harness/pull/54),
+  [`6347a97`](https://github.com/trussiumhq/trussium-agent-harness/commit/6347a97a5aa0f838c377fcdd548784574da6343a))
+
+
 ## v0.14.0 (2026-12-03)
 
 ### Features
