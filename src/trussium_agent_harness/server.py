@@ -42,6 +42,10 @@ from trussium_agent_harness.store import (
 )
 
 
+class ProjectMemoryUpdate(BaseModel):
+    content: str
+
+
 class RunStartRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=8000)
     project_id: str | None = None
@@ -383,6 +387,22 @@ def create_app(
             raise HTTPException(status_code=404, detail="session_not_found")
         return updated
 
+    @app.get("/api/projects/{project_id}/memory")
+    async def get_project_memory(project_id: str) -> dict[str, str]:
+        return {"project_id": project_id, "content": active_store.get_project_memory(project_id)}
+
+    @app.put("/api/projects/{project_id}/memory")
+    async def set_project_memory(project_id: str, payload: ProjectMemoryUpdate) -> dict[str, str]:
+        content = active_store.set_project_memory(project_id, payload.content)
+        return {"project_id": project_id, "content": content}
+
+    @app.post("/api/sessions/{session_id}/fork", status_code=201)
+    async def fork_session(session_id: str, title: str | None = None) -> SessionRecord:
+        forked = active_store.fork_session(session_id, title=title)
+        if forked is None:
+            raise HTTPException(status_code=404, detail="session_not_found")
+        return forked
+
     @app.get("/api/sessions/{session_id}/export")
     async def export_session(session_id: str, format: str = "markdown") -> dict[str, Any]:
         session = active_store.get_session(session_id)
@@ -488,7 +508,21 @@ def create_app(
                     harness.set_cancel_checker(run_state.is_cancelled)
                 if hasattr(harness, "set_subagent_cancel_checker"):
                     harness.set_subagent_cancel_checker(run_state.is_subagent_cancelled)
-                result = harness.run(payload.goal, history=history)
+                project_memory = (
+                    active_store.get_project_memory(payload.project_id)
+                    if payload.project_id
+                    else ""
+                )
+                if project_memory.strip():
+                    from trussium_agent_harness.loop import DEFAULT_SYSTEM_PROMPT
+
+                    result = harness.run(
+                        payload.goal,
+                        history=history,
+                        system_prompt=f"{DEFAULT_SYSTEM_PROMPT}\n\n[Project Memory]\n{project_memory.strip()}",
+                    )
+                else:
+                    result = harness.run(payload.goal, history=history)
                 active_store.finish_run(
                     record.id,
                     status=result.status,
