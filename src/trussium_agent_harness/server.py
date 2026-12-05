@@ -314,30 +314,49 @@ def create_app(
             "daily_history": [],
         }
 
-    def _discover_models(settings: HarnessSettings) -> list[str]:
+    def _discover_models(settings: HarnessSettings) -> tuple[list[str], dict[str, int]]:
         found: list[str] = []
+        reported_limits: dict[str, int] = {}
+        ambiguous_limits: set[str] = set()
+        runtime_models_url = f"{settings.trussium_url.rstrip('/')}/v1/models"
         with httpx.Client(timeout=2.0) as client:
-            for url in (
-                f"{settings.trussium_url.rstrip('/')}/v1/models",
-                "http://127.0.0.1:11434/api/tags",
-            ):
+            for url in (runtime_models_url, "http://127.0.0.1:11434/api/tags"):
                 try:
                     resp = client.get(url)
                     if resp.status_code != 200:
                         continue
                     data = resp.json()
+                    if not isinstance(data, Mapping):
+                        continue
                     for key in ("data", "models"):
                         items = data.get(key)
-                        if isinstance(items, list):
-                            for item in items:
-                                if isinstance(item, Mapping):
-                                    name = item.get("id") or item.get("name")
-                                    if (
-                                        isinstance(name, str)
-                                        and not name.endswith(":cloud")
-                                        and name not in found
-                                    ):
-                                        found.append(name)
+                        if not isinstance(items, list):
+                            continue
+                        for item in items:
+                            if not isinstance(item, Mapping):
+                                continue
+                            name = item.get("id") or item.get("name")
+                            if not isinstance(name, str) or not name or name.endswith(":cloud"):
+                                continue
+                            if name not in found:
+                                found.append(name)
+                            # Do not infer by model family or assume the selected
+                            # runtime uses the local Ollama serving parameters.
+                            limit = item.get("context_length")
+                            if (
+                                url != runtime_models_url
+                                or not isinstance(limit, int)
+                                or isinstance(limit, bool)
+                                or limit <= 0
+                                or name in ambiguous_limits
+                            ):
+                                continue
+                            previous = reported_limits.get(name)
+                            if previous is not None and previous != limit:
+                                reported_limits.pop(name)
+                                ambiguous_limits.add(name)
+                            else:
+                                reported_limits[name] = limit
                 except (httpx.HTTPError, ValueError):
                     continue
         if (
@@ -350,14 +369,15 @@ def create_app(
         for configured in (settings.coding_model, settings.vision_model, settings.fallback_model):
             if configured and configured.lower() != "auto" and configured not in found:
                 found.append(configured)
-        return found
+        return found, reported_limits
 
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
         settings = active_store.get_settings()
-        discovered = await asyncio.to_thread(_discover_models, settings)
+        discovered, reported_limits = await asyncio.to_thread(_discover_models, settings)
         return {
             "models": discovered,
+            "model_context_limits": reported_limits,
             "coding_model": settings.coding_model,
             "vision_model": settings.vision_model,
             "fallback_model": settings.fallback_model,
@@ -474,7 +494,7 @@ def create_app(
             or (project.vision_model if project else None)
             or settings.vision_model
         )
-        discovered = await asyncio.to_thread(_discover_models, settings)
+        discovered, reported_limits = await asyncio.to_thread(_discover_models, settings)
         config = HarnessConfig(
             trussium_url=trussium_url,
             coding_model=coding_model,
@@ -485,6 +505,9 @@ def create_app(
             available_models=tuple(discovered),
             approval_mode=settings.approval_mode,
             max_steps=payload.max_steps,
+            model_context_limits=(
+                tuple(reported_limits.items()) if trussium_url == settings.trussium_url else ()
+            ),
         )
 
         record = active_store.create_run(

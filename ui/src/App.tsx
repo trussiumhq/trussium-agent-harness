@@ -58,8 +58,10 @@ interface RunEvent {
   step?: number;
   subagent_id?: string;
   agent?: string;
-  model?: string;
+  model?: string | null;
   from_model?: string;
+  context_limit?: number | null;
+  input_tokens?: number | null;
   reason?: string;
   status?: string;
   tool?: string;
@@ -70,6 +72,17 @@ interface RunEvent {
   image_data?: string;
   image_media_type?: string;
   message?: string;
+}
+
+interface RunContextSample {
+  scope: string;
+  model: string;
+  contextLimit?: number;
+  inputTokens?: number;
+}
+
+function tokenCount(value: unknown, minimum = 1): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? value : undefined;
 }
 
 const cardStyle: React.CSSProperties = {
@@ -119,6 +132,8 @@ export function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
   const [liveModels, setLiveModels] = useState<Record<string, string>>({});
+  const [runContext, setRunContext] = useState<RunContextSample | null>(null);
+  const [modelContextLimits, setModelContextLimits] = useState<Map<string, number>>(new Map());
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
@@ -171,6 +186,7 @@ export function App() {
 
   const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
   const [telemetry, setTelemetry] = useState<{
+    available?: boolean;
     totals: { requests: number; fallbacks: number; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number };
     daily_history?: Array<{ date: string; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number }>;
   } | null>(null);
@@ -296,8 +312,14 @@ export function App() {
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
     if (modRes.ok) {
-      const modData = (await modRes.json()) as { models?: string[] };
+      const modData = (await modRes.json()) as { models?: string[]; model_context_limits?: Record<string, unknown> };
       setAvailableModels(modData.models ?? []);
+      const limits = new Map<string, number>();
+      for (const [model, value] of Object.entries(modData.model_context_limits ?? {})) {
+        const limit = tokenCount(value);
+        if (limit !== undefined) limits.set(model, limit);
+      }
+      setModelContextLimits(limits);
     }
     if (sessRes.ok) {
       const sessData = (await sessRes.json()) as SessionRecord[];
@@ -513,6 +535,7 @@ export function App() {
     setPendingApproval(null);
     setPreviewSrc(null);
     setLiveModels({});
+    setRunContext(null);
     setSubagents({});
     setIsPaused(false);
     setRunStatus("Running...");
@@ -551,8 +574,27 @@ export function App() {
       }
       if (ev.agent && !ev.subagent_id) {
         setActiveAgent(ev.agent);
-        if (ev.model) {
-          setLiveModels((prev) => ({ ...prev, [ev.agent as string]: ev.model as string }));
+        const model = ev.model;
+        if (typeof model === "string" && model.trim()) {
+          setLiveModels((prev) => ({ ...prev, [ev.agent as string]: model }));
+          if (ev.type === "model_context") {
+            setRunContext({
+              scope, model,
+              contextLimit: tokenCount(ev.context_limit),
+              inputTokens: tokenCount(ev.input_tokens, 0),
+            });
+          } else if (ev.type === "step_started" || ev.type === "model_switched") {
+            // A newly selected model invalidates the previous sample.
+            // Tool and outcome events may still carry a request alias,
+            // so those events must not overwrite a completed-call sample.
+            setRunContext((prev) =>
+              prev?.scope === scope && prev.model === model ? prev : { scope, model },
+            );
+          }
+        } else if (ev.type === "model_context") {
+          // The latest completed call did not identify its model. Do not
+          // present the previous call's count as a sample for this one.
+          setRunContext(null);
         }
       }
       if (ev.type === "approval_required" && ev.tool) {
@@ -665,6 +707,18 @@ export function App() {
   }
 
   const activeProject = projects.find((p) => p.id === activeProjectId);
+  const selectedModel = workspaceModel || activeProject?.coding_model || settings?.coding_model || "auto";
+  const visibleRunContext = isRunActive && runContext?.scope === composerScope ? runContext : null;
+  const displayedModel = visibleRunContext?.model ?? selectedModel;
+  const contextLimit = visibleRunContext?.contextLimit ?? modelContextLimits.get(displayedModel);
+  // Older harness versions also return all-zero totals when telemetry is
+  // unreachable, so that response is not evidence of zero runtime usage.
+  const runtimeTotals = telemetry && telemetry.available !== false && (
+    telemetry.available === true
+    || telemetry.totals.requests > 0
+    || telemetry.totals.total_tokens > 0
+    || telemetry.totals.estimated_cost_usd > 0
+  ) ? telemetry.totals : null;
 
   return (
     <div
@@ -1056,18 +1110,26 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setShowTelemetryPopover((v) => !v)}
-                  title="Token & Cost Utilization"
+                  title="Aggregate runtime token and cost utilization"
+                  aria-expanded={showTelemetryPopover}
                   style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px solid #334155", color: "#cbd5e1", cursor: "pointer" }}
                 >
-                  {(telemetry?.totals.total_tokens ?? 0).toLocaleString()} tok · ${(telemetry?.totals.estimated_cost_usd ?? 0).toFixed(4)}
+                  {runtimeTotals
+                    ? `Runtime total: ${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}`
+                    : "Runtime usage unavailable"}
                 </button>
                 {showTelemetryPopover && (
                   <div style={{ position: "absolute", top: "120%", left: 0, zIndex: 30, minWidth: 220, padding: 10, borderRadius: 10, background: isLight ? "#ffffff" : "#18181b", border: "1px solid #334155", boxShadow: "0 8px 24px rgba(0,0,0,0.35)", fontSize: 11, color: isLight ? "#0f172a" : "#e2e8f0" }}>
-                    <div style={{ fontWeight: 700, marginBottom: 6 }}>Runtime Utilization</div>
-                    <div>Requests: {telemetry?.totals.requests ?? 0} · Fallbacks: {telemetry?.totals.fallbacks ?? 0}</div>
-                    <div>Cloud: {(telemetry?.totals.cloud_tokens ?? 0).toLocaleString()} tok</div>
-                    <div>Local ($0): {(telemetry?.totals.local_tokens ?? 0).toLocaleString()} tok</div>
-                    <div>Est. Cost: ${(telemetry?.totals.estimated_cost_usd ?? 0).toFixed(4)}</div>
+                    <div style={{ fontWeight: 700, marginBottom: 6 }}>Runtime totals</div>
+                    <div style={{ marginBottom: 6 }}>Aggregate requests, not the next call’s context.</div>
+                    {runtimeTotals ? (
+                      <>
+                        <div>Requests: {runtimeTotals.requests} · Fallbacks: {runtimeTotals.fallbacks}</div>
+                        <div>Cloud: {runtimeTotals.cloud_tokens.toLocaleString()} tokens</div>
+                        <div>Local: {runtimeTotals.local_tokens.toLocaleString()} tokens</div>
+                        <div>Estimated cost: ${runtimeTotals.estimated_cost_usd.toFixed(4)}</div>
+                      </>
+                    ) : <div>Usage totals not reported.</div>}
                     {(telemetry?.daily_history && telemetry.daily_history.length > 0) && (
                       <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid #334155" }}>
                         <div style={{ fontWeight: 600, marginBottom: 4 }}>Daily Usage (Time Series)</div>
@@ -1404,38 +1466,27 @@ export function App() {
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
-          <div style={{ display: "flex", gap: 14, alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
             <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
               <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
               <span>💻 {activeProject ? activeProject.target : "local"}</span>
             </div>
-            {(() => {
-              const activeModel = liveModels.coding || workspaceModel || activeProject?.coding_model || settings?.coding_model || "";
-              const lowered = activeModel.toLowerCase();
-              const maxCtx =
-                lowered.includes("gemini-3") || lowered.includes("gemini-2") || lowered.includes("gemini-1.5")
-                  ? 1048576
-                  : lowered.includes("claude")
-                  ? 200000
-                  : lowered.includes("gpt-4o") || lowered.includes("o3") || lowered.includes("o1")
-                  ? 128000
-                  : 32768;
-              const usedTokens =
-                (telemetry?.totals.total_tokens ?? 0) > 0
-                  ? (telemetry?.totals.total_tokens ?? 0)
-                  : Math.round(sessionMessages.reduce((acc, m) => acc + m.content.length, 0) / 4);
-              const pct = Math.min(100, Number(((usedTokens / maxCtx) * 100).toFixed(2)));
-              const barColor = pct > 80 ? "#ef4444" : pct > 50 ? "#f59e0b" : "#10b981";
-              const maxLabel = maxCtx >= 1000000 ? `${(maxCtx / 1048576).toFixed(0)}M` : `${Math.round(maxCtx / 1000)}k`;
-              return (
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }} title={`${usedTokens.toLocaleString()} / ${maxCtx.toLocaleString()} context tokens (${activeModel || "default"})`}>
-                  <div style={{ width: 64, height: 5, borderRadius: 999, background: "#334155", overflow: "hidden" }}>
-                    <div style={{ width: `${Math.max(pct, usedTokens > 0 ? 2 : 0)}%`, height: "100%", background: barColor }} />
-                  </div>
-                  <span>{pct}% of {maxLabel} ctx</span>
-                </div>
-              );
-            })()}
+            <div
+              role="group"
+              aria-label="Context and model"
+              style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, textAlign: "right", color: "#cbd5e1", overflowWrap: "anywhere" }}
+            >
+              <span>Next-call context: unavailable</span>
+              <span>
+                {visibleRunContext ? `Reported run model: ${displayedModel}` : displayedModel === "auto"
+                  ? "Selected model: Auto (chosen at run time)"
+                  : `Selected model: ${displayedModel}`}
+                {contextLimit !== undefined ? ` · Reported model window: ${contextLimit.toLocaleString()} tokens` : ""}
+              </span>
+              {visibleRunContext?.inputTokens !== undefined && (
+                <span>Last completed call input: {visibleRunContext.inputTokens.toLocaleString()} tokens</span>
+              )}
+            </div>
           </div>
         </form>
       </main>
