@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.24.2 (2026-12-05)
+
+### Bug Fixes
+
+- **ui**: Show one-off results after accepted runs
+  ([#75](https://github.com/trussiumhq/trussium-agent-harness/pull/75),
+  [`b494ce9`](https://github.com/trussiumhq/trussium-agent-harness/commit/b494ce906fc8bd92216e1d240feb1f75724ea4a2))
+
+- **ui**: Show the final answer for one-off runs
+  ([#75](https://github.com/trussiumhq/trussium-agent-harness/pull/75),
+  [`b494ce9`](https://github.com/trussiumhq/trussium-agent-harness/commit/b494ce906fc8bd92216e1d240feb1f75724ea4a2))
+
+### Build System
+
+- **ui**: Regenerate workspace result bundle
+  ([#75](https://github.com/trussiumhq/trussium-agent-harness/pull/75),
+  [`b494ce9`](https://github.com/trussiumhq/trussium-agent-harness/commit/b494ce906fc8bd92216e1d240feb1f75724ea4a2))
+
+
 ## v0.24.1 (2026-12-05)
 
 ### Bug Fixes
