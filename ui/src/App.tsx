@@ -85,6 +85,23 @@ function tokenCount(value: unknown, minimum = 1): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? value : undefined;
 }
 
+function approvalModeLabel(mode: string | undefined): string {
+  switch (mode) {
+    case "prompt": return "Ask first";
+    case "auto": return "Automatic";
+    case "deny_side_effects": return "Deny side effects";
+    default: return "Not reported";
+  }
+}
+
+function closeDisclosureOnEscape(event: React.KeyboardEvent<HTMLDetailsElement>) {
+  if (event.key !== "Escape" || !event.currentTarget.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.currentTarget.open = false;
+  event.currentTarget.querySelector("summary")?.focus();
+}
+
 const cardStyle: React.CSSProperties = {
   background: "#18181b",
   border: "1px solid #27272a",
@@ -147,11 +164,51 @@ export function App() {
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
   const visibleComposerScope = useRef(composerScope);
+  const scopeDisclosure = useRef<HTMLDetailsElement>(null);
+  const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
+  const selectedProjectControl = useRef<HTMLButtonElement>(null);
+  const conversationControl = useRef<HTMLSelectElement>(null);
+  const requestedScopeFocus = useRef<"workspace" | "conversation" | null>(null);
+  const restoreScopeAfterSidebar = useRef(false);
   const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
 
   useLayoutEffect(() => {
     visibleComposerScope.current = composerScope;
   }, [composerScope]);
+
+  function focusScopeTarget(target: "workspace" | "conversation") {
+    const control = target === "workspace"
+      ? selectedProjectControl.current ?? defaultWorkspaceControl.current
+      : conversationControl.current;
+    control?.focus();
+  }
+
+  useLayoutEffect(() => {
+    const target = requestedScopeFocus.current;
+    if (!target || !showLeftSidebar || (target === "workspace" && tab !== "workspace")) return;
+    requestedScopeFocus.current = null;
+    focusScopeTarget(target);
+  }, [showLeftSidebar, tab]);
+
+  function revealScopeTarget(target: "workspace" | "conversation") {
+    if (scopeDisclosure.current) scopeDisclosure.current.open = false;
+    restoreScopeAfterSidebar.current = true;
+    if (showLeftSidebar && (target === "conversation" || tab === "workspace")) {
+      focusScopeTarget(target);
+      return;
+    }
+    requestedScopeFocus.current = target;
+    if (target === "workspace") setTab("workspace");
+    setShowLeftSidebar(true);
+  }
+
+  function closeLeftSidebar() {
+    setShowLeftSidebar(false);
+    if (restoreScopeAfterSidebar.current) {
+      restoreScopeAfterSidebar.current = false;
+      scopeDisclosure.current?.querySelector("summary")?.focus();
+    }
+  }
 
   function updateGoal(text: string) {
     latestGoal.current = text;
@@ -722,6 +779,11 @@ export function App() {
     || telemetry.totals.estimated_cost_usd > 0
   ) ? telemetry.totals : null;
   const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const workspaceName = activeProject?.name ?? "Default workspace";
+  const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
+  const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : "Local";
+  const approvalMode = approvalModeLabel(settings?.approval_mode);
+  const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !isRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
 
@@ -744,7 +806,56 @@ export function App() {
       }}
     >
       <style>{`
+        [data-theme="dark"] .workbench-composer {
+          --details-text: #e2e8f0;
+          --details-muted: #cbd5e1;
+          --details-border: #475569;
+          --details-surface: #18181b;
+        }
+        [data-theme="light"] .workbench-composer {
+          --details-text: #0f172a;
+          --details-muted: #475569;
+          --details-border: #cbd5e1;
+          --details-surface: #ffffff;
+        }
+        .run-scope-summary, .run-details-control > summary {
+          color: var(--details-text);
+          cursor: pointer;
+          font-size: 12px;
+        }
+        .run-scope-summary {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+          padding: 6px 8px;
+          border: 1px solid var(--details-border);
+          border-radius: 8px;
+          list-style: none;
+        }
+        .run-scope-summary::-webkit-details-marker { display: none; }
+        .run-scope-summary::after { content: ""; width: 6px; height: 6px; border-right: 1px solid; border-bottom: 1px solid; flex: none; transform: rotate(45deg); margin: 0 2px 3px 1px; }
+        .run-scope[open] > summary::after { transform: rotate(225deg); margin: 3px 2px 0 1px; }
+        .run-scope-intent { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; white-space: nowrap; }
+        .run-scope-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .run-scope-mode { flex: none; color: var(--details-muted); white-space: nowrap; font-size: 11px; }
+        .run-scope-panel, .run-details-panel { color: var(--details-text); background: var(--details-surface); border: 1px solid var(--details-border); border-radius: 8px; padding: 10px; box-sizing: border-box; overflow: auto; }
+        .run-scope:not([open]) > .run-scope-panel, .run-details-control:not([open]) > .run-details-panel { display: none; }
+        .run-scope-panel { margin-top: 4px; max-height: min(33vh, 220px); }
+        .run-details-control > summary { border: 1px solid var(--details-border); border-radius: 8px; padding: 5px 7px; white-space: nowrap; }
+        .run-details-panel { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(100%, 350px); max-height: min(40vh, 300px); z-index: 25; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+        .run-detail-list { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
+        .run-detail-list dt { font-weight: 600; }
+        .run-detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--details-muted); }
         @media (max-width: 700px) {
+          .run-scope-label { display: none; }
+          .run-scope-summary { gap: 5px; }
+          .run-scope-intent { gap: 4px; }
+          .run-scope-mode { font-size: 10px; }
+          .run-scope-mode .run-scope-label { display: inline; }
+          .run-model-actions { column-gap: 6px !important; }
+          .run-model-actions > select { max-width: min(42vw, 146px) !important; padding-inline: 4px !important; font-size: 11px !important; }
+          .run-details-control > summary { font-size: 11px; }
           .workbench-shell {
             position: relative;
             height: 100dvh !important;
@@ -808,7 +919,7 @@ export function App() {
               type="button"
               aria-label="Toggle left sidebar"
               title="Minimize left sidebar"
-              onClick={() => setShowLeftSidebar(false)}
+              onClick={closeLeftSidebar}
               style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
@@ -875,6 +986,7 @@ export function App() {
             style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
           />
           <select
+            ref={conversationControl}
             aria-label="Session"
             value={activeSessionId}
             onChange={(e) => setActiveSessionId(e.target.value)}
@@ -894,6 +1006,8 @@ export function App() {
             <div style={{ fontSize: 11, color: "#94a3b8" }}>Projects</div>
             <button
               type="button"
+              ref={defaultWorkspaceControl}
+              aria-pressed={activeProjectId === ""}
               onClick={() => setActiveProjectId("")}
               style={{
                 textAlign: "left",
@@ -912,6 +1026,8 @@ export function App() {
               <button
                 key={p.id}
                 type="button"
+                ref={activeProjectId === p.id ? selectedProjectControl : undefined}
+                aria-pressed={activeProjectId === p.id}
                 onClick={() => setActiveProjectId(p.id)}
                 style={{
                   textAlign: "left",
@@ -1400,8 +1516,35 @@ export function App() {
           className="workbench-composer"
           aria-label="Run composer"
           onSubmit={submitComposer}
-          style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
+          style={{ position: "relative", maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
         >
+          <details className="run-scope" ref={scopeDisclosure} onKeyDown={closeDisclosureOnEscape} style={{ marginBottom: 8 }}>
+            <summary
+              className="run-scope-summary"
+              aria-label={`Run scope: ${workspaceName}, conversation ${conversationName}, configured target ${configuredTarget}, approval mode ${approvalMode}`}
+            >
+              <span className="run-scope-intent" aria-hidden="true">
+                <span className="run-scope-name"><strong className="run-scope-label">Workspace: </strong>{workspaceName}</span>
+                <span>·</span>
+                <span className="run-scope-name"><strong className="run-scope-label">Conversation: </strong>{conversationName}</span>
+                <span>·</span>
+                <span><strong className="run-scope-label">Target: </strong>{configuredTarget}</span>
+              </span>
+              <span className="run-scope-mode" aria-hidden="true"><span className="run-scope-label">Approval: </span>{approvalMode}</span>
+            </summary>
+            <div className="run-scope-panel" role="group" aria-label="Run scope">
+              <dl className="run-detail-list">
+                <dt>Workspace:</dt>{" "}<dd>{workspaceName}</dd>
+                <dt>Conversation:</dt>{" "}<dd>{activeSessionId ? conversationName : "One-off run"}</dd>
+                <dt>Configured target:</dt>{" "}<dd>{configuredTarget}</dd>
+                <dt>Approval mode:</dt>{" "}<dd>{approvalMode}</dd>
+              </dl>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                <button type="button" onClick={() => revealScopeTarget("workspace")}>Change workspace</button>
+                <button type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
+              </div>
+            </div>
+          </details>
           <textarea
             aria-label="Agent goal"
             aria-describedby={showEmptyWorkbench ? "workbench-goal-guidance" : undefined}
@@ -1444,11 +1587,8 @@ export function App() {
               >
                 ⌖
               </button>
-              <span title={`Approval mode: ${settings?.approval_mode || "prompt"}`} style={{ fontSize: 11, color: "#94a3b8", padding: "2px 7px", borderRadius: 999, border: "1px solid #334155", background: "#0f172a" }}>
-                🛡 {settings?.approval_mode || "prompt"}
-              </span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+            <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
               <select
                 aria-label="Model"
                 value={workspaceModel}
@@ -1456,7 +1596,7 @@ export function App() {
                 style={{ maxWidth: "100%", background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
               >
                 <option value="" style={{ background: "#0f172a" }}>
-                  Use default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
+                  Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
                 </option>
                 <option value="auto" style={{ background: "#0f172a" }}>Auto (role + fallback)</option>
                 {availableModels.map((m) => (
@@ -1465,6 +1605,25 @@ export function App() {
                   </option>
                 ))}
               </select>
+              <details className="run-details-control" onKeyDown={closeDisclosureOnEscape}>
+                <summary>Run details</summary>
+                <div className="run-details-panel">
+                  <dl className="run-detail-list" role="group" aria-label="Context and model">
+                    <dt>{visibleRunContext ? "Reported run model:" : "Selected model:"}</dt>{" "}<dd>{modelName}</dd>
+                    <dt>Configured fallback:</dt>{" "}<dd>{settings?.fallback_model || (settings ? "None specified" : "Not reported")}</dd>
+                    {contextLimit !== undefined && (
+                      <><dt>Reported model window:</dt>{" "}<dd>{contextLimit.toLocaleString()} tokens</dd></>
+                    )}
+                    {visibleRunContext?.inputTokens !== undefined && (
+                      <><dt>Last completed call input:</dt>{" "}<dd>{visibleRunContext.inputTokens.toLocaleString()} tokens</dd></>
+                    )}
+                    <dt>Next-call context:</dt>{" "}<dd>unavailable</dd>
+                  </dl>
+                  <dl className="run-detail-list" role="group" aria-label="Aggregate runtime usage" style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--details-border)" }}>
+                    <dt>Runtime total:</dt>{" "}<dd>{runtimeTotals ? `${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}` : "not reported"}</dd>
+                  </dl>
+                </div>
+              </details>
               {isRunActive && !goal.trim() ? (
                 <button
                   type="button"
@@ -1496,29 +1655,6 @@ export function App() {
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: isLight ? "1px solid #cbd5e1" : "1px solid #334155", fontSize: 11, color: isLight ? "#475569" : "#cbd5e1" }}>
-            <div role="group" aria-label="Run scope" style={{ display: "flex", gap: "5px 12px", flexWrap: "wrap", minWidth: 0, overflowWrap: "anywhere" }}>
-              <span><strong>Workspace:</strong> {activeProject?.name ?? "Default workspace"}</span>
-              <span><strong>Conversation:</strong> {activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off run"}</span>
-              <span><strong>Configured target:</strong> {activeProject?.target === "kubernetes" ? "Kubernetes" : "Local"}</span>
-            </div>
-            <div
-              role="group"
-              aria-label="Context and model"
-              style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, textAlign: "right", color: isLight ? "#475569" : "#cbd5e1", overflowWrap: "anywhere" }}
-            >
-              <span>Next-call context: unavailable</span>
-              <span>
-                {visibleRunContext ? `Reported run model: ${displayedModel}` : displayedModel === "auto"
-                  ? "Selected model: Auto (chosen at run time)"
-                  : `Selected model: ${displayedModel}`}
-                {contextLimit !== undefined ? ` · Reported model window: ${contextLimit.toLocaleString()} tokens` : ""}
-              </span>
-              {visibleRunContext?.inputTokens !== undefined && (
-                <span>Last completed call input: {visibleRunContext.inputTokens.toLocaleString()} tokens</span>
-              )}
-            </div>
-          </div>
         </form>
       </main>
 

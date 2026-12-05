@@ -18,15 +18,26 @@ function installFixture() {
   const fixture = new URLSearchParams(location.search);
   const named = fixture.has("named");
   const narrow = fixture.has("narrow");
+  const known = fixture.has("known");
+  const approvalMode = fixture.has("unknown") ? undefined : named ? "auto" : "prompt";
+  const streams = [];
   let postCount = 0;
   window.fetch = (url, options) => {
     if (options?.method === "POST") postCount++;
+    if (url === "/api/runs" && known && options?.method === "POST") {
+      return Promise.resolve(Response.json({ id: "synthetic-run" }, { status: 201 }));
+    }
     if (url === "/api/settings") return Promise.resolve(Response.json({
       trussium_url: "", mcp_sandbox_url: "", mcp_sandbox_token: "",
-      coding_model: "auto", vision_model: "", fallback_model: "",
-      desktop_backend: "auto", screenshot_max_dim: 1024, approval_mode: "prompt",
+      coding_model: "auto", vision_model: "", fallback_model: known ? "mock-fallback-model" : "",
+      desktop_backend: "auto", screenshot_max_dim: 1024, approval_mode: approvalMode,
     }));
-    if (url === "/api/models") return Promise.resolve(Response.json({ models: [] }));
+    if (url === "/api/models") return Promise.resolve(Response.json(
+      known ? { models: ["mock-context-model"], model_context_limits: { "mock-context-model": 8192 } } : { models: [] },
+    ));
+    if (url === "/api/telemetry/providers" && known) return Promise.resolve(Response.json({
+      totals: { requests: 2, fallbacks: 0, total_tokens: 4321, cloud_tokens: 0, local_tokens: 4321, estimated_cost_usd: 0 },
+    }));
     if (url === "/api/projects" && named) return Promise.resolve(Response.json([
       { id: "mock", name: "MOCK preview workspace", folder_path: "/synthetic", target: "kubernetes" },
     ]));
@@ -35,8 +46,13 @@ function installFixture() {
     ]));
     return Promise.resolve(Response.json([]));
   };
+  window.EventSource = class extends EventTarget {
+    constructor() { super(); streams.push(this); }
+    close() {}
+  };
 
   const check = (value, label) => { if (!value) throw new Error(label); };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   async function waitFor(predicate, label) {
     for (let i = 0; i < 100; i++) {
       if (predicate()) return;
@@ -45,9 +61,32 @@ function installFixture() {
     throw new Error(label);
   }
   const textbox = () => document.querySelector('textarea[aria-label="Agent goal"]');
-  const context = () => document.querySelector('[aria-label="Run scope"]')?.textContent ?? "";
+  const scope = () => document.querySelector('.run-scope');
+  const scopeGroup = () => document.querySelector('[aria-label="Run scope"]');
+  const details = () => document.querySelector('.run-details-control');
+  const context = () => document.querySelector('[aria-label="Context and model"]');
+  const runtime = () => document.querySelector('[aria-label="Aggregate runtime usage"]');
+  const model = () => document.querySelector('select[aria-label="Model"]');
   const bound = (el) => el.getBoundingClientRect();
   const contained = (el) => bound(el).left >= 0 && bound(el).right <= innerWidth + 1;
+  const buttonWithLabel = (within, label) => Array.from(within.querySelectorAll("button")).find((button) => button.textContent.trim() === label);
+  function openDisclosure(disclosure) {
+    const summary = disclosure.querySelector("summary");
+    summary.focus();
+    check(document.activeElement === summary && summary.tabIndex >= 0, "disclosure is not keyboard focusable");
+    summary.click();
+    check(disclosure.open, "native disclosure did not open");
+    return summary;
+  }
+  function escapeDisclosure(disclosure, from) {
+    const innermost = from ?? disclosure.querySelector("summary");
+    innermost.focus();
+    innermost.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    check(!disclosure.open && document.activeElement === disclosure.querySelector("summary"), "Escape did not close and restore summary focus");
+  }
+  function emit(type, fields = {}) {
+    streams[0].onmessage({ data: JSON.stringify({ type, agent: "coding", ...fields }) });
+  }
 
   async function test() {
     await waitFor(textbox, "goal does not have an accessible name");
@@ -60,37 +99,96 @@ function installFixture() {
     const submit = form.querySelector('button[type="submit"]');
     check(submit.textContent.trim() === "Run agent" && submit.disabled, "clear Run label or empty handling missing");
     check(form.querySelectorAll('button[type="submit"]').length === 1, "more than one primary submit");
-    const contextGroup = form.querySelector('[aria-label="Context and model"]');
-    check(contextGroup?.textContent.includes("Next-call context: unavailable") && !contextGroup.querySelector("meter, progress, [role=progressbar]"), "empty recipe reintroduced a guessed context bar");
-    await waitFor(() => document.querySelector('select[aria-label="Model"]')?.selectedOptions[0].textContent.includes("Use default model (auto)"), "default model not labeled");
-
+    await waitFor(() => model()?.selectedOptions[0].textContent.includes("Default model (auto)"), "default model not labeled");
+    check(!scope().open && !details().open && context().getClientRects().length === 0, "diagnostics should start collapsed");
+    check(bound(scope()).bottom <= bound(textbox()).top, "compact scope is not above the prompt");
+    check(context().textContent.includes("Next-call context: unavailable") && !context().querySelector("meter, progress, [role=progressbar]"), "empty recipe reintroduced a guessed context bar");
     if (named) {
-      await waitFor(() => context().includes("MOCK preview workspace") && context().includes("Mock design review"), "project and conversation scope did not update");
-      check(context().includes("Configured target: Kubernetes"), "Kubernetes target missing");
+      await waitFor(() => scopeGroup().textContent.includes("MOCK preview workspace") && scopeGroup().textContent.includes("Mock design review"), "project and conversation scope did not update");
+      check(scopeGroup().textContent.includes("Configured target: Kubernetes"), "Kubernetes target missing");
     } else {
-      check(context().includes("Workspace: Default workspace"), "default workspace not named");
-      check(context().includes("Conversation: One-off run"), "one-off scope not named");
-      check(context().includes("Configured target: Local"), "local configured target not named");
+      check(scopeGroup().textContent.includes("Workspace: Default workspace"), "default workspace not named");
+      check(scopeGroup().textContent.includes("Conversation: One-off run"), "one-off scope not named");
+      check(scopeGroup().textContent.includes("Configured target: Local"), "local configured target not named");
     }
+    const expectedApproval = approvalMode === "prompt" ? "Ask first" : approvalMode === "auto" ? "Automatic" : "Not reported";
+    await waitFor(() => scope().querySelector("summary").getAttribute("aria-label").includes(`approval mode ${expectedApproval}`), "truthful approval mode not exposed");
+    check(scope().querySelector(".run-scope-mode").textContent.includes(expectedApproval), "approval mode is not visible above the prompt");
     if (narrow) {
       check(innerWidth === 390, "test did not use a 390px viewport");
       check(!document.querySelector(".workbench-drawer--left"), "sidebar hid first-run goal at narrow width");
-      check(contained(form) && contained(textbox()) && contained(submit), "composer overflowed narrow viewport");
+      check(contained(form) && contained(textbox()) && contained(submit) && contained(scope()), "composer overflowed narrow viewport");
+      check(Math.abs(bound(model()).top - bound(submit).top) < 8, "model selector is not beside Run at 390px");
       check(bound(textbox()).width >= innerWidth - 75, "goal was compressed by sidebar width");
-      const open = document.querySelector('button[title="Expand left sidebar"]');
-      check(open && contained(open), "sidebar affordance inaccessible at narrow width");
-      open.click();
-      await waitFor(() => document.querySelector(".workbench-drawer--left"), "sidebar did not open");
+      check(contained(scope().querySelector("summary")) && scope().querySelector("summary").scrollWidth <= scope().clientWidth, "scope summary overflowed narrow viewport");
+    }
+
+    openDisclosure(scope());
+    escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change conversation"));
+    openDisclosure(scope());
+    buttonWithLabel(scopeGroup(), "Change workspace").click();
+    await waitFor(() => document.activeElement.matches('aside button[aria-pressed="true"]'), "workspace action did not focus selected native control");
+    check(!scope().open, "scope disclosure did not close when revealing workspace");
+    if (narrow) {
       const drawer = document.querySelector(".workbench-drawer--left");
       check(getComputedStyle(drawer).position === "absolute", "sidebar took a grid column on narrow layout");
       check(contained(form) && bound(form).width >= innerWidth - 25, "opening sidebar compressed composer");
       drawer.querySelector('button[title="Minimize left sidebar"]').click();
       await waitFor(() => !document.querySelector(".workbench-drawer--left"), "sidebar did not close");
+      check(document.activeElement === scope().querySelector("summary"), "closing drawer did not restore scope focus");
     }
+    openDisclosure(scope());
+    buttonWithLabel(scopeGroup(), "Change conversation").click();
+    await waitFor(() => document.activeElement.matches('select[aria-label="Session"]'), "conversation action did not focus native selector");
+    if (narrow) document.querySelector('button[title="Minimize left sidebar"]').click();
+
+    openDisclosure(details());
+    check(context().getClientRects().length > 0 && contained(details().querySelector(".run-details-panel")), "Run details are clipped or hidden after opening");
+    check(context().textContent.includes("Selected model: Auto (chosen at run time)"), "full selected model is not in details");
+    check(!context().textContent.includes("Reported model window"), "unknown window was guessed");
+    check(runtime() && !context().textContent.includes("Runtime total"), "aggregate totals were mixed with model context");
+    escapeDisclosure(details());
+
     textbox().focus();
     check(document.activeElement === textbox() && getComputedStyle(textbox()).outlineStyle !== "none", "goal keyboard focus is not visible");
     textbox().blur();
-    check(postCount === 0, "presentation check made a POST");
+    check(postCount === 0, "presentation controls made a POST");
+
+    if (known) {
+      await waitFor(() => model().querySelector('option[value="mock-context-model"]'), "synthetic model option missing");
+      model().value = "mock-context-model";
+      model().dispatchEvent(new Event("change", { bubbles: true }));
+      openDisclosure(details());
+      await waitFor(() => context().textContent.includes("Selected model: mock-context-model"), "details did not track selected model");
+      check(context().textContent.includes("Configured fallback: mock-fallback-model"), "configured fallback not shown");
+      check(context().textContent.includes(`Reported model window: ${(8192).toLocaleString()} tokens`), "known window not displayed");
+      check(runtime().textContent.includes((4321).toLocaleString()), "runtime token total not reported separately");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textbox(), "Synthetic scope test, no live run");
+      textbox().dispatchEvent(new Event("input", { bubbles: true }));
+      await settle();
+      submit.click();
+      await waitFor(() => streams.length === 1, "synthetic stream not connected");
+      emit("model_context", { model: "mock-context-model", input_tokens: 456, context_limit: 8192 });
+      await waitFor(() => context().textContent.includes("Last completed call input: 456 tokens"), "measured input not shown separately");
+      escapeDisclosure(details());
+      emit("approval_required", { tool: "Synthetic approval" });
+      await waitFor(() => document.body.textContent.includes("APPROVAL REQUIRED"), "live blocking approval was hidden with Run details closed");
+      check(postCount === 1 && !details().open, "mock UI made an unexpected approval or run request");
+      emit("completed", { final_answer: "Synthetic result." });
+      streams[0].dispatchEvent(new Event("done"));
+    }
+
+    if (fixture.has("details")) openDisclosure(details());
+    if (fixture.has("capture")) {
+      const badge = document.createElement("span");
+      badge.textContent = "MOCK · synthetic data";
+      badge.setAttribute("aria-hidden", "true");
+      Object.assign(badge.style, {
+        position: "fixed", bottom: "2px", right: "10px", zIndex: "60", fontSize: "10px",
+        color: "#cbd5e1", pointerEvents: "none",
+      });
+      document.body.appendChild(badge);
+    }
   }
   window.addEventListener("load", () => void test().then(
     () => { document.documentElement.dataset.workbenchTest = "passed"; },
@@ -117,8 +215,11 @@ const narrowHost = `<!doctype html><meta charset="utf-8"><title>Narrow workbench
     </script>
   </body>`;
 const server = createServer(async (req, res) => {
-  const path = new URL(req.url, "http://127.0.0.1").pathname;
-  if (path === "/narrow-host") return res.setHeader("Content-Type", "text/html").end(narrowHost);
+  const url = new URL(req.url, "http://127.0.0.1");
+  const path = url.pathname;
+  if (path === "/narrow-host") return res.setHeader("Content-Type", "text/html").end(
+    url.searchParams.has("capture") ? narrowHost.replace("narrow=1", "narrow=1&amp;capture=1") : narrowHost,
+  );
   if (path === "/") return res.setHeader("Content-Type", "text/html").end(index);
   if (!/^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css)$/.test(path)) return res.writeHead(404).end();
   try {
@@ -150,14 +251,19 @@ async function runChrome(query, size, extra) {
 try {
   await runChrome("", "900,510", ["--dump-dom"]);
   await runChrome("?named=1", "900,510", ["--dump-dom"]);
+  await runChrome("?known=1", "900,510", ["--dump-dom"]);
+  await runChrome("?unknown=1", "900,510", ["--dump-dom"]);
   await runChrome("narrow-host", "390,690", ["--dump-dom"]);
   if (process.env.SCREENSHOT_PATH) {
     const image = resolve(process.env.SCREENSHOT_PATH);
-    await runChrome("", "900,510", [`--screenshot=${image}`]);
+    await runChrome("?capture=1", "900,510", [`--screenshot=${image}`]);
     assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
     const narrowImage = resolve(image.replace(/\.png$/, "-narrow.png"));
-    await runChrome("narrow-host", "390,690", [`--screenshot=${narrowImage}`]);
+    await runChrome("narrow-host?capture=1", "390,690", [`--screenshot=${narrowImage}`]);
     assert.equal((await readFile(narrowImage)).subarray(1, 4).toString(), "PNG");
+    const detailsImage = resolve(image.replace(/\.png$/, "-details.png"));
+    await runChrome("?capture=1&details=1", "900,510", [`--screenshot=${detailsImage}`]);
+    assert.equal((await readFile(detailsImage)).subarray(1, 4).toString(), "PNG");
   }
   console.log("Workbench empty-state browser tests passed.");
 } finally {
