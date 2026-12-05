@@ -2,6 +2,31 @@
 
 <!-- version list -->
 
+## v0.24.4 (2026-12-05)
+
+### Bug Fixes
+
+- **ui**: Drain stream batches in their originating session
+  ([#81](https://github.com/trussiumhq/trussium-agent-harness/pull/81),
+  [`61742c1`](https://github.com/trussiumhq/trussium-agent-harness/commit/61742c1f49146f7922fb54184578c9f19a55a300))
+
+### Build System
+
+- **ui**: Refresh bundled streamed transcript
+  ([#81](https://github.com/trussiumhq/trussium-agent-harness/pull/81),
+  [`61742c1`](https://github.com/trussiumhq/trussium-agent-harness/commit/61742c1f49146f7922fb54184578c9f19a55a300))
+
+### Performance Improvements
+
+- **ui**: Batch display updates from streaming run events
+  ([#81](https://github.com/trussiumhq/trussium-agent-harness/pull/81),
+  [`61742c1`](https://github.com/trussiumhq/trussium-agent-harness/commit/61742c1f49146f7922fb54184578c9f19a55a300))
+
+- **ui**: Batch streaming transcript updates
+  ([#81](https://github.com/trussiumhq/trussium-agent-harness/pull/81),
+  [`61742c1`](https://github.com/trussiumhq/trussium-agent-harness/commit/61742c1f49146f7922fb54184578c9f19a55a300))
+
+
 ## v0.24.3 (2026-12-05)
 
 ### Bug Fixes
