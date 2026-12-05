@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.24.3 (2026-12-05)
+
+### Bug Fixes
+
+- **ui**: Preserve model context samples during tool actions
+  ([#77](https://github.com/trussiumhq/trussium-agent-harness/pull/77),
+  [`b6f5e45`](https://github.com/trussiumhq/trussium-agent-harness/commit/b6f5e45c0b8e760dd30500997c4d019fe89ac310))
+
+- **ui**: Separate reported context from runtime totals
+  ([#77](https://github.com/trussiumhq/trussium-agent-harness/pull/77),
+  [`b6f5e45`](https://github.com/trussiumhq/trussium-agent-harness/commit/b6f5e45c0b8e760dd30500997c4d019fe89ac310))
+
+### Build System
+
+- **ui**: Refresh bundled context accounting
+  ([#77](https://github.com/trussiumhq/trussium-agent-harness/pull/77),
+  [`b6f5e45`](https://github.com/trussiumhq/trussium-agent-harness/commit/b6f5e45c0b8e760dd30500997c4d019fe89ac310))
+
+
 ## v0.24.2 (2026-12-05)
 
 ### Bug Fixes
