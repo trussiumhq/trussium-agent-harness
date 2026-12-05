@@ -99,8 +99,7 @@ def _is_chat_only_goal(goal: str) -> bool:
     if not text or len(text) > 80:
         return False
     return not (
-        any(kw in text for kw in _UI_KEYWORDS)
-        or any(kw in text for kw in _ACTION_OR_TOOL_KEYWORDS)
+        any(kw in text for kw in _UI_KEYWORDS) or any(kw in text for kw in _ACTION_OR_TOOL_KEYWORDS)
     )
 
 
@@ -112,8 +111,11 @@ def _is_compact_model(model: str) -> bool:
         return True
     return bool(
         ":" in low
-        and any(tag in low for tag in (":1b", ":1.5b", ":1.7b", ":3b", ":4b", ":7b", ":8b", "bonsai"))
+        and any(
+            tag in low for tag in (":1b", ":1.5b", ":1.7b", ":3b", ":4b", ":7b", ":8b", "bonsai")
+        )
     )
+
 
 CODING_TOOLS = frozenset(
     {
