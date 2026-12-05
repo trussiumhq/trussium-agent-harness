@@ -85,6 +85,23 @@ function tokenCount(value: unknown, minimum = 1): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? value : undefined;
 }
 
+function approvalModeLabel(mode: string | undefined): string {
+  switch (mode) {
+    case "prompt": return "Ask first";
+    case "auto": return "Automatic";
+    case "deny_side_effects": return "Deny side effects";
+    default: return "Not reported";
+  }
+}
+
+function closeDisclosureOnEscape(event: React.KeyboardEvent<HTMLDetailsElement>) {
+  if (event.key !== "Escape" || !event.currentTarget.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.currentTarget.open = false;
+  event.currentTarget.querySelector("summary")?.focus();
+}
+
 const cardStyle: React.CSSProperties = {
   background: "#18181b",
   border: "1px solid #27272a",
@@ -142,17 +159,59 @@ export function App() {
   const [sessionMessages, setSessionMessages] = useState<SessionMessage[]>([]);
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
-  const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
+  const [showLeftSidebar, setShowLeftSidebar] = useState(
+    () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
+  );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
   const visibleComposerScope = useRef(composerScope);
   const events = eventLog?.scope === composerScope ? eventLog.events : [];
+  const scopeDisclosure = useRef<HTMLDetailsElement>(null);
+  const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
+  const selectedProjectControl = useRef<HTMLButtonElement>(null);
+  const conversationControl = useRef<HTMLSelectElement>(null);
+  const requestedScopeFocus = useRef<"workspace" | "conversation" | null>(null);
+  const restoreScopeAfterSidebar = useRef(false);
   const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
 
   useLayoutEffect(() => {
     visibleComposerScope.current = composerScope;
   }, [composerScope]);
+
+  function focusScopeTarget(target: "workspace" | "conversation") {
+    const control = target === "workspace"
+      ? selectedProjectControl.current ?? defaultWorkspaceControl.current
+      : conversationControl.current;
+    control?.focus();
+  }
+
+  useLayoutEffect(() => {
+    const target = requestedScopeFocus.current;
+    if (!target || !showLeftSidebar || (target === "workspace" && tab !== "workspace")) return;
+    requestedScopeFocus.current = null;
+    focusScopeTarget(target);
+  }, [showLeftSidebar, tab]);
+
+  function revealScopeTarget(target: "workspace" | "conversation") {
+    if (scopeDisclosure.current) scopeDisclosure.current.open = false;
+    restoreScopeAfterSidebar.current = true;
+    if (showLeftSidebar && (target === "conversation" || tab === "workspace")) {
+      focusScopeTarget(target);
+      return;
+    }
+    requestedScopeFocus.current = target;
+    if (target === "workspace") setTab("workspace");
+    setShowLeftSidebar(true);
+  }
+
+  function closeLeftSidebar() {
+    setShowLeftSidebar(false);
+    if (restoreScopeAfterSidebar.current) {
+      restoreScopeAfterSidebar.current = false;
+      scopeDisclosure.current?.querySelector("summary")?.focus();
+    }
+  }
 
   function updateGoal(text: string) {
     latestGoal.current = text;
@@ -776,9 +835,18 @@ export function App() {
     || telemetry.totals.total_tokens > 0
     || telemetry.totals.estimated_cost_usd > 0
   ) ? telemetry.totals : null;
+  const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const workspaceName = activeProject?.name ?? "Default workspace";
+  const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
+  const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : "Local";
+  const approvalMode = approvalModeLabel(settings?.approval_mode);
+  const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
+  const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !isRunActive
+    && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
 
   return (
     <div
+      className="workbench-shell"
       data-theme={isLight ? "light" : "dark"}
       style={{
         fontFamily: "system-ui, -apple-system, sans-serif",
@@ -795,6 +863,72 @@ export function App() {
       }}
     >
       <style>{`
+        [data-theme="dark"] .workbench-composer {
+          --details-text: #e2e8f0;
+          --details-muted: #cbd5e1;
+          --details-border: #475569;
+          --details-surface: #18181b;
+        }
+        [data-theme="light"] .workbench-composer {
+          --details-text: #0f172a;
+          --details-muted: #475569;
+          --details-border: #cbd5e1;
+          --details-surface: #ffffff;
+        }
+        .run-scope-summary, .run-details-control > summary {
+          color: var(--details-text);
+          cursor: pointer;
+          font-size: 12px;
+        }
+        .run-scope-summary {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+          padding: 6px 8px;
+          border: 1px solid var(--details-border);
+          border-radius: 8px;
+          list-style: none;
+        }
+        .run-scope-summary::-webkit-details-marker { display: none; }
+        .run-scope-summary::after { content: ""; width: 6px; height: 6px; border-right: 1px solid; border-bottom: 1px solid; flex: none; transform: rotate(45deg); margin: 0 2px 3px 1px; }
+        .run-scope[open] > summary::after { transform: rotate(225deg); margin: 3px 2px 0 1px; }
+        .run-scope-intent { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; white-space: nowrap; }
+        .run-scope-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .run-scope-mode { flex: none; color: var(--details-muted); white-space: nowrap; font-size: 11px; }
+        .run-scope-panel, .run-details-panel { color: var(--details-text); background: var(--details-surface); border: 1px solid var(--details-border); border-radius: 8px; padding: 10px; box-sizing: border-box; overflow: auto; }
+        .run-scope:not([open]) > .run-scope-panel, .run-details-control:not([open]) > .run-details-panel { display: none; }
+        .run-scope-panel { margin-top: 4px; max-height: min(33vh, 220px); }
+        .run-details-control > summary { border: 1px solid var(--details-border); border-radius: 8px; padding: 5px 7px; white-space: nowrap; }
+        .run-details-panel { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(100%, 350px); max-height: min(40vh, 300px); z-index: 25; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+        .run-detail-list { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
+        .run-detail-list dt { font-weight: 600; }
+        .run-detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--details-muted); }
+        @media (max-width: 700px) {
+          .run-scope-label { display: none; }
+          .run-scope-summary { gap: 5px; }
+          .run-scope-intent { gap: 4px; }
+          .run-scope-mode { font-size: 10px; }
+          .run-scope-mode .run-scope-label { display: inline; }
+          .run-model-actions { column-gap: 6px !important; }
+          .run-model-actions > select { max-width: min(42vw, 146px) !important; padding-inline: 4px !important; font-size: 11px !important; }
+          .run-details-control > summary { font-size: 11px; }
+          .workbench-shell {
+            position: relative;
+            height: 100dvh !important;
+            grid-template-columns: minmax(0, 1fr) !important;
+          }
+          .workbench-main { height: 100% !important; min-width: 0; }
+          .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
+          .workbench-drawer--left { left: 0; width: min(250px, 100%); }
+          .workbench-drawer--right { right: 0; width: min(420px, 100%); }
+          .workbench-header, .workbench-header-summary {
+            flex-wrap: wrap;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+          }
+          .workbench-composer { width: calc(100% - 24px) !important; }
+        }
         [data-theme="dark"] select,
         [data-theme="dark"] option {
           background-color: #18181b;
@@ -835,14 +969,14 @@ export function App() {
         }
       `}</style>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
-      {showLeftSidebar && <aside style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
+      {showLeftSidebar && <aside className="workbench-drawer workbench-drawer--left" style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
               type="button"
               aria-label="Toggle left sidebar"
               title="Minimize left sidebar"
-              onClick={() => setShowLeftSidebar(false)}
+              onClick={closeLeftSidebar}
               style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
@@ -909,6 +1043,7 @@ export function App() {
             style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
           />
           <select
+            ref={conversationControl}
             aria-label="Session"
             value={activeSessionId}
             onChange={(e) => setActiveSessionId(e.target.value)}
@@ -928,6 +1063,8 @@ export function App() {
             <div style={{ fontSize: 11, color: "#94a3b8" }}>Projects</div>
             <button
               type="button"
+              ref={defaultWorkspaceControl}
+              aria-pressed={activeProjectId === ""}
               onClick={() => setActiveProjectId("")}
               style={{
                 textAlign: "left",
@@ -946,6 +1083,8 @@ export function App() {
               <button
                 key={p.id}
                 type="button"
+                ref={activeProjectId === p.id ? selectedProjectControl : undefined}
+                aria-pressed={activeProjectId === p.id}
                 onClick={() => setActiveProjectId(p.id)}
                 style={{
                   textAlign: "left",
@@ -1143,10 +1282,10 @@ export function App() {
       </aside>}
 
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
-      <main style={{ background: "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
+      <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
-          <div style={{ position: "sticky", top: -12, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "12px 0 10px 0", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12, whiteSpace: "nowrap" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div className="workbench-header" style={{ position: "sticky", top: -12, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "12px 0 10px 0", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12, whiteSpace: "nowrap" }}>
+            <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
                   type="button"
@@ -1363,8 +1502,13 @@ export function App() {
             <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
           )}
 
-          {events.length === 0 && sessionMessages.length === 0 ? (
-            <div style={{ fontSize: 13, color: "#94a3b8" }}>Start a new conversation or enter a goal below.</div>
+          {showEmptyWorkbench ? (
+            <section aria-labelledby="workbench-heading" style={{ maxWidth: 530, margin: "clamp(28px, 10vh, 72px) auto 18px", padding: "0 12px", textAlign: "center" }}>
+              <h1 id="workbench-heading" style={{ fontSize: "clamp(22px, 5vw, 32px)", lineHeight: 1.2, margin: "0 0 10px" }}>What should the agent do?</h1>
+              <p id="workbench-goal-guidance" style={{ fontSize: 14, lineHeight: 1.5, color: isLight ? "#475569" : "#cbd5e1", margin: 0 }}>
+                Describe the outcome you want and anything the agent should leave unchanged.
+              </p>
+            </section>
           ) : (events.length > 0 || isRunActive) && sessionMessages[sessionMessages.length - 1]?.role !== "assistant" ? (
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
@@ -1426,11 +1570,41 @@ export function App() {
         )}
 
         <form
+          className="workbench-composer"
           aria-label="Run composer"
           onSubmit={submitComposer}
-          style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
+          style={{ position: "relative", maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
         >
+          <details className="run-scope" ref={scopeDisclosure} onKeyDown={closeDisclosureOnEscape} style={{ marginBottom: 8 }}>
+            <summary
+              className="run-scope-summary"
+              aria-label={`Run scope: ${workspaceName}, conversation ${conversationName}, configured target ${configuredTarget}, approval mode ${approvalMode}`}
+            >
+              <span className="run-scope-intent" aria-hidden="true">
+                <span className="run-scope-name"><strong className="run-scope-label">Workspace: </strong>{workspaceName}</span>
+                <span>·</span>
+                <span className="run-scope-name"><strong className="run-scope-label">Conversation: </strong>{conversationName}</span>
+                <span>·</span>
+                <span><strong className="run-scope-label">Target: </strong>{configuredTarget}</span>
+              </span>
+              <span className="run-scope-mode" aria-hidden="true"><span className="run-scope-label">Approval: </span>{approvalMode}</span>
+            </summary>
+            <div className="run-scope-panel" role="group" aria-label="Run scope">
+              <dl className="run-detail-list">
+                <dt>Workspace:</dt>{" "}<dd>{workspaceName}</dd>
+                <dt>Conversation:</dt>{" "}<dd>{activeSessionId ? conversationName : "One-off run"}</dd>
+                <dt>Configured target:</dt>{" "}<dd>{configuredTarget}</dd>
+                <dt>Approval mode:</dt>{" "}<dd>{approvalMode}</dd>
+              </dl>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                <button type="button" onClick={() => revealScopeTarget("workspace")}>Change workspace</button>
+                <button type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
+              </div>
+            </div>
+          </details>
           <textarea
+            aria-label="Agent goal"
+            aria-describedby={showEmptyWorkbench ? "workbench-goal-guidance" : undefined}
             rows={2}
             value={goal}
             onChange={(e) => updateGoal(e.target.value)}
@@ -1440,14 +1614,13 @@ export function App() {
                 if (!e.repeat) e.currentTarget.form?.requestSubmit();
               }
             }}
-            placeholder="Ask anything..."
+            placeholder="Describe the outcome you want…"
             style={{
               width: "100%",
               boxSizing: "border-box",
               background: "transparent",
               color: "#e2e8f0",
               border: "none",
-              outline: "none",
               resize: "none",
               fontSize: 14,
               fontFamily: "inherit",
@@ -1471,19 +1644,16 @@ export function App() {
               >
                 ⌖
               </button>
-              <span title={`Approval mode: ${settings?.approval_mode || "prompt"}`} style={{ fontSize: 11, color: "#94a3b8", padding: "2px 7px", borderRadius: 999, border: "1px solid #334155", background: "#0f172a" }}>
-                🛡 {settings?.approval_mode || "prompt"}
-              </span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
               <select
                 aria-label="Model"
                 value={workspaceModel}
                 onChange={(e) => setWorkspaceModel(e.target.value)}
-                style={{ background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
+                style={{ maxWidth: "100%", background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
               >
                 <option value="" style={{ background: "#0f172a" }}>
-                  {activeProject?.coding_model || settings?.coding_model || "auto"} (default)
+                  Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
                 </option>
                 <option value="auto" style={{ background: "#0f172a" }}>Auto (role + fallback)</option>
                 {availableModels.map((m) => (
@@ -1492,6 +1662,25 @@ export function App() {
                   </option>
                 ))}
               </select>
+              <details className="run-details-control" onKeyDown={closeDisclosureOnEscape}>
+                <summary>Run details</summary>
+                <div className="run-details-panel">
+                  <dl className="run-detail-list" role="group" aria-label="Context and model">
+                    <dt>{visibleRunContext ? "Reported run model:" : "Selected model:"}</dt>{" "}<dd>{modelName}</dd>
+                    <dt>Configured fallback:</dt>{" "}<dd>{settings?.fallback_model || (settings ? "None specified" : "Not reported")}</dd>
+                    {contextLimit !== undefined && (
+                      <><dt>Reported model window:</dt>{" "}<dd>{contextLimit.toLocaleString()} tokens</dd></>
+                    )}
+                    {visibleRunContext?.inputTokens !== undefined && (
+                      <><dt>Last completed call input:</dt>{" "}<dd>{visibleRunContext.inputTokens.toLocaleString()} tokens</dd></>
+                    )}
+                    <dt>Next-call context:</dt>{" "}<dd>unavailable</dd>
+                  </dl>
+                  <dl className="run-detail-list" role="group" aria-label="Aggregate runtime usage" style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--details-border)" }}>
+                    <dt>Runtime total:</dt>{" "}<dd>{runtimeTotals ? `${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}` : "not reported"}</dd>
+                  </dl>
+                </div>
+              </details>
               {isRunActive && !goal.trim() ? (
                 <button
                   type="button"
@@ -1512,9 +1701,9 @@ export function App() {
                   aria-label={isSubmitting ? "Starting run" : isRunActive ? "Queue message" : "Run Agent"}
                   title={isSubmitting ? "Waiting for the run request" : isRunActive ? "Queue message" : "Send"}
                   disabled={isSubmitting || !goal.trim()}
-                  style={{ width: 32, height: 32, borderRadius: 999, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                  style={{ minHeight: 32, padding: "5px 12px", borderRadius: 8, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: isSubmitting || !goal.trim() ? "default" : "pointer", fontWeight: 700, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                 >
-                  ↑
+                  {isSubmitting ? "Starting…" : isRunActive ? "Queue message" : "Run agent"}
                 </button>
               )}
             </div>
@@ -1523,33 +1712,11 @@ export function App() {
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
-            <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-              <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
-              <span>💻 {activeProject ? activeProject.target : "local"}</span>
-            </div>
-            <div
-              role="group"
-              aria-label="Context and model"
-              style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, textAlign: "right", color: "#cbd5e1", overflowWrap: "anywhere" }}
-            >
-              <span>Next-call context: unavailable</span>
-              <span>
-                {visibleRunContext ? `Reported run model: ${displayedModel}` : displayedModel === "auto"
-                  ? "Selected model: Auto (chosen at run time)"
-                  : `Selected model: ${displayedModel}`}
-                {contextLimit !== undefined ? ` · Reported model window: ${contextLimit.toLocaleString()} tokens` : ""}
-              </span>
-              {visibleRunContext?.inputTokens !== undefined && (
-                <span>Last completed call input: {visibleRunContext.inputTokens.toLocaleString()} tokens</span>
-              )}
-            </div>
-          </div>
         </form>
       </main>
 
       {/* RIGHT PANE: Internal Browser */}
-      {showRightBrowser && <aside style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
+      {showRightBrowser && <aside className="workbench-drawer workbench-drawer--right" style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
           <strong>Internal Browser</strong>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
