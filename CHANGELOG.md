@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.24.1 (2026-12-05)
+
+### Bug Fixes
+
+- **ui**: Serialize composer submission and preserve drafts
+  ([#74](https://github.com/trussiumhq/trussium-agent-harness/pull/74),
+  [`c764df3`](https://github.com/trussiumhq/trussium-agent-harness/commit/c764df38d3693f0811e0576b0db3dedeac589d5d))
+
+- **ui**: Unify composer submission and preserve drafts
+  ([#74](https://github.com/trussiumhq/trussium-agent-harness/pull/74),
+  [`c764df3`](https://github.com/trussiumhq/trussium-agent-harness/commit/c764df38d3693f0811e0576b0db3dedeac589d5d))
+
+### Build System
+
+- **ui**: Refresh bundled composer
+  ([#74](https://github.com/trussiumhq/trussium-agent-harness/pull/74),
+  [`c764df3`](https://github.com/trussiumhq/trussium-agent-harness/commit/c764df38d3693f0811e0576b0db3dedeac589d5d))
+
+
 ## v0.24.0 (2026-12-05)
 
 ### Features
