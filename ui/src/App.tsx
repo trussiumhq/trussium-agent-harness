@@ -398,6 +398,16 @@ export function App() {
     const submittedGoal = goal.trim();
     if (!submittedGoal) return;
     setGoal("");
+    setSessionMessages((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        session_id: activeSessionId || "",
+        role: "user",
+        content: submittedGoal,
+        created_at: new Date().toISOString(),
+      },
+    ]);
     setEvents([]);
     setPendingApproval(null);
     setPreviewSrc(null);
@@ -1104,13 +1114,16 @@ export function App() {
 
           {events.length === 0 && sessionMessages.length === 0 ? (
             <div style={{ fontSize: 13, color: "#94a3b8" }}>Start a new conversation or enter a goal below.</div>
-          ) : events.length > 0 && sessionMessages[sessionMessages.length - 1]?.role !== "assistant" ? (
+          ) : (events.length > 0 || isRunActive) && sessionMessages[sessionMessages.length - 1]?.role !== "assistant" ? (
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
                 <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                  Steps ({events.length})
+                  Steps ({events.length}){isRunActive ? " · Running..." : ""}
                 </summary>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                  {events.length === 0 && isRunActive && (
+                    <div style={{ fontSize: 12, color: "#94a3b8" }}>Waiting for model response...</div>
+                  )}
                   {events.map((s, i) => (
                     <div
                       key={i}
