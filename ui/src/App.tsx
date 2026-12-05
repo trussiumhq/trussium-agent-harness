@@ -125,7 +125,9 @@ export function App() {
   const [sessionMessages, setSessionMessages] = useState<SessionMessage[]>([]);
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
-  const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
+  const [showLeftSidebar, setShowLeftSidebar] = useState(
+    () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
+  );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
@@ -665,9 +667,13 @@ export function App() {
   }
 
   const activeProject = projects.find((p) => p.id === activeProjectId);
+  const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !isRunActive
+    && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
 
   return (
     <div
+      className="workbench-shell"
       data-theme={isLight ? "light" : "dark"}
       style={{
         fontFamily: "system-ui, -apple-system, sans-serif",
@@ -684,6 +690,23 @@ export function App() {
       }}
     >
       <style>{`
+        @media (max-width: 700px) {
+          .workbench-shell {
+            position: relative;
+            height: 100dvh !important;
+            grid-template-columns: minmax(0, 1fr) !important;
+          }
+          .workbench-main { height: 100% !important; min-width: 0; }
+          .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
+          .workbench-drawer--left { left: 0; width: min(250px, 100%); }
+          .workbench-drawer--right { right: 0; width: min(420px, 100%); }
+          .workbench-header, .workbench-header-summary {
+            flex-wrap: wrap;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+          }
+          .workbench-composer { width: calc(100% - 24px) !important; }
+        }
         [data-theme="dark"] select,
         [data-theme="dark"] option {
           background-color: #18181b;
@@ -724,7 +747,7 @@ export function App() {
         }
       `}</style>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
-      {showLeftSidebar && <aside style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
+      {showLeftSidebar && <aside className="workbench-drawer workbench-drawer--left" style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
@@ -1032,10 +1055,10 @@ export function App() {
       </aside>}
 
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
-      <main style={{ background: "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
+      <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
-          <div style={{ position: "sticky", top: -12, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "12px 0 10px 0", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12, whiteSpace: "nowrap" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div className="workbench-header" style={{ position: "sticky", top: -12, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "12px 0 10px 0", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12, whiteSpace: "nowrap" }}>
+            <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
                   type="button"
@@ -1244,8 +1267,13 @@ export function App() {
             <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
           )}
 
-          {events.length === 0 && sessionMessages.length === 0 ? (
-            <div style={{ fontSize: 13, color: "#94a3b8" }}>Start a new conversation or enter a goal below.</div>
+          {showEmptyWorkbench ? (
+            <section aria-labelledby="workbench-heading" style={{ maxWidth: 530, margin: "clamp(28px, 10vh, 72px) auto 18px", padding: "0 12px", textAlign: "center" }}>
+              <h1 id="workbench-heading" style={{ fontSize: "clamp(22px, 5vw, 32px)", lineHeight: 1.2, margin: "0 0 10px" }}>What should the agent do?</h1>
+              <p id="workbench-goal-guidance" style={{ fontSize: 14, lineHeight: 1.5, color: isLight ? "#475569" : "#cbd5e1", margin: 0 }}>
+                Describe the outcome you want and anything the agent should leave unchanged.
+              </p>
+            </section>
           ) : (events.length > 0 || isRunActive) && sessionMessages[sessionMessages.length - 1]?.role !== "assistant" ? (
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
@@ -1307,11 +1335,14 @@ export function App() {
         )}
 
         <form
+          className="workbench-composer"
           aria-label="Run composer"
           onSubmit={submitComposer}
-          style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
+          style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
         >
           <textarea
+            aria-label="Agent goal"
+            aria-describedby={showEmptyWorkbench ? "workbench-goal-guidance" : undefined}
             rows={2}
             value={goal}
             onChange={(e) => updateGoal(e.target.value)}
@@ -1321,14 +1352,13 @@ export function App() {
                 if (!e.repeat) e.currentTarget.form?.requestSubmit();
               }
             }}
-            placeholder="Ask anything..."
+            placeholder="Describe the outcome you want…"
             style={{
               width: "100%",
               boxSizing: "border-box",
               background: "transparent",
               color: "#e2e8f0",
               border: "none",
-              outline: "none",
               resize: "none",
               fontSize: 14,
               fontFamily: "inherit",
@@ -1356,15 +1386,15 @@ export function App() {
                 🛡 {settings?.approval_mode || "prompt"}
               </span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
               <select
                 aria-label="Model"
                 value={workspaceModel}
                 onChange={(e) => setWorkspaceModel(e.target.value)}
-                style={{ background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
+                style={{ maxWidth: "100%", background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
               >
                 <option value="" style={{ background: "#0f172a" }}>
-                  {activeProject?.coding_model || settings?.coding_model || "auto"} (default)
+                  Use default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
                 </option>
                 <option value="auto" style={{ background: "#0f172a" }}>Auto (role + fallback)</option>
                 {availableModels.map((m) => (
@@ -1393,9 +1423,9 @@ export function App() {
                   aria-label={isSubmitting ? "Starting run" : isRunActive ? "Queue message" : "Run Agent"}
                   title={isSubmitting ? "Waiting for the run request" : isRunActive ? "Queue message" : "Send"}
                   disabled={isSubmitting || !goal.trim()}
-                  style={{ width: 32, height: 32, borderRadius: 999, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                  style={{ minHeight: 32, padding: "5px 12px", borderRadius: 8, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: isSubmitting || !goal.trim() ? "default" : "pointer", fontWeight: 700, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                 >
-                  ↑
+                  {isSubmitting ? "Starting…" : isRunActive ? "Queue message" : "Run agent"}
                 </button>
               )}
             </div>
@@ -1404,10 +1434,11 @@ export function App() {
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
-          <div style={{ display: "flex", gap: 14, alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
-            <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-              <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
-              <span>💻 {activeProject ? activeProject.target : "local"}</span>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: isLight ? "1px solid #cbd5e1" : "1px solid #334155", fontSize: 11, color: isLight ? "#475569" : "#cbd5e1" }}>
+            <div role="group" aria-label="Run scope" style={{ display: "flex", gap: "5px 12px", flexWrap: "wrap", minWidth: 0, overflowWrap: "anywhere" }}>
+              <span><strong>Workspace:</strong> {activeProject?.name ?? "Default workspace"}</span>
+              <span><strong>Conversation:</strong> {activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off run"}</span>
+              <span><strong>Configured target:</strong> {activeProject?.target === "kubernetes" ? "Kubernetes" : "Local"}</span>
             </div>
             {(() => {
               const activeModel = liveModels.coding || workspaceModel || activeProject?.coding_model || settings?.coding_model || "";
@@ -1441,7 +1472,7 @@ export function App() {
       </main>
 
       {/* RIGHT PANE: Internal Browser */}
-      {showRightBrowser && <aside style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
+      {showRightBrowser && <aside className="workbench-drawer workbench-drawer--right" style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
           <strong>Internal Browser</strong>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
