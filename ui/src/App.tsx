@@ -577,19 +577,20 @@ export function App() {
         const model = ev.model;
         if (typeof model === "string" && model.trim()) {
           setLiveModels((prev) => ({ ...prev, [ev.agent as string]: model }));
-          setRunContext((prev) => {
-            if (ev.type === "model_context") {
-              return {
-                scope, model,
-                contextLimit: tokenCount(ev.context_limit),
-                inputTokens: tokenCount(ev.input_tokens, 0),
-              };
-            }
-            // A switch invalidates the previous model's sample even
-            // before this run receives a new measured input count.
-            if (prev?.scope === scope && prev.model === model) return prev;
-            return { scope, model };
-          });
+          if (ev.type === "model_context") {
+            setRunContext({
+              scope, model,
+              contextLimit: tokenCount(ev.context_limit),
+              inputTokens: tokenCount(ev.input_tokens, 0),
+            });
+          } else if (ev.type === "step_started" || ev.type === "model_switched") {
+            // A newly selected model invalidates the previous sample.
+            // Tool and outcome events may still carry a request alias,
+            // so those events must not overwrite a completed-call sample.
+            setRunContext((prev) =>
+              prev?.scope === scope && prev.model === model ? prev : { scope, model },
+            );
+          }
         } else if (ev.type === "model_context") {
           // The latest completed call did not identify its model. Do not
           // present the previous call's count as a sample for this one.

@@ -103,6 +103,9 @@ function installFixture() {
     emit("model_context", { model: "model-beta", input_tokens: 1234, context_limit: 65536 });
     await waitFor(() => hasContext(`Last completed call input: ${(1234).toLocaleString()} tokens`), "measured last-call input missing");
     checkNoFakeMeter();
+    emit("tool_executed", { model: "request-alias", tool: "mock_tool" });
+    await settle();
+    check(hasContext("Reported run model: model-beta") && hasContext(`Last completed call input: ${(1234).toLocaleString()} tokens`), "same-step tool alias erased the attributed sample");
     emit("model_context", { subagent_id: "child", model: "child-model", input_tokens: 8888, context_limit: 9999 });
     await settle();
     check(!hasContext("child-model") && hasContext(`Last completed call input: ${(1234).toLocaleString()} tokens`), "subagent sample contaminated root context");
