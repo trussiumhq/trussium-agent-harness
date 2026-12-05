@@ -114,7 +114,9 @@ export function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionPhase = useRef<"idle" | "starting" | "active">("idle");
   const [isRunActive, setIsRunActive] = useState(false);
-  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [eventLog, setEventLog] = useState<{ scope: string; events: RunEvent[] } | null>(null);
+  const mounted = useRef(true);
+  const disposeRunStream = useRef<(() => void) | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [oneOffResult, setOneOffResult] = useState<{
     runId: string;
@@ -145,6 +147,7 @@ export function App() {
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
   const visibleComposerScope = useRef(composerScope);
+  const events = eventLog?.scope === composerScope ? eventLog.events : [];
   const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
 
   useLayoutEffect(() => {
@@ -213,28 +216,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!activeSessionId || events.length === 0) return;
-    try {
-      localStorage.setItem(`trussium_steps_${activeSessionId}`, JSON.stringify(events));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [activeSessionId, events]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      disposeRunStream.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeSessionId) return;
     try {
       const saved = localStorage.getItem(`trussium_steps_${activeSessionId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setEvents(parsed);
-        }
-      }
+      const parsed = saved ? JSON.parse(saved) : [];
+      setEventLog({ scope: composerScope, events: Array.isArray(parsed) ? parsed : [] });
     } catch {
-      // ignore parse errors
+      // The scoped view already hides any previous session's events.
     }
-  }, [activeSessionId]);
+  }, [activeSessionId, composerScope]);
 
   const [isLight, setIsLight] = useState<boolean>(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
@@ -398,7 +396,7 @@ export function App() {
     const forked = (await res.json()) as (typeof sessions)[number];
     setSessions((prev) => [forked, ...prev]);
     setActiveSessionId(forked.id);
-    setEvents([]);
+    setEventLog(null);
     setRunStatus("Idle");
     void fetchSessionMessages(forked.id);
   }
@@ -496,6 +494,7 @@ export function App() {
           vision_model: workspaceModel || null,
         }),
       });
+      if (!mounted.current) return;
       if (!res.ok) {
         setSubmissionMessage(
           res.status >= 500
@@ -509,16 +508,20 @@ export function App() {
       if (typeof run.id !== "string" || !run.id) throw new Error("Missing run ID");
       acceptedRunId = run.id;
     } catch {
-      setSubmissionMessage("Could not confirm whether the run started. Check before retrying. Your draft was kept.");
-      submissionPhase.current = "idle";
+      if (mounted.current) {
+        setSubmissionMessage("Could not confirm whether the run started. Check before retrying. Your draft was kept.");
+        submissionPhase.current = "idle";
+      }
       return;
     } finally {
-      setIsSubmitting(false);
+      if (mounted.current) setIsSubmitting(false);
     }
 
+    if (!mounted.current) return;
     submissionPhase.current = "active";
     setIsRunActive(true);
     if (visibleComposerScope.current === scope) {
+      setEventLog({ scope, events: [] });
       if (latestGoal.current === draft) updateGoal("");
       setSessionMessages((prev) => [
         ...prev,
@@ -531,7 +534,6 @@ export function App() {
         },
       ]);
     }
-    setEvents([]);
     setPendingApproval(null);
     setPreviewSrc(null);
     setLiveModels({});
@@ -547,28 +549,59 @@ export function App() {
     // the full transcript for each incoming SSE message. Approval, preview,
     // and run-status handling below still happens on delivery.
     let bufferedEvents: Array<RunEvent & { _ts: number }> = [];
+    let savedRunEvents: RunEvent[] = [];
     let displayFrame: number | null = null;
     let displayTimer: number | null = null;
-    function flushDisplayEvents() {
+    let streamOpen = true;
+    function flushDisplayEvents(publish: boolean) {
       if (displayFrame !== null) window.cancelAnimationFrame(displayFrame);
       if (displayTimer !== null) window.clearTimeout(displayTimer);
       displayFrame = null;
       displayTimer = null;
       if (bufferedEvents.length === 0) return;
-      const batch = bufferedEvents;
+      savedRunEvents = [...savedRunEvents, ...bufferedEvents];
       bufferedEvents = [];
-      setEvents((prev) => [...prev, ...batch]);
+      // Write to the session that accepted the run, not the session
+      // currently selected when a delayed frame publishes its events.
+      if (activeSessionId) {
+        try {
+          localStorage.setItem(`trussium_steps_${activeSessionId}`, JSON.stringify(savedRunEvents));
+        } catch {
+          // Quota and browser storage policy do not prevent on-screen updates.
+        }
+      }
+      if (publish && mounted.current && visibleComposerScope.current === scope) {
+        setEventLog({ scope, events: savedRunEvents });
+      }
     }
     function queueDisplayEvent(ev: RunEvent) {
       bufferedEvents.push({ ...ev, _ts: Date.now() });
       if (displayFrame !== null || displayTimer !== null) return;
-      displayFrame = window.requestAnimationFrame(flushDisplayEvents);
+      displayFrame = window.requestAnimationFrame(() => flushDisplayEvents(true));
       // A timer also allows progress when a background tab is not painting.
-      displayTimer = window.setTimeout(flushDisplayEvents, 50);
+      displayTimer = window.setTimeout(() => flushDisplayEvents(true), 50);
     }
-    es.onopen = () => setSubmissionMessage(null);
-    es.onerror = () => setSubmissionMessage("Run updates disconnected. The run may still be active.");
+    function closeDisplayStream(publish: boolean) {
+      if (!streamOpen) return;
+      streamOpen = false;
+      es.close();
+      flushDisplayEvents(publish);
+      window.removeEventListener("pagehide", handlePageHide);
+      if (disposeRunStream.current === disposeStream) disposeRunStream.current = null;
+    }
+    const disposeStream = () => closeDisplayStream(false);
+    function handlePageHide(event: PageTransitionEvent) {
+      if (event.persisted) flushDisplayEvents(true);
+      else disposeStream();
+    }
+    disposeRunStream.current = disposeStream;
+    window.addEventListener("pagehide", handlePageHide);
+    es.onopen = () => { if (streamOpen) setSubmissionMessage(null); };
+    es.onerror = () => {
+      if (streamOpen) setSubmissionMessage("Run updates disconnected. The run may still be active.");
+    };
     es.onmessage = (msg) => {
+      if (!streamOpen) return;
       const ev = JSON.parse(msg.data) as RunEvent;
       if (!activeSessionId) {
         const outcome = outcomeFromRunEvent(ev);
@@ -648,8 +681,8 @@ export function App() {
       }
     };
     es.addEventListener("done", () => {
-      es.close();
-      flushDisplayEvents();
+      if (!streamOpen) return;
+      closeDisplayStream(true);
       if (!activeSessionId) {
         setOneOffResult((current) =>
           current?.runId === acceptedRunId && !current.outcome
