@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -95,6 +95,11 @@ export function App() {
   const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [goal, setGoal] = useState("");
+  const latestGoal = useRef("");
+  const [submissionMessage, setSubmissionMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submissionPhase = useRef<"idle" | "starting" | "active">("idle");
+  const [isRunActive, setIsRunActive] = useState(false);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [runStatus, setRunStatus] = useState("Idle");
@@ -116,16 +121,29 @@ export function App() {
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
-  const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
-  const isRunActive = runStatus === "Running..." || runStatus === "Waiting for approval" || isPaused;
+  const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
+  const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
+  const visibleComposerScope = useRef(composerScope);
+  const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
+
+  useLayoutEffect(() => {
+    visibleComposerScope.current = composerScope;
+  }, [composerScope]);
+
+  function updateGoal(text: string) {
+    latestGoal.current = text;
+    setGoal(text);
+  }
 
   useEffect(() => {
-    if (!isRunActive && queuedMessages.length > 0 && (runStatus === "Completed" || runStatus === "Cancelled" || runStatus === "Idle")) {
-      const [next, ...rest] = queuedMessages;
-      setQueuedMessages(rest);
-      setGoal(next);
-    }
-  }, [isRunActive, queuedMessages, runStatus]);
+    // Queued text returns as a draft in its original scope, never as an
+    // automatic run or a replacement for text the user is still typing.
+    if (submissionPhase.current !== "idle" || latestGoal.current.trim()) return;
+    const next = queuedMessages.find((message) => message.scope === composerScope);
+    if (!next) return;
+    setQueuedMessages((messages) => messages.filter((message) => message !== next));
+    updateGoal(next.text);
+  }, [composerScope, goal, isRunActive, isSubmitting, queuedMessages]);
 
   const [authStatus, setAuthStatus] = useState<{ signed_in: boolean; email: string | null; plan: string | null; cloud_url: string }>({
     signed_in: false,
@@ -418,42 +436,85 @@ export function App() {
     }
   }
 
-  async function startRun() {
-    const submittedGoal = goal.trim();
-    if (!submittedGoal) return;
-    setGoal("");
-    setSessionMessages((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        session_id: activeSessionId || "",
-        role: "user",
-        content: submittedGoal,
-        created_at: new Date().toISOString(),
-      },
-    ]);
+  function submitComposer(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const draft = latestGoal.current;
+    if (!draft.trim() || submissionPhase.current === "starting") return;
+    if (submissionPhase.current === "active") {
+      setQueuedMessages((messages) => [...messages, { scope: composerScope, text: draft }]);
+      updateGoal("");
+      return;
+    }
+    void startRun(draft, composerScope);
+  }
+
+  async function startRun(draft: string, scope: string) {
+    // Acquire immediately, before React renders the disabled submit button.
+    submissionPhase.current = "starting";
+    setIsSubmitting(true);
+    setSubmissionMessage(null);
+
+    const submittedGoal = draft.trim();
+    let acceptedRunId: string;
+    try {
+      const res = await fetch(`${API_BASE}/api/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: submittedGoal,
+          project_id: activeProjectId || null,
+          session_id: activeSessionId || null,
+          coding_model: workspaceModel || null,
+          vision_model: workspaceModel || null,
+        }),
+      });
+      if (!res.ok) {
+        setSubmissionMessage(
+          res.status >= 500
+            ? `Could not confirm whether the run started (HTTP ${res.status}). Check before retrying. Your draft was kept.`
+            : `The run request was rejected (HTTP ${res.status}). Your draft was kept.`,
+        );
+        submissionPhase.current = "idle";
+        return;
+      }
+      const run = (await res.json()) as { id?: unknown };
+      if (typeof run.id !== "string" || !run.id) throw new Error("Missing run ID");
+      acceptedRunId = run.id;
+    } catch {
+      setSubmissionMessage("Could not confirm whether the run started. Check before retrying. Your draft was kept.");
+      submissionPhase.current = "idle";
+      return;
+    } finally {
+      setIsSubmitting(false);
+    }
+
+    submissionPhase.current = "active";
+    setIsRunActive(true);
+    if (visibleComposerScope.current === scope) {
+      if (latestGoal.current === draft) updateGoal("");
+      setSessionMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          session_id: activeSessionId || "",
+          role: "user",
+          content: submittedGoal,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    }
     setEvents([]);
     setPendingApproval(null);
     setPreviewSrc(null);
     setLiveModels({});
     setSubagents({});
+    setIsPaused(false);
     setRunStatus("Running...");
+    setRunId(acceptedRunId);
 
-    const res = await fetch(`${API_BASE}/api/runs`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        goal: submittedGoal,
-        project_id: activeProjectId || null,
-        session_id: activeSessionId || null,
-        coding_model: workspaceModel || null,
-        vision_model: workspaceModel || null,
-      }),
-    });
-    const run = (await res.json()) as { id: string };
-    setRunId(run.id);
-
-    const es = new EventSource(`${API_BASE}/api/runs/${run.id}/events`);
+    const es = new EventSource(`${API_BASE}/api/runs/${encodeURIComponent(acceptedRunId)}/events`);
+    es.onopen = () => setSubmissionMessage(null);
+    es.onerror = () => setSubmissionMessage("Run updates disconnected. The run may still be active.");
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
       setEvents((prev) => [...prev, { ...ev, _ts: Date.now() }]);
@@ -506,11 +567,14 @@ export function App() {
     };
     es.addEventListener("done", () => {
       es.close();
+      submissionPhase.current = "idle";
+      setIsRunActive(false);
+      setSubmissionMessage(null);
       setPendingApproval(null);
       setIsPaused(false);
       setActiveAgent(null);
       setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
-      if (activeSessionId) {
+      if (activeSessionId && visibleComposerScope.current === scope) {
         void fetchSessionMessages(activeSessionId);
       }
     });
@@ -1214,15 +1278,19 @@ export function App() {
           </div>
         )}
 
-        <div style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}>
+        <form
+          aria-label="Run composer"
+          onSubmit={submitComposer}
+          style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
+        >
           <textarea
             rows={2}
             value={goal}
-            onChange={(e) => setGoal(e.target.value)}
+            onChange={(e) => updateGoal(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                 e.preventDefault();
-                void startRun();
+                if (!e.repeat) e.currentTarget.form?.requestSubmit();
               }
             }}
             placeholder="Ask anything..."
@@ -1293,17 +1361,10 @@ export function App() {
                 </button>
               ) : (
                 <button
-                  type="button"
-                  aria-label="Run Agent"
-                  title={isRunActive ? "Queue message" : "Send"}
-                  onClick={() => {
-                    if (isRunActive && goal.trim()) {
-                      setQueuedMessages((prev) => [...prev, goal.trim()]);
-                      setGoal("");
-                    } else {
-                      void startRun();
-                    }
-                  }}
+                  type="submit"
+                  aria-label={isSubmitting ? "Starting run" : isRunActive ? "Queue message" : "Run Agent"}
+                  title={isSubmitting ? "Waiting for the run request" : isRunActive ? "Queue message" : "Send"}
+                  disabled={isSubmitting || !goal.trim()}
                   style={{ width: 32, height: 32, borderRadius: 999, border: "none", background: goal.trim() ? "#2563eb" : "#334155", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                 >
                   ↑
@@ -1311,6 +1372,10 @@ export function App() {
               )}
             </div>
           </div>
+          {submissionMessage && <p role="alert" style={{ fontSize: 12, color: "#fca5a5" }}>{submissionMessage}</p>}
+          {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
+            {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
+          </p>}
           <div style={{ display: "flex", gap: 14, alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #334155", fontSize: 11, color: "#94a3b8" }}>
             <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
               <span>📁 {activeProject ? activeProject.name : "Default Workspace"}</span>
@@ -1344,7 +1409,7 @@ export function App() {
               );
             })()}
           </div>
-        </div>
+        </form>
       </main>
 
       {/* RIGHT PANE: Internal Browser */}
