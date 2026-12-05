@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const API_BASE = isTauri ? "http://127.0.0.1:8787" : "";
@@ -102,6 +103,11 @@ export function App() {
   const [isRunActive, setIsRunActive] = useState(false);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
+  const [oneOffResult, setOneOffResult] = useState<{
+    runId: string;
+    scope: string;
+    outcome: OneOffRunOutcome | null;
+  } | null>(null);
   const [runStatus, setRunStatus] = useState("Idle");
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -511,12 +517,21 @@ export function App() {
     setIsPaused(false);
     setRunStatus("Running...");
     setRunId(acceptedRunId);
+    setOneOffResult(activeSessionId ? null : { runId: acceptedRunId, scope, outcome: null });
 
     const es = new EventSource(`${API_BASE}/api/runs/${encodeURIComponent(acceptedRunId)}/events`);
     es.onopen = () => setSubmissionMessage(null);
     es.onerror = () => setSubmissionMessage("Run updates disconnected. The run may still be active.");
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
+      if (!activeSessionId) {
+        const outcome = outcomeFromRunEvent(ev);
+        if (outcome) {
+          setOneOffResult((current) =>
+            current?.runId === acceptedRunId && !current.outcome ? { ...current, outcome } : current,
+          );
+        }
+      }
       setEvents((prev) => [...prev, { ...ev, _ts: Date.now() }]);
       if (ev.subagent_id) {
         setSubagents((prev) => {
@@ -561,19 +576,28 @@ export function App() {
       } else if (ev.type === "cancelled" && !ev.subagent_id) {
         setRunStatus("Cancelled");
         setPendingApproval(null);
+      } else if (ev.type === "max_steps_reached" && !ev.subagent_id) {
+        setRunStatus("Step limit reached");
       } else if (ev.type === "error" && !ev.subagent_id) {
         setRunStatus("Error");
       }
     };
     es.addEventListener("done", () => {
       es.close();
+      if (!activeSessionId) {
+        setOneOffResult((current) =>
+          current?.runId === acceptedRunId && !current.outcome
+            ? { ...current, outcome: { kind: "unavailable" } }
+            : current,
+        );
+      }
       submissionPhase.current = "idle";
       setIsRunActive(false);
       setSubmissionMessage(null);
       setPendingApproval(null);
       setIsPaused(false);
       setActiveAgent(null);
-      setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
+      setRunStatus((prev) => (prev === "Running..." ? (activeSessionId ? "Finished" : "Result unavailable") : prev));
       if (activeSessionId && visibleComposerScope.current === scope) {
         void fetchSessionMessages(activeSessionId);
       }
@@ -1214,6 +1238,10 @@ export function App() {
                 );
               })}
             </div>
+          )}
+
+          {!activeSessionId && oneOffResult?.scope === composerScope && oneOffResult.outcome && (
+            <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
           )}
 
           {events.length === 0 && sessionMessages.length === 0 ? (

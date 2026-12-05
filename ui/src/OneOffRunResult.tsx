@@ -1,0 +1,68 @@
+type TerminalKind = "answered" | "no_answer" | "step_limit" | "cancelled" | "error" | "unavailable";
+
+interface TerminalEvent {
+  type: string;
+  subagent_id?: string;
+  final_answer?: string;
+}
+
+export type OneOffRunOutcome =
+  | { kind: "answered"; answer: string }
+  | { kind: Exclude<TerminalKind, "answered"> };
+
+const outcomeCopy: Record<TerminalKind, { title: string; description?: string }> = {
+  answered: { title: "Run result" },
+  no_answer: { title: "Finished without an answer", description: "The run ended without returning a final answer." },
+  step_limit: { title: "Step limit reached", description: "The run reached its step limit before returning a final answer." },
+  cancelled: { title: "Run cancelled", description: "No final answer was returned." },
+  error: { title: "Run failed", description: "An error stopped the run before it returned a final answer." },
+  unavailable: { title: "Run result unavailable", description: "No final result was received. That does not confirm the run failed or made no changes." },
+};
+
+/** Only a parent run's terminal event can supply its result. */
+export function outcomeFromRunEvent(event: TerminalEvent): OneOffRunOutcome | null {
+  if (event.subagent_id) return null;
+
+  switch (event.type) {
+    case "completed":
+      return typeof event.final_answer === "string" && event.final_answer.trim()
+        ? { kind: "answered", answer: event.final_answer }
+        : { kind: "no_answer" };
+    case "max_steps_reached":
+      return { kind: "step_limit" };
+    case "cancelled":
+      return { kind: "cancelled" };
+    case "error":
+      return { kind: "error" };
+    default:
+      return null;
+  }
+}
+
+export function OneOffRunResult({ outcome, isLight }: { outcome: OneOffRunOutcome; isLight: boolean }) {
+  const { title, description } = outcomeCopy[outcome.kind];
+
+  return (
+    <section
+      aria-label="One-off run result"
+      style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px", padding: "0 24px", boxSizing: "border-box" }}
+    >
+      <div
+        role="status"
+        style={{
+          padding: "10px 14px",
+          borderRadius: 16,
+          border: isLight ? "1px solid #cbd5e1" : "1px solid #334155",
+          background: isLight ? "#f1f5f9" : "#0f172a",
+          color: isLight ? "#0f172a" : "#e4e4e7",
+          overflowWrap: "anywhere",
+        }}
+      >
+        <h2 style={{ margin: "0 0 4px", fontSize: 14 }}>{title}</h2>
+        <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.55 }}>
+          {outcome.kind === "answered" ? outcome.answer : description}
+        </div>
+      </div>
+    </section>
+  );
+}
