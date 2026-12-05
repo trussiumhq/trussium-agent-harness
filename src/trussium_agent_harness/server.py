@@ -516,6 +516,19 @@ def create_app(
                     steps=0,
                     final_answer=str(exc),
                 )
+                if payload.session_id:
+                    active_store.append_session_message(
+                        payload.session_id,
+                        role="user",
+                        content=payload.goal,
+                        run_id=record.id,
+                    )
+                    active_store.append_session_message(
+                        payload.session_id,
+                        role="assistant",
+                        content=f"Error: {exc}",
+                        run_id=record.id,
+                    )
                 run_state.push({"type": "error", "message": str(exc)})
             finally:
                 if harness is not None:
