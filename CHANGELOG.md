@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.23.0 (2026-12-05)
+
+### Features
+
+- Add Fork session button to UI
+  ([#70](https://github.com/trussiumhq/trussium-agent-harness/pull/70),
+  [`2bae94c`](https://github.com/trussiumhq/trussium-agent-harness/commit/2bae94c3b3283ff01f7e5d9943cf13fe8fbf9953))
+
+
 ## v0.22.0 (2026-12-05)
 
 ### Features
