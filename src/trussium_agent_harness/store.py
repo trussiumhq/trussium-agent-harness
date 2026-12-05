@@ -424,11 +424,11 @@ class HarnessStore:
             created_at=now,
         )
 
-    def list_session_messages(self, session_id: str, limit: int = 40) -> list[SessionMessage]:
+    def list_session_messages(self, session_id: str, limit: int = 200) -> list[SessionMessage]:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, session_id, run_id, role, content, created_at "
-                "FROM session_messages WHERE session_id = ? ORDER BY id ASC LIMIT ?",
+                "FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
                 (session_id, limit),
             ).fetchall()
-        return [SessionMessage.model_validate(dict(r)) for r in rows]
+        return [SessionMessage.model_validate(dict(r)) for r in reversed(rows)]
