@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { CapabilityCatalog } from "./CapabilityCatalog";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -1553,7 +1554,7 @@ export function App() {
         </div>
 
         {pendingApproval && (
-          <div style={{ ...cardStyle, borderColor: "#f59e0b" }}>
+          <div style={{ ...cardStyle, borderColor: "#f59e0b", position: "relative", zIndex: 26 }}>
             <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
             <div style={{ fontSize: 13, marginBottom: 10 }}>
               Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
@@ -1679,6 +1680,9 @@ export function App() {
                   <dl className="run-detail-list" role="group" aria-label="Aggregate runtime usage" style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--details-border)" }}>
                     <dt>Runtime total:</dt>{" "}<dd>{runtimeTotals ? `${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}` : "not reported"}</dd>
                   </dl>
+                  <div style={{ marginTop: 8 }}>
+                    <CapabilityCatalog isLight={isLight} />
+                  </div>
                 </div>
               </details>
               {isRunActive && !goal.trim() ? (

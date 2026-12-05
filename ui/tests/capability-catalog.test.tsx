@@ -16,7 +16,7 @@ test("exposes a native disclosure and clearly distinguishes roles, skills, and a
 
 test("only exposes copy buttons for the fixed diagnostic references", () => {
   const html = renderToStaticMarkup(<CapabilityCatalog isLight />);
-  const buttons = Array.from(html.matchAll(/<button type="button" aria-label="([^"]+)">Copy<\/button>/g), ([, label]) => label);
+  const buttons = Array.from(html.matchAll(/<button type="button" aria-label="([^"]+)"[^>]*>Copy<\/button>/g), ([, label]) => label);
   assert.deepEqual(buttons, [
     "Copy trussium version",
     "Copy trussium config validate",

@@ -53,7 +53,7 @@ function installFixture() {
     throw new Error(label);
   }
   const context = () => document.querySelector('[aria-label="Context and model"]');
-  const runtime = () => document.querySelector('[title="Aggregate runtime token and cost utilization"]');
+  const runtime = () => document.querySelector('[aria-label="Aggregate runtime usage"]');
   const hasContext = (text) => context()?.textContent.includes(text);
   const modelSelect = () => document.querySelector('select[aria-label="Model"]');
   function selectModel(id) {
@@ -72,10 +72,11 @@ function installFixture() {
 
   async function test() {
     await waitFor(context, "context details missing");
+    context().closest("details").open = true;
     await waitFor(() => hasContext("Selected model: model-alpha"), "configured model missing");
     checkNoFakeMeter();
     if (counts.total_tokens === 0) {
-      check(runtime().textContent.includes("Runtime usage unavailable"), "legacy zero fallback presented as measured utilization");
+      check(runtime().textContent.includes("Runtime total: not reported"), "legacy zero fallback presented as measured utilization");
       return;
     }
     await waitFor(() => runtime()?.textContent.includes("Runtime total"), "aggregate not displayed");

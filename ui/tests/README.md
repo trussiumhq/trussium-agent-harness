@@ -31,10 +31,12 @@ tmp=$(mktemp -d)
 node --test "$tmp/capability-catalog.test.cjs"
 ```
 
-Integration is intentionally separate: import `CapabilityCatalog` and mount
-`<CapabilityCatalog isLight={isLight} />` in the workspace’s run-options area,
-without passing workspace settings or wrapping it in a new form. It should be
-collapsed by default. With keyboard only, Enter on its summary should disclose
-the content; Tab then Enter should only copy the named example and announce
-the result, never submit the composer or make a request. Providers/MCP remain
-unverified descriptions rather than live status or selectors.
+The catalog is nested under **Run details** and receives only the theme, not
+workspace settings. On desktop and at 390 px, open Run details, Tab to the
+collapsed capability reference, and press Enter. Tab then Enter on a Copy
+button should only copy the named example and announce the result, never submit
+the composer or make a request. Escape closes the nested reference and returns
+focus to its summary; a second Escape closes Run details. Pending Approve and
+Deny buttons must remain visible and clickable with the popover open.
+Providers/MCP remain unverified descriptions rather than live status or
+selectors.
