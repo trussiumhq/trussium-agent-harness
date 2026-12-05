@@ -212,6 +212,7 @@ export function App() {
 
   const [newName, setNewName] = useState("");
   const [newPath, setNewPath] = useState("");
+  const [newFolders, setNewFolders] = useState<string[]>([]);
   const [newTarget, setNewTarget] = useState<Target>("local");
   const [newCodingModel, setNewCodingModel] = useState<string>("");
   const [newVisionModel, setNewVisionModel] = useState<string>("");
@@ -358,26 +359,35 @@ export function App() {
 
   async function browseFolder() {
     if (!isTauri) return;
-    const selected = await openDialog({ directory: true, multiple: false, title: "Select Project Folder" });
-    if (typeof selected === "string" && selected.trim()) {
-      setNewPath(selected);
+    const selected = await openDialog({ directory: true, multiple: true, title: "Select Project Folders" });
+    const picked = Array.isArray(selected) ? selected : typeof selected === "string" ? [selected] : [];
+    const cleaned = picked.map((p) => p.trim()).filter(Boolean);
+    if (cleaned.length > 0) {
+      if (!newPath.trim()) {
+        setNewPath(cleaned[0]);
+      }
+      setNewFolders((prev) => Array.from(new Set([...prev, ...cleaned])));
     }
   }
 
   async function createProject() {
-    if (!newName.trim() || !newPath.trim()) return;
+    const primaryPath = newPath.trim() || newFolders[0] || "";
+    if (!newName.trim() || !primaryPath) return;
+    const extraFolders = newFolders.filter((f) => f !== primaryPath);
     const res = await fetch(`${API_BASE}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: newName,
-        folder_path: newPath,
+        folder_path: primaryPath,
+        folders: extraFolders,
         target: newTarget,
         coding_model: newCodingModel || null,
         vision_model: newVisionModel || null,
       }),
     });
     if (res.ok) {
+      setNewFolders([]);
       const created = (await res.json()) as Project;
       setProjects((prev) => [created, ...prev]);
       setActiveProjectId(created.id);
@@ -760,6 +770,19 @@ export function App() {
             <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 12 }} />
             <div style={{ display: "flex", gap: 6 }}>
               <input placeholder="Folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 12 }} />
+              <button
+                type="button"
+                onClick={() => {
+                  const p = newPath.trim();
+                  if (p) {
+                    setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p]));
+                    setNewPath("");
+                  }
+                }}
+                style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}
+              >
+                + Add
+              </button>
               {isTauri && (
                 <button type="button" onClick={() => void browseFolder()} style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
                   Browse…

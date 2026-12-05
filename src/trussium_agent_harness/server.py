@@ -33,6 +33,8 @@ from trussium_agent_harness.store import (
     HarnessSettings,
     HarnessStore,
     ProjectCreate,
+    ProjectFolder,
+    ProjectFolderCreate,
     ProjectRecord,
     RunRecord,
     SessionCreate,
@@ -387,6 +389,19 @@ def create_app(
             raise HTTPException(status_code=404, detail="session_not_found")
         return updated
 
+    @app.get("/api/projects/{project_id}/folders")
+    async def list_project_folders(project_id: str) -> list[ProjectFolder]:
+        return active_store.list_project_folders(project_id)
+
+    @app.post("/api/projects/{project_id}/folders", status_code=201)
+    async def add_project_folder(project_id: str, payload: ProjectFolderCreate) -> ProjectFolder:
+        return active_store.add_project_folder(project_id, payload.path, label=payload.label)
+
+    @app.delete("/api/projects/{project_id}/folders/{folder_id}", status_code=204)
+    async def remove_project_folder(project_id: str, folder_id: str) -> None:
+        if not active_store.remove_project_folder(project_id, folder_id):
+            raise HTTPException(status_code=404, detail="folder_not_found")
+
     @app.get("/api/projects/{project_id}/memory")
     async def get_project_memory(project_id: str) -> dict[str, str]:
         return {"project_id": project_id, "content": active_store.get_project_memory(project_id)}
@@ -513,13 +528,24 @@ def create_app(
                     if payload.project_id
                     else ""
                 )
-                if project_memory.strip():
+                project_folders = (
+                    active_store.list_project_folders(payload.project_id)
+                    if payload.project_id
+                    else []
+                )
+                if project_memory.strip() or project_folders:
                     from trussium_agent_harness.loop import DEFAULT_SYSTEM_PROMPT
 
+                    extra_sections: list[str] = []
+                    if project_folders:
+                        folder_lines = [f"- {f.label}: {f.path}" for f in project_folders]
+                        extra_sections.append("[Project Folders]\n" + "\n".join(folder_lines))
+                    if project_memory.strip():
+                        extra_sections.append(f"[Project Memory]\n{project_memory.strip()}")
                     result = harness.run(
                         payload.goal,
                         history=history,
-                        system_prompt=f"{DEFAULT_SYSTEM_PROMPT}\n\n[Project Memory]\n{project_memory.strip()}",
+                        system_prompt=f"{DEFAULT_SYSTEM_PROMPT}\n\n" + "\n\n".join(extra_sections),
                     )
                 else:
                     result = harness.run(payload.goal, history=history)

@@ -22,10 +22,25 @@ from trussium_agent_harness.config import (
 DesktopBackend = Literal["auto", "macos", "linux-x11", "linux-wayland", "linux-xvfb", "windows"]
 
 
+class ProjectFolder(BaseModel):
+    id: str
+    project_id: str
+    path: str
+    label: str
+    is_primary: bool = False
+    created_at: str
+
+
+class ProjectFolderCreate(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    label: str | None = None
+
+
 class ProjectRecord(BaseModel):
     id: str
     name: str
     folder_path: str
+    folders: list[str] = Field(default_factory=list)
     target: RuntimeTarget = "local"
     coding_model: str | None = None
     vision_model: str | None = None
@@ -35,6 +50,7 @@ class ProjectRecord(BaseModel):
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     folder_path: str = Field(min_length=1, max_length=1024)
+    folders: list[str] = Field(default_factory=list)
     target: RuntimeTarget = "local"
     coding_model: str | None = None
     vision_model: str | None = None
@@ -166,6 +182,14 @@ class HarnessStore:
                     content TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS project_folders (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    is_primary INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             cols = {row[1] for row in self._conn.execute("PRAGMA table_info(settings)").fetchall()}
@@ -219,10 +243,16 @@ class HarnessStore:
         return ProjectRecord.model_validate(dict(row)) if row else None
 
     def create_project(self, payload: ProjectCreate) -> ProjectRecord:
+        all_folders = [payload.folder_path.strip()]
+        for extra in payload.folders:
+            cleaned = extra.strip()
+            if cleaned and cleaned not in all_folders:
+                all_folders.append(cleaned)
         record = ProjectRecord(
             id=f"proj-{uuid.uuid4().hex[:8]}",
             name=payload.name.strip(),
             folder_path=payload.folder_path.strip(),
+            folders=all_folders,
             target=payload.target,
             coding_model=payload.coding_model,
             vision_model=payload.vision_model,
@@ -428,6 +458,59 @@ class HarnessStore:
             content=content,
             created_at=now,
         )
+
+    def list_project_folders(self, project_id: str) -> list[ProjectFolder]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, project_id, path, label, is_primary, created_at "
+                "FROM project_folders WHERE project_id = ? ORDER BY is_primary DESC, created_at ASC",
+                (project_id,),
+            ).fetchall()
+        return [
+            ProjectFolder(
+                id=str(r["id"]),
+                project_id=str(r["project_id"]),
+                path=str(r["path"]),
+                label=str(r["label"]),
+                is_primary=bool(r["is_primary"]),
+                created_at=str(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    def add_project_folder(
+        self, project_id: str, path: str, label: str | None = None, *, is_primary: bool = False
+    ) -> ProjectFolder:
+        folder_id = f"fld-{uuid.uuid4().hex[:8]}"
+        now = datetime.now(UTC).isoformat()
+        clean_path = path.strip()
+        clean_label = (label or Path(clean_path).name or clean_path).strip()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO project_folders (id, project_id, path, label, is_primary, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (folder_id, project_id, clean_path, clean_label, 1 if is_primary else 0, now),
+            )
+            self._conn.commit()
+        return ProjectFolder(
+            id=folder_id,
+            project_id=project_id,
+            path=clean_path,
+            label=clean_label,
+            is_primary=is_primary,
+            created_at=now,
+        )
+
+    def remove_project_folder(self, project_id: str, folder_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM project_folders WHERE project_id = ? AND id = ?",
+                (project_id, folder_id),
+            )
+            self._conn.commit()
+        return cur.rowcount > 0
 
     def get_project_memory(self, project_id: str) -> str:
         with self._lock:
