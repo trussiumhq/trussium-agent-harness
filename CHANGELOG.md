@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.24.0 (2026-12-05)
+
+### Features
+
+- Support multiple folders per project sharing project memory
+  ([#71](https://github.com/trussiumhq/trussium-agent-harness/pull/71),
+  [`9b847e6`](https://github.com/trussiumhq/trussium-agent-harness/commit/9b847e68b24027ec4c3b6cebf2bf4315af1b34d3))
+
+
 ## v0.23.0 (2026-12-05)
 
 ### Features
