@@ -29,6 +29,11 @@ from trussium_agent_harness.config import (
     HarnessConfig,
 )
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
+from trussium_agent_harness.model_discovery import (
+    ModelCatalog,
+    ModelDiscoveryCache,
+    ModelDiscoveryScope,
+)
 from trussium_agent_harness.store import (
     HarnessSettings,
     HarnessStore,
@@ -182,6 +187,7 @@ def create_app(
     ui_dir = static_dir or (Path(__file__).resolve().parent / "static")
     active_runs: dict[str, _ActiveRun] = {}
     runs_lock = threading.Lock()
+    discovery_cache = ModelDiscoveryCache()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -209,12 +215,15 @@ def create_app(
 
     @app.post("/api/projects", status_code=201)
     async def create_project(payload: ProjectCreate) -> ProjectRecord:
-        return active_store.create_project(payload)
+        record = active_store.create_project(payload)
+        discovery_cache.invalidate()
+        return record
 
     @app.delete("/api/projects/{project_id}")
     async def delete_project(project_id: str) -> dict[str, bool]:
         if not active_store.delete_project(project_id):
             raise HTTPException(status_code=404, detail="project_not_found")
+        discovery_cache.invalidate()
         return {"deleted": True}
 
     @app.get("/api/settings")
@@ -223,7 +232,9 @@ def create_app(
 
     @app.put("/api/settings")
     async def update_settings(payload: HarnessSettings) -> HarnessSettings:
-        return active_store.update_settings(payload)
+        updated = active_store.update_settings(payload)
+        discovery_cache.invalidate()
+        return updated
 
     def _credentials_path() -> Path:
         override = os.environ.get("TRUSSIUM_CREDENTIALS_PATH", "").strip()
@@ -314,29 +325,41 @@ def create_app(
             "daily_history": [],
         }
 
-    def _discover_models(settings: HarnessSettings) -> tuple[list[str], dict[str, int]]:
+    def _discover_catalog(runtime_url: str) -> ModelCatalog:
         found: list[str] = []
+        cacheable = True
         reported_limits: dict[str, int] = {}
         ambiguous_limits: set[str] = set()
-        runtime_models_url = f"{settings.trussium_url.rstrip('/')}/v1/models"
+        runtime_models_url = f"{runtime_url.rstrip('/')}/v1/models"
         with httpx.Client(timeout=2.0) as client:
             for url in (runtime_models_url, "http://127.0.0.1:11434/api/tags"):
                 try:
                     resp = client.get(url)
                     if resp.status_code != 200:
+                        if resp.status_code not in {404, 405}:
+                            cacheable = False
                         continue
                     data = resp.json()
-                    if not isinstance(data, Mapping):
+                    if not isinstance(data, Mapping) or not any(
+                        isinstance(data.get(key), list) for key in ("data", "models")
+                    ):
+                        cacheable = False
                         continue
                     for key in ("data", "models"):
                         items = data.get(key)
                         if not isinstance(items, list):
+                            if key in data:
+                                cacheable = False
                             continue
                         for item in items:
                             if not isinstance(item, Mapping):
+                                cacheable = False
                                 continue
                             name = item.get("id") or item.get("name")
-                            if not isinstance(name, str) or not name or name.endswith(":cloud"):
+                            if not isinstance(name, str) or not name:
+                                cacheable = False
+                                continue
+                            if name.endswith(":cloud"):
                                 continue
                             if name not in found:
                                 found.append(name)
@@ -358,7 +381,30 @@ def create_app(
                             else:
                                 reported_limits[name] = limit
                 except (httpx.HTTPError, ValueError):
+                    cacheable = False
                     continue
+        return ModelCatalog(tuple(found), tuple(reported_limits.items()), cacheable and bool(found))
+
+    async def _discover_models(
+        settings: HarnessSettings,
+        *,
+        project_id: str | None,
+        runtime_url: str,
+        coding_model: str,
+        vision_model: str,
+    ) -> tuple[list[str], dict[str, int]]:
+        scope = ModelDiscoveryScope.from_config(
+            project_id=project_id,
+            runtime_url=runtime_url,
+            discovery_url=settings.trussium_url,
+            coding_model=coding_model,
+            vision_model=vision_model,
+            fallback_model=settings.fallback_model,
+        )
+        # Preserve the established discovery source for routing candidates.
+        # A resolved Kubernetes runtime still cannot inherit that source's limits.
+        catalog = await discovery_cache.get(scope, lambda: _discover_catalog(settings.trussium_url))
+        found = list(catalog.models)
         if (
             os.environ.get("GEMINI_API_KEY", "").strip()
             or os.environ.get("GOOGLE_API_KEY", "").strip()
@@ -369,12 +415,18 @@ def create_app(
         for configured in (settings.coding_model, settings.vision_model, settings.fallback_model):
             if configured and configured.lower() != "auto" and configured not in found:
                 found.append(configured)
-        return found, reported_limits
+        return found, dict(catalog.context_limits)
 
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
         settings = active_store.get_settings()
-        discovered, reported_limits = await asyncio.to_thread(_discover_models, settings)
+        discovered, reported_limits = await _discover_models(
+            settings,
+            project_id=None,
+            runtime_url=settings.trussium_url,
+            coding_model=settings.coding_model,
+            vision_model=settings.vision_model,
+        )
         return {
             "models": discovered,
             "model_context_limits": reported_limits,
@@ -494,7 +546,13 @@ def create_app(
             or (project.vision_model if project else None)
             or settings.vision_model
         )
-        discovered, reported_limits = await asyncio.to_thread(_discover_models, settings)
+        discovered, reported_limits = await _discover_models(
+            settings,
+            project_id=payload.project_id,
+            runtime_url=trussium_url,
+            coding_model=coding_model,
+            vision_model=vision_model,
+        )
         config = HarnessConfig(
             trussium_url=trussium_url,
             coding_model=coding_model,
