@@ -342,6 +342,20 @@ export function App() {
     URL.revokeObjectURL(url);
   }
 
+  async function forkActiveSession() {
+    if (!activeSessionId) return;
+    const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}/fork`, {
+      method: "POST",
+    });
+    if (!res.ok) return;
+    const forked = (await res.json()) as (typeof sessions)[number];
+    setSessions((prev) => [forked, ...prev]);
+    setActiveSessionId(forked.id);
+    setEvents([]);
+    setRunStatus("Idle");
+    void fetchSessionMessages(forked.id);
+  }
+
   async function browseFolder() {
     if (!isTauri) return;
     const selected = await openDialog({ directory: true, multiple: false, title: "Select Project Folder" });
@@ -669,6 +683,9 @@ export function App() {
               <div style={{ display: "flex", gap: 4 }}>
                 <button type="button" title="Rename conversation" onClick={() => void renameActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
                   ✎
+                </button>
+                <button type="button" title="Fork session" onClick={() => void forkActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
+                  Fork
                 </button>
                 <button type="button" title="Export markdown" onClick={() => void exportActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
                   ↓
