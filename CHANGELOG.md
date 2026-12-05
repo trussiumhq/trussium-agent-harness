@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.22.0 (2026-12-05)
+
+### Features
+
+- Add project memory, session forking, and session documentation
+  ([#69](https://github.com/trussiumhq/trussium-agent-harness/pull/69),
+  [`68e529a`](https://github.com/trussiumhq/trussium-agent-harness/commit/68e529a4689b4fc8aa5c4b7a3b3a8266e294ecae))
+
+
 ## v0.21.1 (2026-12-05)
 
 ### Bug Fixes
