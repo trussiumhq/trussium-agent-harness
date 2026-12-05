@@ -395,7 +395,9 @@ export function App() {
   }
 
   async function startRun() {
-    if (!goal.trim()) return;
+    const submittedGoal = goal.trim();
+    if (!submittedGoal) return;
+    setGoal("");
     setEvents([]);
     setPendingApproval(null);
     setPreviewSrc(null);
@@ -407,7 +409,7 @@ export function App() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        goal,
+        goal: submittedGoal,
         project_id: activeProjectId || null,
         session_id: activeSessionId || null,
         coding_model: workspaceModel || null,
@@ -461,6 +463,9 @@ export function App() {
         setRunStatus("Running...");
       } else if (ev.type === "completed" && !ev.subagent_id) {
         setRunStatus("Completed");
+      } else if (ev.type === "cancelled" && !ev.subagent_id) {
+        setRunStatus("Cancelled");
+        setPendingApproval(null);
       } else if (ev.type === "error" && !ev.subagent_id) {
         setRunStatus("Error");
       }
