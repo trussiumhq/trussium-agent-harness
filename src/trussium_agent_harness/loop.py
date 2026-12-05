@@ -41,6 +41,82 @@ DEFAULT_SYSTEM_PROMPT = (
     "(always use `python3`, not `python`)."
 )
 
+COMPACT_SYSTEM_PROMPT = (
+    "You are Trussium Agent Harness. Use your provided tools (`run_command`, `read_file`, "
+    "`write_file`, `edit_file`, `search_files`) when you need to inspect or modify the workspace."
+)
+
+CHAT_SYSTEM_PROMPT = "You are Trussium Agent Harness, a helpful AI assistant. Reply concisely."
+
+_ACTION_OR_TOOL_KEYWORDS = (
+    "file",
+    "code",
+    "run",
+    "command",
+    "git",
+    "repo",
+    "push",
+    "pull",
+    "commit",
+    "branch",
+    "test",
+    "pytest",
+    "build",
+    "fix",
+    "edit",
+    "write",
+    "read",
+    "search",
+    "find",
+    "grep",
+    "list",
+    "check",
+    "status",
+    "install",
+    "server",
+    "port",
+    "api",
+    "error",
+    "bug",
+    "python",
+    "print",
+    "script",
+    "shell",
+    "bash",
+    "directory",
+    "folder",
+    "/",
+    ".py",
+    ".ts",
+    ".js",
+    ".md",
+    ".json",
+)
+
+
+def _is_chat_only_goal(goal: str) -> bool:
+    text = goal.strip().lower()
+    if not text or len(text) > 80:
+        return False
+    return not (
+        any(kw in text for kw in _UI_KEYWORDS) or any(kw in text for kw in _ACTION_OR_TOOL_KEYWORDS)
+    )
+
+
+def _is_compact_model(model: str) -> bool:
+    low = model.strip().lower()
+    if not low or low == "auto":
+        return False
+    if low.startswith("hf.co/"):
+        return True
+    return bool(
+        ":" in low
+        and any(
+            tag in low for tag in (":1b", ":1.5b", ":1.7b", ":3b", ":4b", ":7b", ":8b", "bonsai")
+        )
+    )
+
+
 CODING_TOOLS = frozenset(
     {
         "read_file",
@@ -303,7 +379,9 @@ class AgentHarness:
         tools: list[dict[str, Any]],
         role_overrides: dict[str, str],
     ) -> tuple[dict[str, Any], str]:
-        payload = {"model": model, "messages": messages, "tools": tools}
+        payload: dict[str, Any] = {"model": model, "messages": messages}
+        if tools:
+            payload["tools"] = tools
         try:
             return self._complete_with_retries(payload), model
         except Exception as exc:  # noqa: BLE001
@@ -322,9 +400,10 @@ class AgentHarness:
                     }
                 )
                 try:
-                    return self._trussium.complete(
-                        {"model": fallback, "messages": messages, "tools": tools}
-                    ), fallback
+                    retry_payload: dict[str, Any] = {"model": fallback, "messages": messages}
+                    if tools:
+                        retry_payload["tools"] = tools
+                    return self._trussium.complete(retry_payload), fallback
                 except Exception as next_exc:  # noqa: BLE001
                     last_exc = next_exc
                     prev_model = fallback
@@ -438,18 +517,41 @@ class AgentHarness:
         system_prompt: str | None = None,
         history: Sequence[Mapping[str, Any]] | None = None,
     ) -> AgentRunResult:
-        all_tools = self._sandbox.list_tools()
-        tools = self._select_tools(all_tools, goal)
-        if self._allowed_tools is not None:
-            tools = [t for t in tools if str(t.get("name")) in self._allowed_tools]
-        if self._allow_subagents:
-            tools = [*tools, DELEGATE_SUBAGENT_TOOL]
+        chat_only = (
+            system_prompt is None
+            and self._forced_role is None
+            and self._allowed_tools is None
+            and _is_chat_only_goal(goal)
+        )
+        initial_model = self._resolve_model_for_agent(
+            self._forced_role if self._forced_role in {"coding", "browser", "vision"} else "coding",
+            role_overrides={},
+        )
+        compact_mode = _is_compact_model(initial_model)
+
+        if chat_only:
+            tools: list[dict[str, Any]] = []
+            effective_system = CHAT_SYSTEM_PROMPT
+        else:
+            all_tools = self._sandbox.list_tools()
+            tools = self._select_tools(all_tools, goal)
+            if self._allowed_tools is not None:
+                tools = [t for t in tools if str(t.get("name")) in self._allowed_tools]
+            if self._allow_subagents and not compact_mode:
+                tools = [*tools, DELEGATE_SUBAGENT_TOOL]
+            if system_prompt is not None:
+                effective_system = system_prompt
+            elif compact_mode:
+                effective_system = COMPACT_SYSTEM_PROMPT
+            else:
+                effective_system = DEFAULT_SYSTEM_PROMPT
+
         messages: list[dict[str, Any]] = []
-        effective_system = DEFAULT_SYSTEM_PROMPT if system_prompt is None else system_prompt
         if effective_system:
             messages.append({"role": "system", "content": effective_system})
         if history:
-            for entry in history:
+            bounded_history = history[-6:] if compact_mode else history
+            for entry in bounded_history:
                 role = str(entry.get("role", "user"))
                 content = str(entry.get("content", ""))
                 if role in {"user", "assistant"} and content:
