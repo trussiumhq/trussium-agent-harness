@@ -1,0 +1,153 @@
+// Run against a disposable Vite build:
+// node ui/node_modules/vite/bin/vite.js build ui --outDir /tmp/trussium-results-build
+// CHROME_BIN="/path/to/Chrome" node ui/tests/one-off-run-result.browser.mjs /tmp/trussium-results-build
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { once } from "node:events";
+
+const build = resolve(process.argv[2] || "");
+if (!process.argv[2]) throw new Error("Pass the directory of an isolated Vite build.");
+const chrome = process.env.CHROME_BIN || "chromium";
+
+function installFixture() {
+  const requests = [], responses = [], streams = [];
+  const session = { id: "session-1", title: "Saved conversation" };
+  const settings = {
+    trussium_url: "", mcp_sandbox_url: "", mcp_sandbox_token: "",
+    coding_model: "", vision_model: "", fallback_model: "",
+    desktop_backend: "auto", screenshot_max_dim: 1024, approval_mode: "prompt",
+  };
+  window.fetch = (url, options) => {
+    if (url === "/api/runs" && options?.method === "POST") {
+      requests.push(JSON.parse(options.body));
+      return new Promise((resolve) => responses.push(resolve));
+    }
+    if (url === "/api/settings") return Promise.resolve(Response.json(settings));
+    if (url === "/api/models") return Promise.resolve(Response.json({ models: [] }));
+    if (url === "/api/sessions") return Promise.resolve(Response.json([session]));
+    return Promise.resolve(Response.json([]));
+  };
+  window.EventSource = class extends EventTarget {
+    constructor(url) { super(); this.url = url; streams.push(this); }
+    close() {}
+  };
+  const check = (value, label) => { if (!value) throw new Error(label); };
+  async function waitFor(predicate, label) {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return;
+      await tick();
+    }
+    throw new Error(label);
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const form = () => document.querySelector('form[aria-label="Run composer"]');
+  const input = () => form().querySelector("textarea");
+  const result = () => document.querySelector('section[aria-label="One-off run result"]');
+  const sessionSelect = () => document.querySelector('select[aria-label="Session"]');
+  async function selectSession(id) {
+    sessionSelect().value = id;
+    sessionSelect().dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+  }
+  async function post(text, expectedSession) {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input(), text);
+    input().dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    const count = requests.length;
+    form().requestSubmit();
+    await waitFor(() => requests.length === count + 1, "run request missing");
+    check(requests.at(-1).session_id === expectedSession, "run launched in the wrong scope");
+    return responses.shift();
+  }
+  async function accept(id, respond) {
+    respond(Response.json({ id }, { status: 201 }));
+    await waitFor(() => streams.at(-1)?.url === `/api/runs/${id}/events`, "accepted stream missing");
+    return streams.at(-1);
+  }
+  const emit = (stream, event) => stream.onmessage({ data: JSON.stringify(event) });
+  const done = (stream) => stream.dispatchEvent(new Event("done"));
+  async function test() {
+    await waitFor(() => form() && sessionSelect().value === session.id, "workspace fixture did not initialize");
+    await selectSession("");
+    const first = await accept("run-1", await post("A one-off", null));
+    emit(first, { type: "completed", subagent_id: "child", final_answer: "Wrong answer" });
+    await tick();
+    check(!result(), "child terminal event appeared as a run result");
+    const answer = "Parent result\n<" + "script>this is text</" + "script>";
+    emit(first, { type: "completed", final_answer: answer });
+    done(first);
+    await waitFor(() => result()?.textContent.includes(answer), "one-off answer not rendered");
+    check(!result().querySelector("script"), "one-off answer was injected as markup");
+
+    const reject = await post("Keep the draft", null);
+    check(result()?.textContent.includes(answer), "pending submit erased the previous result");
+    reject(Response.json({ detail: "rejected" }, { status: 422 }));
+    await waitFor(() => form().querySelector('[role="alert"]'), "rejection not announced");
+    check(result()?.textContent.includes(answer), "rejected submit erased the previous result");
+    check(input().value === "Keep the draft", "rejected submit erased the draft");
+
+    const second = await accept("run-2", await post("Next one-off", null));
+    check(!result(), "accepted submit kept the previous result");
+    emit(first, { type: "completed", final_answer: "Late old result" });
+    await tick();
+    check(!result(), "late event from another run became the result");
+    emit(second, { type: "max_steps_reached" });
+    done(second);
+    await waitFor(() => result()?.textContent.includes("Step limit reached"), "step-limit result missing");
+    check(!result().textContent.includes(answer), "step-limit result included prior answer");
+
+    const third = await accept("run-3", await post("No terminal event", null));
+    done(third);
+    await waitFor(() => result()?.textContent.includes("Run result unavailable"), "missing terminal result was not disclosed");
+
+    await selectSession(session.id);
+    check(!result(), "one-off result bled into a saved conversation");
+    const fourth = await accept("run-4", await post("Saved session run", session.id));
+    emit(fourth, { type: "completed", final_answer: "Saved session answer" });
+    done(fourth);
+    await tick();
+    check(!result(), "saved session showed one-off result card");
+  }
+  window.addEventListener("load", () => void test().then(
+    () => { document.documentElement.dataset.oneOffResultTest = "passed"; },
+    (error) => { document.documentElement.dataset.oneOffResultTest = error.message; },
+  ));
+}
+
+const index = (await readFile(join(build, "index.html"), "utf8")).replace(
+  "</head>", `<script>(${installFixture})();</script></head>`,
+);
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, "http://127.0.0.1").pathname;
+  if (path === "/") return res.setHeader("Content-Type", "text/html").end(index);
+  if (!/^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css)$/.test(path)) return res.writeHead(404).end();
+  try {
+    const asset = await readFile(join(build, path));
+    const type = path.endsWith(".css") ? "text/css" : "application/javascript";
+    res.setHeader("Content-Type", type).end(asset);
+  } catch { res.writeHead(404).end(); }
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const profile = await mkdtemp(join(tmpdir(), "trussium-result-test-"));
+try {
+  const child = spawn(chrome, [
+    "--headless=new", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+    `--user-data-dir=${profile}`, "--virtual-time-budget=12000", "--dump-dom",
+    `http://127.0.0.1:${server.address().port}/`,
+  ], { stdio: ["ignore", "pipe", "ignore"], timeout: 25000 });
+  let html = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => { html += chunk; });
+  const [code] = await once(child, "close");
+  assert.equal(code, 0, "headless Chrome should exit cleanly");
+  const outcome = html.match(/data-one-off-result-test="([^"]+)"/)?.[1];
+  assert.equal(outcome, "passed", outcome || "browser test did not report a result");
+  console.log("One-off run result browser test passed.");
+} finally {
+  server.close();
+  await rm(profile, { recursive: true, force: true });
+}
