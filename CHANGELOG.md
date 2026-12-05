@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.20.2 (2026-12-05)
+
+### Bug Fixes
+
+- Show sent user message and active steps immediately on run start
+  ([#65](https://github.com/trussiumhq/trussium-agent-harness/pull/65),
+  [`17ec6bb`](https://github.com/trussiumhq/trussium-agent-harness/commit/17ec6bba6d396a6c65028247ba05626ea413e671))
+
+
 ## v0.20.1 (2026-12-05)
 
 ### Bug Fixes
