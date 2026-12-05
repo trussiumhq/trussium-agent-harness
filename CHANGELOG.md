@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.20.1 (2026-12-05)
+
+### Bug Fixes
+
+- Implement /api/runs/{run_id}/cancel and clear composer on submit
+  ([#64](https://github.com/trussiumhq/trussium-agent-harness/pull/64),
+  [`1fb4b62`](https://github.com/trussiumhq/trussium-agent-harness/commit/1fb4b629e99ebc81cc8a5cd519105d1a814b79c3))
+
+### Documentation
+
+- **readme**: Align harness positioning with Trussium Cloud-Native AI Runtime
+  ([#63](https://github.com/trussiumhq/trussium-agent-harness/pull/63),
+  [`ae8363e`](https://github.com/trussiumhq/trussium-agent-harness/commit/ae8363e2fe75b8c03250501175338991e3be8912))
+
+
 ## v0.20.0 (2026-12-04)
 
 ### Features
