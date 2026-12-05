@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v0.21.0 (2026-12-05)
+
+### Code Style
+
+- Format loop.py with ruff ([#67](https://github.com/trussiumhq/trussium-agent-harness/pull/67),
+  [`984c2e5`](https://github.com/trussiumhq/trussium-agent-harness/commit/984c2e5fb8d3d1a5a2c23c068c3a28901f858f9c))
+
+### Features
+
+- Add chat-only intent gate and compact prompt profile for small/local models
+  ([#67](https://github.com/trussiumhq/trussium-agent-harness/pull/67),
+  [`984c2e5`](https://github.com/trussiumhq/trussium-agent-harness/commit/984c2e5fb8d3d1a5a2c23c068c3a28901f858f9c))
+
+
 ## v0.20.3 (2026-12-05)
 
 ### Bug Fixes
