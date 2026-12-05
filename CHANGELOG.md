@@ -2,6 +2,29 @@
 
 <!-- version list -->
 
+## v0.26.0 (2026-12-05)
+
+### Build System
+
+- **ui**: Refresh bundled capability reference
+  ([#85](https://github.com/trussiumhq/trussium-agent-harness/pull/85),
+  [`96c6d7a`](https://github.com/trussiumhq/trussium-agent-harness/commit/96c6d7af076dc92162e0f407aec750cb429430f5))
+
+### Features
+
+- **ui**: Add a read-only capability reference
+  ([#85](https://github.com/trussiumhq/trussium-agent-harness/pull/85),
+  [`96c6d7a`](https://github.com/trussiumhq/trussium-agent-harness/commit/96c6d7af076dc92162e0f407aec750cb429430f5))
+
+- **ui**: Show a read-only capability reference in Run details
+  ([#85](https://github.com/trussiumhq/trussium-agent-harness/pull/85),
+  [`96c6d7a`](https://github.com/trussiumhq/trussium-agent-harness/commit/96c6d7af076dc92162e0f407aec750cb429430f5))
+
+- **ui**: Surface capability reference in run details
+  ([#85](https://github.com/trussiumhq/trussium-agent-harness/pull/85),
+  [`96c6d7a`](https://github.com/trussiumhq/trussium-agent-harness/commit/96c6d7af076dc92162e0f407aec750cb429430f5))
+
+
 ## v0.25.0 (2026-12-05)
 
 ### Build System
