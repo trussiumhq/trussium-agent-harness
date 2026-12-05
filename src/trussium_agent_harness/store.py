@@ -161,6 +161,11 @@ class HarnessStore:
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS project_memory (
+                    project_id TEXT PRIMARY KEY,
+                    content TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             cols = {row[1] for row in self._conn.execute("PRAGMA table_info(settings)").fetchall()}
@@ -423,6 +428,46 @@ class HarnessStore:
             content=content,
             created_at=now,
         )
+
+    def get_project_memory(self, project_id: str) -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT content FROM project_memory WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        return str(row["content"]) if row is not None else ""
+
+    def set_project_memory(self, project_id: str, content: str) -> str:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO project_memory (project_id, content, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(project_id) DO UPDATE SET
+                    content = excluded.content,
+                    updated_at = excluded.updated_at
+                """,
+                (project_id, content, now),
+            )
+            self._conn.commit()
+        return content
+
+    def fork_session(self, session_id: str, title: str | None = None) -> SessionRecord | None:
+        src = self.get_session(session_id)
+        if src is None:
+            return None
+        messages = self.list_session_messages(session_id, limit=6)
+        new_title = (title or f"{src.title} (fork)").strip()
+        forked = self.create_session(title=new_title, project_id=src.project_id)
+        if messages:
+            summary_lines = [f"- {m.role}: {m.content[:300]}" for m in messages]
+            self.append_session_message(
+                forked.id,
+                role="assistant",
+                content="[Continued from previous session]\n" + "\n".join(summary_lines),
+            )
+        return forked
 
     def list_session_messages(self, session_id: str, limit: int = 200) -> list[SessionMessage]:
         with self._lock:

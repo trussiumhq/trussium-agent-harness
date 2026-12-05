@@ -114,6 +114,14 @@ to `trussium.trussium-system.svc.cluster.local:9000` and `trussium-mcp-sandbox`.
 An automated localhost HTTP smoke test (`tests/test_e2e_smoke.py`) is also
 included in the test suite.
 
+## Sessions & Cross-Session Context
+
+Sessions provide multi-turn conversation history, context isolation between tasks, and resumable transcripts:
+
+- **Session isolation**: Each session (`POST /api/sessions`) stores its own messages (`GET /api/sessions/{session_id}/messages`). Starting a new session keeps a new task from inheriting large token histories from earlier tasks.
+- **Project memory**: Store persistent notes/context per project (`GET /api/projects/{project_id}/memory`, `PUT /api/projects/{project_id}/memory`). Non-empty project memory is automatically injected into new runs for that project.
+- **Session forking**: Continue from an existing session without carrying all raw tokens by calling `POST /api/sessions/{session_id}/fork`, which creates a new session seeded with a compact summary of the source session's recent messages.
+
 ## Development
 
 ```bash
