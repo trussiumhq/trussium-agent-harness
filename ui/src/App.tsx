@@ -520,6 +520,29 @@ export function App() {
     setOneOffResult(activeSessionId ? null : { runId: acceptedRunId, scope, outcome: null });
 
     const es = new EventSource(`${API_BASE}/api/runs/${encodeURIComponent(acceptedRunId)}/events`);
+    // Publish display events together rather than rendering and persisting
+    // the full transcript for each incoming SSE message. Approval, preview,
+    // and run-status handling below still happens on delivery.
+    let bufferedEvents: Array<RunEvent & { _ts: number }> = [];
+    let displayFrame: number | null = null;
+    let displayTimer: number | null = null;
+    function flushDisplayEvents() {
+      if (displayFrame !== null) window.cancelAnimationFrame(displayFrame);
+      if (displayTimer !== null) window.clearTimeout(displayTimer);
+      displayFrame = null;
+      displayTimer = null;
+      if (bufferedEvents.length === 0) return;
+      const batch = bufferedEvents;
+      bufferedEvents = [];
+      setEvents((prev) => [...prev, ...batch]);
+    }
+    function queueDisplayEvent(ev: RunEvent) {
+      bufferedEvents.push({ ...ev, _ts: Date.now() });
+      if (displayFrame !== null || displayTimer !== null) return;
+      displayFrame = window.requestAnimationFrame(flushDisplayEvents);
+      // A timer also allows progress when a background tab is not painting.
+      displayTimer = window.setTimeout(flushDisplayEvents, 50);
+    }
     es.onopen = () => setSubmissionMessage(null);
     es.onerror = () => setSubmissionMessage("Run updates disconnected. The run may still be active.");
     es.onmessage = (msg) => {
@@ -532,7 +555,7 @@ export function App() {
           );
         }
       }
-      setEvents((prev) => [...prev, { ...ev, _ts: Date.now() }]);
+      queueDisplayEvent(ev);
       if (ev.subagent_id) {
         setSubagents((prev) => {
           const existing = prev[ev.subagent_id as string];
@@ -584,6 +607,7 @@ export function App() {
     };
     es.addEventListener("done", () => {
       es.close();
+      flushDisplayEvents();
       if (!activeSessionId) {
         setOneOffResult((current) =>
           current?.runId === acceptedRunId && !current.outcome
