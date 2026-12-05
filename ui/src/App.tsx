@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const API_BASE = isTauri ? "http://127.0.0.1:8787" : "";
@@ -97,6 +98,11 @@ export function App() {
   const [goal, setGoal] = useState("");
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
+  const [oneOffResult, setOneOffResult] = useState<{
+    launch: symbol;
+    projectId: string;
+    outcome: OneOffRunOutcome | null;
+  } | null>(null);
   const [runStatus, setRunStatus] = useState("Idle");
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -421,6 +427,8 @@ export function App() {
   async function startRun() {
     const submittedGoal = goal.trim();
     if (!submittedGoal) return;
+    const launch = Symbol("run launch");
+    setOneOffResult(activeSessionId ? null : { launch, projectId: activeProjectId, outcome: null });
     setGoal("");
     setSessionMessages((prev) => [
       ...prev,
@@ -456,6 +464,14 @@ export function App() {
     const es = new EventSource(`${API_BASE}/api/runs/${run.id}/events`);
     es.onmessage = (msg) => {
       const ev = JSON.parse(msg.data) as RunEvent;
+      if (!activeSessionId) {
+        const outcome = outcomeFromRunEvent(ev);
+        if (outcome) {
+          setOneOffResult((current) =>
+            current?.launch === launch && !current.outcome ? { ...current, outcome } : current,
+          );
+        }
+      }
       setEvents((prev) => [...prev, { ...ev, _ts: Date.now() }]);
       if (ev.subagent_id) {
         setSubagents((prev) => {
@@ -500,12 +516,21 @@ export function App() {
       } else if (ev.type === "cancelled" && !ev.subagent_id) {
         setRunStatus("Cancelled");
         setPendingApproval(null);
+      } else if (ev.type === "max_steps_reached" && !ev.subagent_id) {
+        setRunStatus("Step limit reached");
       } else if (ev.type === "error" && !ev.subagent_id) {
         setRunStatus("Error");
       }
     };
     es.addEventListener("done", () => {
       es.close();
+      if (!activeSessionId) {
+        setOneOffResult((current) =>
+          current?.launch === launch && !current.outcome
+            ? { ...current, outcome: { kind: "unavailable" } }
+            : current,
+        );
+      }
       setPendingApproval(null);
       setIsPaused(false);
       setActiveAgent(null);
@@ -1150,6 +1175,10 @@ export function App() {
                 );
               })}
             </div>
+          )}
+
+          {!activeSessionId && oneOffResult?.projectId === activeProjectId && oneOffResult.outcome && (
+            <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
           )}
 
           {events.length === 0 && sessionMessages.length === 0 ? (
