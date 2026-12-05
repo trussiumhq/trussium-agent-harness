@@ -43,3 +43,18 @@ String characters measure repeated serialization work, not disk usage.
 Cold and wall-clock results vary with scheduling; this is not a startup-speed
 or model-speed claim. The strongest evidence is the reduction in Steps
 updates and storage writes while preserving every event in order.
+
+## Rebased lifecycle verification
+
+After rebasing to `fab56ef`, one smoke sample against the regenerated
+production bundle preserved all 121 ordered events with 20 Steps updates and
+20 writes. This one sample is a functional smoke check, not a new estimate of
+speedup.
+
+The separate `stream-display-batch.browser.mjs` fixture holds both flush
+callbacks to verify that approval presentation is immediate, stream end
+drains the tail once, and a run in A cannot write to selected session B.
+It also tests a cacheable pagehide and a departing pagehide. A disposable
+build whose fixture exposes `() => root.unmount()` to the same test checks
+the React cleanup directly. Teardown preserves only already received
+events; it does not reconnect an unfinished run after a full reload.
