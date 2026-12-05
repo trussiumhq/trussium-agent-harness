@@ -8,11 +8,13 @@ import os
 import queue
 import threading
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from time import monotonic
+from typing import Any, Literal
 from urllib.parse import quote, urlparse, urlunparse
+from uuid import uuid4
 
 import httpx
 import uvicorn
@@ -43,6 +45,8 @@ from trussium_agent_harness.store import (
     SessionUpdate,
 )
 
+APPROVAL_TIMEOUT_SECONDS = 300.0
+
 
 class ProjectMemoryUpdate(BaseModel):
     content: str
@@ -57,6 +61,7 @@ class RunStartRequest(BaseModel):
     max_steps: int = Field(default=20, ge=1, le=100)
     max_tokens: int | None = Field(default=None, ge=1)
     max_cost_usd: float | None = Field(default=None, gt=0.0)
+    approval_protocol: Literal[1, 2] = 1
 
 
 class CloudAuthLoginRequest(BaseModel):
@@ -68,6 +73,7 @@ class CloudAuthLoginRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     approved: bool
+    approval_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class BrowserNavigateRequest(BaseModel):
@@ -95,12 +101,19 @@ class BrowserTypeRequest(BaseModel):
 
 
 @dataclass
+class _PendingApproval:
+    deadline: float
+    ready: threading.Event = field(default_factory=threading.Event)
+    decision: bool | None = None
+
+
+@dataclass
 class _ActiveRun:
+    approval_protocol: Literal[1, 2] = 1
     events: queue.Queue[dict[str, Any] | None] = field(default_factory=queue.Queue)
     history: list[dict[str, Any]] = field(default_factory=list)
-    approval_event: threading.Event = field(default_factory=threading.Event)
-    approval_decision: bool = False
-    pending_approval: bool = False
+    pending_approvals: dict[str, _PendingApproval] = field(default_factory=dict)
+    legacy_approval_lock: threading.Lock = field(default_factory=threading.Lock)
     resume_event: threading.Event = field(default_factory=threading.Event)
     paused: bool = False
     cancelled: bool = False
@@ -113,8 +126,8 @@ class _ActiveRun:
     def cancel(self) -> None:
         with self.lock:
             self.cancelled = True
-            self.approval_decision = False
-            self.approval_event.set()
+            for approval in self.pending_approvals.values():
+                approval.ready.set()
             self.paused = False
             self.resume_event.set()
 
@@ -143,11 +156,80 @@ class _ActiveRun:
     def wait_if_paused(self) -> None:
         self.resume_event.wait(timeout=300.0)
 
-    def push(self, event: dict[str, Any] | None) -> None:
+    def request_approval(self, run_id: str, tool_name: str, arguments: Mapping[str, Any]) -> bool:
+        # Old clients address a run, not a prompt. They may see only one prompt
+        # at a time. New clients must always target an exact approval ID.
+        guard = self.legacy_approval_lock if self.approval_protocol == 1 else nullcontext()
+        with guard:
+            return self._await_approval(run_id, tool_name, arguments)
+
+    def _await_approval(self, run_id: str, tool_name: str, arguments: Mapping[str, Any]) -> bool:
+        approval_id = uuid4().hex
+        with self.lock:
+            if self.cancelled:
+                return False
+            approval = _PendingApproval(deadline=monotonic() + APPROVAL_TIMEOUT_SECONDS)
+            self.pending_approvals[approval_id] = approval
+            self._push_locked(
+                {
+                    "type": "approval_required",
+                    "run_id": run_id,
+                    "approval_id": approval_id,
+                    "tool": tool_name,
+                    "arguments": dict(arguments),
+                }
+            )
+
+        approval.ready.wait(timeout=max(0.0, approval.deadline - monotonic()))
+        with self.lock:
+            del self.pending_approvals[approval_id]
+            if self.cancelled:
+                reason = "cancelled"
+            elif approval.decision is None:
+                reason = "expired"
+            else:
+                reason = "approved" if approval.decision else "denied"
+            approved = reason == "approved"
+            if self.approval_protocol == 2:
+                self._push_locked(
+                    {
+                        "type": "approval_resolved",
+                        "run_id": run_id,
+                        "approval_id": approval_id,
+                        "approved": approved,
+                        "reason": reason,
+                    }
+                )
+            return approved
+
+    def resolve_approval(self, approval_id: str | None, approved: bool) -> None:
+        with self.lock:
+            if self.cancelled:
+                raise HTTPException(status_code=409, detail="run_cancelled")
+            if approval_id is None:
+                if self.approval_protocol == 2:
+                    raise HTTPException(status_code=409, detail="approval_id_required")
+                if len(self.pending_approvals) != 1:
+                    raise HTTPException(status_code=409, detail="no_pending_approval")
+                approval_id = next(iter(self.pending_approvals))
+            approval = self.pending_approvals.get(approval_id)
+            if (
+                approval is None
+                or approval.decision is not None
+                or approval.deadline <= monotonic()
+            ):
+                raise HTTPException(status_code=409, detail="approval_not_pending")
+            approval.decision = approved
+            approval.ready.set()
+
+    def _push_locked(self, event: dict[str, Any] | None) -> None:
         if event is not None:
-            with self.lock:
-                self.history.append(event)
+            self.history.append(event)
         self.events.put(event)
+
+    def push(self, event: dict[str, Any] | None) -> None:
+        with self.lock:
+            self._push_locked(event)
 
 
 HarnessFactory = Callable[
@@ -492,27 +574,12 @@ def create_app(
             goal=payload.goal,
             session_id=payload.session_id,
         )
-        run_state = _ActiveRun()
+        run_state = _ActiveRun(approval_protocol=payload.approval_protocol)
         with runs_lock:
             active_runs[record.id] = run_state
 
         def prompt_fn(tool_name: str, arguments: Mapping[str, Any]) -> bool:
-            with run_state.lock:
-                run_state.approval_decision = False
-                run_state.approval_event.clear()
-                run_state.pending_approval = True
-            run_state.push(
-                {
-                    "type": "approval_required",
-                    "run_id": record.id,
-                    "tool": tool_name,
-                    "arguments": dict(arguments),
-                }
-            )
-            signaled = run_state.approval_event.wait(timeout=300.0)
-            with run_state.lock:
-                run_state.pending_approval = False
-                return run_state.approval_decision if signaled else False
+            return run_state.request_approval(record.id, tool_name, arguments)
 
         def worker() -> None:
             harness: AgentHarness | None = None
@@ -604,11 +671,7 @@ def create_app(
             run_state = active_runs.get(run_id)
         if run_state is None:
             raise HTTPException(status_code=404, detail="run_not_found")
-        with run_state.lock:
-            if not run_state.pending_approval:
-                raise HTTPException(status_code=409, detail="no_pending_approval")
-            run_state.approval_decision = payload.approved
-            run_state.approval_event.set()
+        run_state.resolve_approval(payload.approval_id, payload.approved)
         return {"approved": payload.approved}
 
     @app.post("/api/runs/{run_id}/pause")

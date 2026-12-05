@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from trussium_agent_harness import server
 from trussium_agent_harness.config import HarnessConfig
 from trussium_agent_harness.loop import AgentHarness, AgentRunResult
 from trussium_agent_harness.server import create_app
@@ -52,8 +55,20 @@ def test_store_projects_and_settings_crud(tmp_path: Path) -> None:
         store.close()
 
 
-def test_server_projects_settings_and_sse_approval(tmp_path: Path) -> None:
+def test_server_projects_settings_and_sse_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store = HarnessStore(tmp_path / "harness.db")
+    pending = threading.Event()
+    publish = server._ActiveRun._push_locked
+
+    def notify(state: server._ActiveRun, event: dict[str, Any] | None) -> None:
+        publish(state, event)
+        if event is not None and event["type"] == "approval_required":
+            pending.set()
+
+    monkeypatch.setattr(server._ActiveRun, "_push_locked", notify)
+    monkeypatch.setattr(server, "APPROVAL_TIMEOUT_SECONDS", 3.0)
 
     class FakeHarness(AgentHarness):
         def __init__(
@@ -109,6 +124,11 @@ def test_server_projects_settings_and_sse_approval(tmp_path: Path) -> None:
         ).json()
         run_id = run["id"]
 
+        # TestClient buffers the ASGI stream through completion. Decide while
+        # the fake worker waits rather than trying to post from a buffered event.
+        assert pending.wait(timeout=1)
+        resp = client.post(f"/api/runs/{run_id}/approve", json={"approved": True})
+        assert resp.status_code == 200
         collected: list[dict[str, Any]] = []
         with client.stream("GET", f"/api/runs/{run_id}/events") as stream:
             for line in stream.iter_lines():
@@ -118,9 +138,6 @@ def test_server_projects_settings_and_sse_approval(tmp_path: Path) -> None:
                 if not payload:
                     continue
                 collected.append(payload)
-                if payload.get("type") == "approval_required":
-                    resp = client.post(f"/api/runs/{run_id}/approve", json={"approved": True})
-                    assert resp.status_code == 200
 
         types = [ev["type"] for ev in collected]
         assert types == ["step_started", "approval_required", "tool_executed", "completed"]
