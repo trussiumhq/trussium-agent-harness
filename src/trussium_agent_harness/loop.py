@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -101,6 +102,39 @@ def _is_chat_only_goal(goal: str) -> bool:
     return not (
         any(kw in text for kw in _UI_KEYWORDS) or any(kw in text for kw in _ACTION_OR_TOOL_KEYWORDS)
     )
+
+
+def _extract_inline_tool_calls(text: str, allowed_names: set[str]) -> list[dict[str, Any]]:
+    """Parse inline JSON tool calls like ```json {"name": ..., "arguments": ...} ```."""
+    if '"name"' not in text:
+        return []
+    calls: list[dict[str, Any]] = []
+    for match in re.finditer(r"\{[^{}]*\"name\"\s*:\s*\"([^\"]+)\"[^{}]*\}", text, re.DOTALL):
+        # Try expanding to balanced braces from match.start()
+        start = match.start()
+        depth = 0
+        end = -1
+        for idx in range(start, len(text)):
+            ch = text[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = idx + 1
+                    break
+        if end == -1:
+            continue
+        try:
+            obj = json.loads(text[start:end])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            name = str(obj.get("name", ""))
+            args = obj.get("arguments")
+            if name in allowed_names and isinstance(args, dict):
+                calls.append({"id": f"inline-{len(calls) + 1}", "name": name, "arguments": args})
+    return calls
 
 
 def _is_compact_model(model: str) -> bool:
@@ -595,6 +629,11 @@ class AgentHarness:
             messages.append(assistant_msg)
 
             tool_calls = assistant_msg.get("tool_calls") or []
+            if not tool_calls and tools:
+                tool_calls = _extract_inline_tool_calls(
+                    str(assistant_msg.get("content") or ""),
+                    {str(t.get("name")) for t in tools},
+                )
             if not tool_calls:
                 answer = str(assistant_msg.get("content") or "")
                 stripped = answer.strip()
