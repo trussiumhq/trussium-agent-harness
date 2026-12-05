@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.21.1 (2026-12-05)
+
+### Bug Fixes
+
+- Parse inline JSON tool calls from local model responses
+  ([#68](https://github.com/trussiumhq/trussium-agent-harness/pull/68),
+  [`3ee2b18`](https://github.com/trussiumhq/trussium-agent-harness/commit/3ee2b18dd446c9c733af540d290f153e5344d815))
+
+
 ## v0.21.0 (2026-12-05)
 
 ### Code Style
