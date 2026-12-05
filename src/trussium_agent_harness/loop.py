@@ -95,6 +95,22 @@ _ACTION_OR_TOOL_KEYWORDS = (
 )
 
 
+def _reported_input_tokens(completion: Mapping[str, Any]) -> int | None:
+    """Use a completed call's usage only; some providers encode missing usage as zero."""
+    usage = completion.get("usage")
+    if not isinstance(usage, Mapping):
+        return None
+    counts: set[int] = set()
+    for key in ("input_tokens", "prompt_tokens"):
+        if key not in usage:
+            continue
+        value = usage[key]
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            return None
+        counts.add(value)
+    return next(iter(counts)) if len(counts) == 1 else None
+
+
 def _is_chat_only_goal(goal: str) -> bool:
     text = goal.strip().lower()
     if not text or len(text) > 80:
@@ -596,6 +612,7 @@ class AgentHarness:
         retried_tool_format = False
         switched_on_format_failure = False
         role_overrides: dict[str, str] = {}
+        model_context_limits = dict(self._config.model_context_limits)
         is_ui_goal = self._forced_role == "browser" or any(
             keyword in goal.lower() for keyword in _UI_KEYWORDS
         )
@@ -627,6 +644,20 @@ class AgentHarness:
             choice = completion["choices"][0]
             assistant_msg = dict(choice["message"])
             messages.append(assistant_msg)
+            returned = completion.get("model")
+            reported_model = returned if isinstance(returned, str) and returned.strip() else None
+            self._emit(
+                {
+                    "type": "model_context",
+                    "step": step,
+                    "agent": agent,
+                    "model": reported_model,
+                    "context_limit": model_context_limits.get(reported_model)
+                    if reported_model is not None
+                    else None,
+                    "input_tokens": _reported_input_tokens(completion),
+                }
+            )
 
             tool_calls = assistant_msg.get("tool_calls") or []
             if not tool_calls and tools:
