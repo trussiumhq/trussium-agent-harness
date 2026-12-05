@@ -2,6 +2,29 @@
 
 <!-- version list -->
 
+## v0.25.0 (2026-12-05)
+
+### Build System
+
+- **ui**: Refresh bundled workbench scope
+  ([#83](https://github.com/trussiumhq/trussium-agent-harness/pull/83),
+  [`f0e8229`](https://github.com/trussiumhq/trussium-agent-harness/commit/f0e8229d05b46f07db709f65ba2f7287248629da))
+
+### Features
+
+- **ui**: Add compact run scope and composer details
+  ([#83](https://github.com/trussiumhq/trussium-agent-harness/pull/83),
+  [`f0e8229`](https://github.com/trussiumhq/trussium-agent-harness/commit/f0e8229d05b46f07db709f65ba2f7287248629da))
+
+- **ui**: Clarify the empty workbench and run scope
+  ([#83](https://github.com/trussiumhq/trussium-agent-harness/pull/83),
+  [`f0e8229`](https://github.com/trussiumhq/trussium-agent-harness/commit/f0e8229d05b46f07db709f65ba2f7287248629da))
+
+- **ui**: Place compact run scope above the prompt
+  ([#83](https://github.com/trussiumhq/trussium-agent-harness/pull/83),
+  [`f0e8229`](https://github.com/trussiumhq/trussium-agent-harness/commit/f0e8229d05b46f07db709f65ba2f7287248629da))
+
+
 ## v0.24.4 (2026-12-05)
 
 ### Bug Fixes
