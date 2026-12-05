@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -52,8 +52,29 @@ interface SubagentCard {
   status: string;
 }
 
+interface ApprovalPrompt {
+  runId: string;
+  id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  phase: "ready" | "submitting" | "awaiting_event";
+  error?: string;
+}
+
+function approvalResolutionLabel(reason: string | undefined): string | null {
+  switch (reason) {
+    case "approved": return "Approval recorded.";
+    case "denied": return "Decision recorded: denied.";
+    case "expired": return "Approval request expired.";
+    case "cancelled": return "Approval request cancelled.";
+    default: return null;
+  }
+}
+
 interface RunEvent {
   type: string;
+  run_id?: string;
+  approval_id?: string;
   step?: number;
   subagent_id?: string;
   agent?: string;
@@ -98,7 +119,13 @@ export function App() {
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [runStatus, setRunStatus] = useState("Idle");
-  const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<ApprovalPrompt[]>([]);
+  const pendingApprovalById = useRef(new Map<string, ApprovalPrompt>());
+  const resolvedApprovalIds = useRef(new Set<string>());
+  const approvalRunId = useRef<string | null>(null);
+  const runGeneration = useRef(0);
+  const [approvalProtocolError, setApprovalProtocolError] = useState<string | null>(null);
+  const [approvalOutcome, setApprovalOutcome] = useState<string | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
   const [browserTypeText, setBrowserTypeText] = useState("");
@@ -117,7 +144,21 @@ export function App() {
   const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(true);
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
-  const isRunActive = runStatus === "Running..." || runStatus === "Waiting for approval" || isPaused;
+  const isRunActive = runStatus === "Running..." || isPaused;
+  const displayRunStatus = runStatus === "Running..." && pendingApprovals.length > 0
+    ? `Waiting for approval (${pendingApprovals.length})`
+    : runStatus;
+
+  function publishApprovalQueue() {
+    setPendingApprovals([...pendingApprovalById.current.values()]);
+  }
+
+  function closeApprovalQueue() {
+    approvalRunId.current = null;
+    pendingApprovalById.current.clear();
+    resolvedApprovalIds.current.clear();
+    publishApprovalQueue();
+  }
 
   useEffect(() => {
     if (!isRunActive && queuedMessages.length > 0 && (runStatus === "Completed" || runStatus === "Cancelled" || runStatus === "Idle")) {
@@ -421,6 +462,10 @@ export function App() {
   async function startRun() {
     const submittedGoal = goal.trim();
     if (!submittedGoal) return;
+    const generation = ++runGeneration.current;
+    closeApprovalQueue();
+    setApprovalProtocolError(null);
+    setApprovalOutcome(null);
     setGoal("");
     setSessionMessages((prev) => [
       ...prev,
@@ -433,7 +478,6 @@ export function App() {
       },
     ]);
     setEvents([]);
-    setPendingApproval(null);
     setPreviewSrc(null);
     setLiveModels({});
     setSubagents({});
@@ -448,13 +492,25 @@ export function App() {
         session_id: activeSessionId || null,
         coding_model: workspaceModel || null,
         vision_model: workspaceModel || null,
+        approval_protocol: 2,
       }),
     });
+    if (generation !== runGeneration.current) return;
+    if (!res.ok) {
+      setRunStatus("Error");
+      return;
+    }
     const run = (await res.json()) as { id: string };
+    if (generation !== runGeneration.current) return;
     setRunId(run.id);
+    approvalRunId.current = run.id;
 
-    const es = new EventSource(`${API_BASE}/api/runs/${run.id}/events`);
+    const es = new EventSource(`${API_BASE}/api/runs/${encodeURIComponent(run.id)}/events`);
     es.onmessage = (msg) => {
+      if (generation !== runGeneration.current) {
+        es.close();
+        return;
+      }
       const ev = JSON.parse(msg.data) as RunEvent;
       setEvents((prev) => [...prev, { ...ev, _ts: Date.now() }]);
       if (ev.subagent_id) {
@@ -479,9 +535,27 @@ export function App() {
           setLiveModels((prev) => ({ ...prev, [ev.agent as string]: ev.model as string }));
         }
       }
-      if (ev.type === "approval_required" && ev.tool) {
-        setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
-        setRunStatus("Waiting for approval");
+      if (ev.type === "approval_required") {
+        if (approvalRunId.current !== run.id || ev.run_id !== run.id) return;
+        const id = ev.approval_id;
+        if (typeof id !== "string" || !id.trim() || id.length > 64 || typeof ev.tool !== "string" || !ev.tool) {
+          setApprovalProtocolError("An approval request could not be verified. No decision was sent.");
+          return;
+        }
+        if (pendingApprovalById.current.has(id) || resolvedApprovalIds.current.has(id)) return;
+        pendingApprovalById.current.set(id, {
+          runId: run.id, id, tool: ev.tool, arguments: ev.arguments ?? {}, phase: "ready",
+        });
+        publishApprovalQueue();
+      } else if (ev.type === "approval_resolved") {
+        if (approvalRunId.current !== run.id || ev.run_id !== run.id) return;
+        const id = ev.approval_id;
+        const label = approvalResolutionLabel(ev.reason);
+        if (typeof id !== "string" || !id.trim() || id.length > 64 || !label) return;
+        resolvedApprovalIds.current.add(id);
+        if (!pendingApprovalById.current.delete(id)) return;
+        setApprovalOutcome(`Request ${id.slice(0, 8)}: ${label}`);
+        publishApprovalQueue();
       } else if (ev.type === "tool_executed") {
         if (ev.url) {
           setBrowserUrl(ev.url);
@@ -496,17 +570,23 @@ export function App() {
         setIsPaused(false);
         setRunStatus("Running...");
       } else if (ev.type === "completed" && !ev.subagent_id) {
+        closeApprovalQueue();
         setRunStatus("Completed");
       } else if (ev.type === "cancelled" && !ev.subagent_id) {
+        closeApprovalQueue();
         setRunStatus("Cancelled");
-        setPendingApproval(null);
       } else if (ev.type === "error" && !ev.subagent_id) {
+        closeApprovalQueue();
         setRunStatus("Error");
       }
     };
     es.addEventListener("done", () => {
       es.close();
-      setPendingApproval(null);
+      if (generation !== runGeneration.current) return;
+      if (pendingApprovalById.current.size > 0) {
+        setApprovalOutcome("Run updates ended before the remaining approvals were confirmed.");
+      }
+      closeApprovalQueue();
       setIsPaused(false);
       setActiveAgent(null);
       setRunStatus((prev) => (prev === "Running..." ? "Finished" : prev));
@@ -516,15 +596,41 @@ export function App() {
     });
   }
 
-  async function resolveApproval(approved: boolean) {
-    if (!runId) return;
-    await fetch(`${API_BASE}/api/runs/${runId}/approve`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ approved }),
-    });
-    setPendingApproval(null);
-    setRunStatus("Running...");
+  async function resolveApproval(prompt: ApprovalPrompt, approved: boolean) {
+    const current = pendingApprovalById.current.get(prompt.id);
+    if (approvalRunId.current !== prompt.runId || current !== prompt || prompt.phase !== "ready") return;
+
+    const sending: ApprovalPrompt = { ...prompt, phase: "submitting", error: undefined };
+    pendingApprovalById.current.set(prompt.id, sending);
+    publishApprovalQueue();
+
+    // An authoritative SSE update may remove this request before the POST
+    // response arrives. A late response must never recreate or replace it.
+    function updateRequest(phase: ApprovalPrompt["phase"], error?: string) {
+      if (approvalRunId.current !== prompt.runId || pendingApprovalById.current.get(prompt.id) !== sending) return;
+      pendingApprovalById.current.set(prompt.id, { ...sending, phase, error });
+      publishApprovalQueue();
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/runs/${encodeURIComponent(prompt.runId)}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approval_id: prompt.id, approved }),
+      });
+      if (!res.ok) {
+        updateRequest("ready", `Decision was not accepted (HTTP ${res.status}). This request remains visible until the run confirms its status.`);
+        return;
+      }
+      const decision = (await res.json()) as { approved?: unknown };
+      if (decision.approved !== approved) {
+        updateRequest("ready", "Could not confirm the decision response. Check the request status before trying again.");
+        return;
+      }
+      updateRequest("awaiting_event");
+    } catch {
+      updateRequest("ready", "Could not confirm whether the decision was recorded. Check the request status before trying again.");
+    }
   }
 
   async function toggleTakeover() {
@@ -963,7 +1069,7 @@ export function App() {
                 </button>
               )}
               <strong>{activeProject ? activeProject.name : "Default Workspace"}</strong>
-              <span style={{ fontSize: 11, color: "#94a3b8" }}>Status: {runStatus}</span>
+              <span style={{ fontSize: 11, color: "#94a3b8" }}>Status: {displayRunStatus}</span>
               <div style={{ position: "relative" }}>
                 <button
                   type="button"
@@ -1197,22 +1303,33 @@ export function App() {
           ) : null}
         </div>
 
-        {pendingApproval && (
-          <div style={{ ...cardStyle, borderColor: "#f59e0b" }}>
-            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
-            <div style={{ fontSize: 13, marginBottom: 10 }}>
-              Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
+        {approvalProtocolError && <p role="alert">{approvalProtocolError}</p>}
+        {approvalOutcome && <p role="status">{approvalOutcome}</p>}
+        {pendingApprovals.map((prompt) => (
+          <section
+            key={prompt.id}
+            aria-label={`Approval request ${prompt.id}`}
+            style={{ ...cardStyle, borderColor: "#f59e0b" }}
+          >
+            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>
+              APPROVAL REQUIRED · {prompt.id.slice(0, 8)}
             </div>
+            <div style={{ fontSize: 13, marginBottom: 10 }}>
+              Tool <code>{prompt.tool}</code> with <code>{JSON.stringify(prompt.arguments)}</code>
+            </div>
+            {prompt.error && <p role="alert">{prompt.error}</p>}
+            {prompt.phase === "submitting" && <p role="status">Sending decision…</p>}
+            {prompt.phase === "awaiting_event" && <p role="status">Decision received. Waiting for the run to confirm.</p>}
             <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={() => void resolveApproval(true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
+              <button type="button" disabled={prompt.phase !== "ready"} onClick={() => void resolveApproval(prompt, true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
                 Approve
               </button>
-              <button onClick={() => void resolveApproval(false)} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer" }}>
+              <button type="button" disabled={prompt.phase !== "ready"} onClick={() => void resolveApproval(prompt, false)} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer" }}>
                 Deny
               </button>
             </div>
-          </div>
-        )}
+          </section>
+        ))}
 
         <div style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: "#202024", border: "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}>
           <textarea
@@ -1352,7 +1469,7 @@ export function App() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
           <strong>Internal Browser</strong>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
+            {isRunActive && runId && (
               <button
                 onClick={() => void toggleTakeover()}
                 style={{
