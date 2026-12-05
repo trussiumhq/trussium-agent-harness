@@ -97,11 +97,24 @@ class _ActiveRun:
     pending_approval: bool = False
     resume_event: threading.Event = field(default_factory=threading.Event)
     paused: bool = False
+    cancelled: bool = False
     cancelled_subagents: set[str] = field(default_factory=set)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
         self.resume_event.set()
+
+    def cancel(self) -> None:
+        with self.lock:
+            self.cancelled = True
+            self.approval_decision = False
+            self.approval_event.set()
+            self.paused = False
+            self.resume_event.set()
+
+    def is_cancelled(self) -> bool:
+        with self.lock:
+            return self.cancelled
 
     def cancel_subagent(self, subagent_id: str) -> None:
         with self.lock:
@@ -471,6 +484,8 @@ def create_app(
             try:
                 harness = factory(config, prompt_fn, run_state.push)
                 harness.set_pause_hook(run_state.wait_if_paused)
+                if hasattr(harness, "set_cancel_checker"):
+                    harness.set_cancel_checker(run_state.is_cancelled)
                 if hasattr(harness, "set_subagent_cancel_checker"):
                     harness.set_subagent_cancel_checker(run_state.is_subagent_cancelled)
                 result = harness.run(payload.goal, history=history)
@@ -532,6 +547,16 @@ def create_app(
         run_state.pause()
         run_state.push({"type": "paused", "run_id": run_id})
         return {"paused": True}
+
+    @app.post("/api/runs/{run_id}/cancel")
+    async def cancel_run(run_id: str) -> dict[str, bool]:
+        with runs_lock:
+            run_state = active_runs.get(run_id)
+        if run_state is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        run_state.cancel()
+        run_state.push({"type": "cancelled", "run_id": run_id})
+        return {"cancelled": True}
 
     @app.post("/api/runs/{run_id}/subagents/{subagent_id}/cancel")
     async def cancel_subagent(run_id: str, subagent_id: str) -> dict[str, Any]:

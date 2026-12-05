@@ -208,6 +208,9 @@ class AgentHarness:
     def set_subagent_cancel_checker(self, checker: Callable[[str], bool] | None) -> None:
         self._subagent_cancel_checker = checker
 
+    def set_cancel_checker(self, checker: Callable[[], bool] | None) -> None:
+        self._is_cancelled = checker
+
     def set_pause_hook(self, wait_if_paused: Callable[[], None] | None) -> None:
         self._wait_if_paused = wait_if_paused
 
@@ -466,7 +469,7 @@ class AgentHarness:
                 return AgentRunResult(
                     status="cancelled",
                     steps=step - 1,
-                    final_answer="Subagent cancelled.",
+                    final_answer="Subagent cancelled." if self._forced_role else "Run cancelled.",
                 )
             if self._wait_if_paused is not None:
                 self._wait_if_paused()
