@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.20.3 (2026-12-05)
+
+### Bug Fixes
+
+- Return latest session messages and persist user/error on run failure
+  ([#66](https://github.com/trussiumhq/trussium-agent-harness/pull/66),
+  [`e40feb9`](https://github.com/trussiumhq/trussium-agent-harness/commit/e40feb94b21c4aec483fe5779538b6f612c750a6))
+
+
 ## v0.20.2 (2026-12-05)
 
 ### Bug Fixes
