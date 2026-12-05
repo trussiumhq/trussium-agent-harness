@@ -45,6 +45,8 @@ function installFixture() {
   const form = () => document.querySelector('form[aria-label="Run composer"]');
   const input = () => form().querySelector("textarea");
   const button = (label) => form().querySelector(`button[aria-label="${label}"]`);
+  const queuedStatus = () => Array.from(form().querySelectorAll('[role="status"]'))
+    .find((element) => element.textContent.includes("queued as drafts."));
   const sendKey = (init = {}) => input().dispatchEvent(new KeyboardEvent("keydown", {
     key: "Enter", bubbles: true, cancelable: true, ...init,
   }));
@@ -84,7 +86,7 @@ function installFixture() {
     await waitFor(() => input().value === "", "keyboard did not queue");
     await type("Next, button");
     button("Queue message").click();
-    await waitFor(() => form().querySelector('[role="status"]')?.textContent.includes("2 messages"), "button did not queue");
+    await waitFor(() => queuedStatus()?.textContent.includes("2 messages"), "button did not queue");
     check(requests.length === 2, "active queue incorrectly launched another run");
     check(streams[0].url === "/api/runs/run-1/events", "wrong event stream");
 
@@ -96,7 +98,7 @@ function installFixture() {
     streams[0].dispatchEvent(new Event("done"));
     await waitFor(() => input().value === "Next, keyboard", "queue did not restore first unsent draft");
     check(requests.length === 2, "queue automatically launched a run");
-    check(form().querySelector('[role="status"]').textContent.includes("2 messages"), "queue drained more than one draft");
+    check(queuedStatus()?.textContent.includes("2 messages"), "queue drained more than one draft");
 
     button("Run Agent").click();
     check(requests[2]?.goal === "Next, keyboard", "restored draft did not submit on explicit click");
