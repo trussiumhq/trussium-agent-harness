@@ -100,6 +100,23 @@ function installFixture() {
     emit(first, { type: "completed", subagent_id: "child", final_answer: "Wrong answer" });
     await tick();
     check(!result(), "child terminal event appeared as a run result");
+    const sendsBeforeEvidence = requests.length;
+    const fetchesBeforeEvidence = fetches;
+    emit(first, { type: "model_attempt", step: 1, attempt: 1, phase: "initial",
+      outcome: "failed", usage_status: "not_dispatched", input_tokens: null, output_tokens: null });
+    emit(first, { type: "model_attempt", step: 1, attempt: 2, phase: "pre_dispatch_retry",
+      outcome: "response_received", usage_status: "reported", input_tokens: 12, output_tokens: 0 });
+    emit(first, { type: "model_attempt", step: 2, attempt: 1, phase: "initial",
+      outcome: "failed", usage_status: "unknown", input_tokens: 42, output_tokens: 0 });
+    const attemptSteps = () => [...document.querySelectorAll("summary")].find((summary) =>
+      summary.textContent.includes("Steps (") && summary.parentElement.textContent.includes("Harness model call"))?.parentElement;
+    await waitFor(attemptSteps, "attempt evidence did not reach Steps");
+    const steps = attemptSteps();
+    steps.open = true;
+    check(steps.textContent.includes("Harness model call 1 · not sent to runtime"), "known unsent attempt mislabeled");
+    check(steps.textContent.includes("Harness model call 2 · connection retry · reported: 12 input, 0 output tokens"), "reported usage not labeled");
+    check(steps.textContent.includes("Harness model call 1 · usage unknown") && !steps.textContent.includes("42 input"), "unknown usage rendered as measured");
+    check(requests.length === sendsBeforeEvidence && fetches === fetchesBeforeEvidence, "displaying attempt evidence made a request");
     const answer = "  I updated the example file.\n  <" + "script>this is text</" + "script>  ";
     const evidenceFetches = fetches, evidenceWrites = writes;
     emit(first, { type: "completed", final_answer: answer });
