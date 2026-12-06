@@ -229,6 +229,7 @@ export function App() {
   const conversationControl = useRef<HTMLSelectElement>(null);
   const requestedScopeFocus = useRef<"workspace" | "conversation" | null>(null);
   const restoreScopeAfterSidebar = useRef(false);
+  const scopeOpenedSidebar = useRef(false);
   const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
 
   useLayoutEffect(() => {
@@ -257,6 +258,7 @@ export function App() {
   function revealScopeTarget(target: "workspace" | "conversation") {
     if (scopeDisclosure.current) scopeDisclosure.current.open = false;
     restoreScopeAfterSidebar.current = true;
+    scopeOpenedSidebar.current = !showLeftSidebar;
     if (showLeftSidebar && (target === "conversation" || tab === "workspace")) {
       focusScopeTarget(target);
       return;
@@ -266,12 +268,15 @@ export function App() {
     setShowLeftSidebar(true);
   }
 
+  function restoreScopeFocus() {
+    restoreScopeAfterSidebar.current = false;
+    scopeOpenedSidebar.current = false;
+    scopeDisclosure.current?.querySelector("summary")?.focus({ preventScroll: true });
+  }
+
   function closeLeftSidebar() {
     setShowLeftSidebar(false);
-    if (restoreScopeAfterSidebar.current) {
-      restoreScopeAfterSidebar.current = false;
-      scopeDisclosure.current?.querySelector("summary")?.focus();
-    }
+    if (restoreScopeAfterSidebar.current) restoreScopeFocus();
   }
 
   useLayoutEffect(() => {
@@ -987,6 +992,7 @@ export function App() {
   return (
     <div
       className="workbench-shell"
+      data-scope-sidebar={showLeftSidebar ? "open" : "closed"}
       data-theme={isLight ? "light" : "dark"}
       style={{
         fontFamily: "system-ui, -apple-system, sans-serif",
@@ -1008,12 +1014,24 @@ export function App() {
           --details-muted: #cbd5e1;
           --details-border: #475569;
           --details-surface: #18181b;
+          --scope-badge-surface: #2a2d36;
+          --scope-action-text: #f1f5f9;
+          --scope-action-surface: #303849;
+          --scope-action-hover: #3c485e;
+          --scope-action-border: #697a98;
+          --scope-focus: #93c5fd;
         }
         [data-theme="light"] .workbench-composer {
           --details-text: #0f172a;
           --details-muted: #475569;
           --details-border: #cbd5e1;
           --details-surface: #ffffff;
+          --scope-badge-surface: #f1f5f9;
+          --scope-action-text: #182a45;
+          --scope-action-surface: #e8eff8;
+          --scope-action-hover: #d7e4f3;
+          --scope-action-border: #7288a7;
+          --scope-focus: #1d4ed8;
         }
         .workbench-header-summary { min-width: 0; flex-wrap: wrap; }
         .workbench-capabilities > summary {
@@ -1044,39 +1062,108 @@ export function App() {
           cursor: pointer;
           font-size: 12px;
         }
+        .run-scope { position: relative; margin-block-end: 8px; }
         .run-scope-summary {
           display: flex;
           align-items: center;
-          gap: 8px;
-          min-width: 0;
-          padding: 6px 8px;
+          gap: 6px;
+          box-sizing: border-box;
+          inline-size: fit-content;
+          max-inline-size: 100%;
+          min-block-size: 28px;
+          min-inline-size: 0;
+          padding: 3px 7px;
           border: 1px solid var(--details-border);
           border-radius: 8px;
           list-style: none;
         }
+        [data-scope-sidebar="closed"] .run-scope-summary { inline-size: 100%; }
+        [data-scope-sidebar="open"] .run-scope-intent { display: none; }
         .run-scope-summary::-webkit-details-marker { display: none; }
         .run-scope-summary::after { content: ""; width: 6px; height: 6px; border-right: 1px solid; border-bottom: 1px solid; flex: none; transform: rotate(45deg); margin: 0 2px 3px 1px; }
         .run-scope[open] > summary::after { transform: rotate(225deg); margin: 3px 2px 0 1px; }
-        .run-scope-intent { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; white-space: nowrap; }
-        .run-scope-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-        .run-scope-mode { flex: none; color: var(--details-muted); white-space: nowrap; font-size: 11px; }
+        .run-scope-summary-content {
+          display: flex;
+          align-items: center;
+          flex: 1 1 auto;
+          flex-wrap: wrap;
+          gap: 4px 8px;
+          min-inline-size: 0;
+        }
+        .run-scope-intent {
+          min-inline-size: 0;
+          max-inline-size: 100%;
+          overflow-wrap: anywhere;
+          line-height: 1.35;
+        }
+        .run-scope-indicators { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-inline-size: 0; max-inline-size: 100%; }
+        .run-scope-indicators > span {
+          min-inline-size: 0;
+          overflow-wrap: anywhere;
+          padding: 2px 5px;
+          border-radius: 4px;
+          background-color: var(--scope-badge-surface);
+          color: var(--details-text);
+          font-size: .92em;
+          line-height: 1.25;
+        }
         .run-scope-panel, .run-details-panel { color: var(--details-text); background: var(--details-surface); border: 1px solid var(--details-border); border-radius: 8px; padding: 10px; box-sizing: border-box; overflow: auto; }
         .run-scope:not([open]) > .run-scope-panel, .run-details-control:not([open]) > .run-details-panel { display: none; }
-        .run-scope-panel { margin-top: 4px; max-height: min(33vh, 220px); }
+        .run-scope-panel {
+          position: absolute;
+          inset-inline-start: 0;
+          bottom: calc(100% + 6px);
+          z-index: 24;
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          inline-size: max-content;
+          max-inline-size: 100%;
+          max-block-size: min(33vh, 220px);
+          padding: 6px;
+          box-shadow: 0 8px 24px rgba(0,0,0,.22);
+        }
+        /* Do not place the scope actions over a pending approval. */
+        .run-scope[data-approval-required="true"] .run-scope-panel {
+          position: static;
+          margin-block-start: 4px;
+          box-shadow: none;
+        }
+        .workbench-composer .run-scope-panel .run-scope-action {
+          appearance: none;
+          min-inline-size: 0;
+          max-inline-size: 100%;
+          min-block-size: 34px;
+          padding: 5px 9px;
+          border: 1px solid var(--scope-action-border) !important;
+          border-radius: 6px;
+          background-color: var(--scope-action-surface) !important;
+          color: var(--scope-action-text) !important;
+          backdrop-filter: none;
+          cursor: pointer;
+          font: inherit;
+          font-size: .875em;
+          font-weight: 600;
+          text-align: start;
+          overflow-wrap: anywhere;
+        }
+        .workbench-composer .run-scope-panel .run-scope-action:hover {
+          background-color: var(--scope-action-hover) !important;
+        }
+        .run-scope-summary:focus-visible, .run-scope-action:focus-visible {
+          outline: 2px solid var(--scope-focus);
+          outline-offset: 2px;
+        }
+        @media (forced-colors: active) {
+          .run-scope-summary:focus-visible, .run-scope-action:focus-visible { outline-color: Highlight; }
+        }
         .run-details-control > summary { border: 1px solid var(--details-border); border-radius: 8px; padding: 5px 7px; white-space: nowrap; }
         .run-details-panel { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(100%, 350px); max-height: min(40vh, 300px); z-index: 25; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
         .run-detail-list { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
         .run-detail-list dt { font-weight: 600; }
         .run-detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--details-muted); }
         @media (max-width: 700px) {
-          .run-scope-label { display: none; }
-          .run-scope-summary { gap: 5px; }
-          .run-scope-intent { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
-          .run-scope-name { overflow: visible; text-overflow: clip; }
-          .run-scope-divider::before { content: "\\00a0"; }
-          .run-scope-divider::after { content: " "; }
-          .run-scope-mode { font-size: 10px; }
-          .run-scope-mode .run-scope-label { display: inline; }
+          .run-scope-summary { gap: 4px; }
           .run-model-actions { column-gap: 6px !important; }
           .run-model-actions > select { max-width: min(42vw, 146px) !important; padding-inline: 4px !important; font-size: 11px !important; }
           .run-details-control > summary { font-size: 11px; }
@@ -1136,7 +1223,16 @@ export function App() {
         }
       `}</style>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
-      {showLeftSidebar && <aside className="workbench-drawer workbench-drawer--left" style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
+      {showLeftSidebar && <aside
+        className="workbench-drawer workbench-drawer--left"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || !restoreScopeAfterSidebar.current) return;
+          event.preventDefault();
+          if (scopeOpenedSidebar.current) closeLeftSidebar();
+          else restoreScopeFocus();
+        }}
+        style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
+      >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
@@ -1756,31 +1852,31 @@ export function App() {
           onSubmit={submitComposer}
           style={{ position: "relative", maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
         >
-          <details className="run-scope" ref={scopeDisclosure} onKeyDown={closeDisclosureOnEscape} style={{ marginBottom: 8 }}>
+          <details
+            className="run-scope"
+            data-approval-required={pendingApproval ? "true" : "false"}
+            ref={scopeDisclosure}
+            onKeyDown={closeDisclosureOnEscape}
+          >
             <summary
               className="run-scope-summary"
-              aria-label={`Run scope: ${workspaceName}, conversation ${conversationName}, configured target ${configuredTarget}, approval mode ${approvalMode}`}
+              aria-label={`Run scope: workspace ${workspaceName}, conversation ${conversationName}, configured execution target ${configuredTarget} (not model location), approval mode ${approvalMode}`}
             >
-              <span className="run-scope-intent" aria-hidden="true">
-                <span className="run-scope-name"><strong className="run-scope-label">Workspace: </strong>{workspaceName}</span>
-                <span className="run-scope-divider">·</span>
-                <span className="run-scope-name"><strong className="run-scope-label">Conversation: </strong>{conversationName}</span>
-                <span className="run-scope-divider">·</span>
-                <span><strong className="run-scope-label">Target: </strong>{configuredTarget}</span>
+              <span className="run-scope-summary-content" aria-hidden="true">
+                <span className="run-scope-intent">
+                  <span className="run-scope-name">{workspaceName}</span>
+                  {"\u00a0· "}
+                  <span className="run-scope-name">{conversationName}</span>
+                </span>
+                <span className="run-scope-indicators">
+                  <span className="run-scope-target" title="Configured execution target, not the model’s location">Execution: {configuredTarget}</span>
+                  <span className="run-scope-mode">Approval: {approvalMode}</span>
+                </span>
               </span>
-              <span className="run-scope-mode" aria-hidden="true"><span className="run-scope-label">Approval: </span>{approvalMode}</span>
             </summary>
-            <div className="run-scope-panel" role="group" aria-label="Run scope">
-              <dl className="run-detail-list">
-                <dt>Workspace:</dt>{" "}<dd>{workspaceName}</dd>
-                <dt>Conversation:</dt>{" "}<dd>{activeSessionId ? conversationName : "One-off run"}</dd>
-                <dt>Configured target:</dt>{" "}<dd>{configuredTarget}</dd>
-                <dt>Approval mode:</dt>{" "}<dd>{approvalMode}</dd>
-              </dl>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-                <button type="button" onClick={() => revealScopeTarget("workspace")}>Change workspace</button>
-                <button type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
-              </div>
+            <div className="run-scope-panel" role="group" aria-label="Change run scope">
+              <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("workspace")}>Change workspace</button>
+              <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
             </div>
           </details>
           <textarea
