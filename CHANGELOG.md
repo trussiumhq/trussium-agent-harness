@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.30.6 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Validate runtime usage telemetry before rendering
+  ([#117](https://github.com/trussiumhq/trussium-agent-harness/pull/117),
+  [`501ca47`](https://github.com/trussiumhq/trussium-agent-harness/commit/501ca47e5614e7771d67df0f16015d0549f9af2d))
+
+
 ## v0.30.5 (2026-12-06)
 
 ### Bug Fixes
