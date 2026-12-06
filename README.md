@@ -30,14 +30,25 @@ uv run trussium-agent ui --host 127.0.0.1 --port 8787
 
 Open `http://127.0.0.1:8787` to create persistent conversation sessions (`GET/POST /api/sessions`, `PATCH /api/sessions/{id}`, `GET /api/sessions/{id}/export`) and projects linked to local folders or
 Kubernetes targets, delegate concurrent subtasks (`delegate_subagent` with optional `max_steps`, `allowed_tools`, and `POST /api/runs/{run_id}/subagents/{subagent_id}/cancel`) with live per-subagent model cards, configure `TRUSSIUM_URL`, `MCP_SANDBOX_URL`, `coding_model`,
-`vision_model`, `fallback_model` (including `auto` role-based routing + automatic
-fallback on provider errors or invalid tool output, plus Workspace/Settings
-model dropdowns), `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
+`vision_model`, `fallback_model` (with `auto` role-based routing and
+Workspace/Settings model dropdowns), `SCREENSHOT_MAX_DIM`, approve/deny side-effecting tools live,
 monitor token and cost usage via the **Utilization Pill**, track conversation capacity with the **Context Window Meter**, switch appearance seamlessly with **OS Light/Dark Theme** support, and use the interactive **Internal Browser** panel (click-on-viewport, typing,
 Back/Forward, **Live: On/Off** WebSocket CDP screencast stream, and **Take
 Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`, with
 per-agent model attribution (`Coding Agent`, `Vision Agent`, `Browser Agent`)
 and automatic model discovery (`GET /api/models`).
+
+On the legacy runtime endpoint, the Harness makes one original model request
+per logical model call. It may retry the same model once, after the original
+one-second backoff, when the SDK confirms a connection or pool timeout before
+dispatch. It does not retry an ambiguous timeout or sweep the discovered model
+list. Catalog names do not establish tool
+or media compatibility, so the configured fallback is not dispatched after a
+failure (it can still be the initial default when Auto has no discovered
+candidate). One unusable reply may receive a deliberate same-model format
+correction when there is room in both the call and step budgets. Failed or
+unconfirmed calls do not get guessed usage; runtime/provider-internal attempts
+are outside the Harness limit and may be unknown.
 
 ### Native Desktop App (Tauri v2: `.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`)
 
