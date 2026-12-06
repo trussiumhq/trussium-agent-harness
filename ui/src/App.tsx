@@ -2,6 +2,7 @@ import { modelAttemptLabel } from "./modelAttempt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
+import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 import {
   decodeRunStepSnapshot,
@@ -175,7 +176,7 @@ const inputStyle: React.CSSProperties = {
   fontSize: 13,
 };
 
-export function App() {
+export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [tab, setTab] = useState<Tab>("workspace");
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
@@ -1165,6 +1166,61 @@ export function App() {
           box-sizing: border-box;
           background-color: var(--browser-header-surface);
         }
+        .ui-build-info {
+          --build-text: #e2e8f0;
+          --build-muted: #cbd5e1;
+          --build-surface: #1e293b;
+          --build-hover: #334155;
+          --build-border: #64748b;
+          --build-focus: #93c5fd;
+          display: grid;
+          justify-items: start;
+          gap: 6px;
+          min-width: 0;
+          padding: 10px;
+          border: 1px solid var(--build-border);
+          border-radius: 8px;
+          color: var(--build-text);
+          font-size: 0.75rem;
+        }
+        [data-theme="light"] .ui-build-info {
+          --build-text: #0f172a;
+          --build-muted: #475569;
+          --build-surface: #e8eff8;
+          --build-hover: #d7e4f3;
+          --build-border: #64748b;
+          --build-focus: #1d4ed8;
+        }
+        .ui-build-info-label { font-weight: 650; }
+        .ui-build-info-value {
+          box-sizing: border-box;
+          width: 100%;
+          min-width: 0;
+          padding: 4px;
+          border: 1px solid var(--build-border);
+          border-radius: 4px;
+          background: var(--build-surface);
+          color: var(--build-text);
+          font: 0.75rem ui-monospace, monospace;
+          user-select: text;
+        }
+        .ui-build-info-status { color: var(--build-muted); }
+        .ui-build-info button {
+          max-width: 100%;
+          min-height: 28px;
+          padding: 4px 8px;
+          border: 1px solid var(--build-border);
+          border-radius: 6px;
+          background: var(--build-surface);
+          color: var(--build-text);
+          font: inherit;
+          cursor: pointer;
+        }
+        .ui-build-info button:hover { background: var(--build-hover); }
+        .ui-build-info :is(button, input):focus-visible { outline: 2px solid var(--build-focus); outline-offset: 2px; }
+        @media (forced-colors: active) {
+          .ui-build-info :is(button, input):focus-visible { outline-color: Highlight; }
+        }
         .workbench-browser-header strong { overflow-wrap: anywhere; }
         .workbench-browser-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
         .workbench-capabilities > summary {
@@ -1554,6 +1610,7 @@ export function App() {
           </div>
         )}
 
+        {tab === "settings" && <UiBuildInfo build={uiBuild} />}
         {tab === "settings" && settings && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <label style={{ fontSize: 11 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
