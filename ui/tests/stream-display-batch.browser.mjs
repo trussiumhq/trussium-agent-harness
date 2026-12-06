@@ -16,8 +16,15 @@ const chrome = process.env.CHROME_BIN || "chromium";
 function installFixture() {
   const streams = [];
   const sessions = [{ id: "A", title: "MOCK A" }, { id: "B", title: "MOCK B" }];
-  const cachedB = [{ type: "tool_executed", step: 9, tool: "saved-B" }];
+  const cachedB = { v: 1, sessionId: "B", runId: "prior-B", truncated: false, events: [{ type: "approval_required", step: 9 }] };
   localStorage.setItem("trussium_steps_B", JSON.stringify(cachedB));
+  const assistant = (id, session_id, run_id, content) => ({ id, session_id, run_id, role: "assistant", content, created_at: "" });
+  const aPrevious = assistant(1, "A", "prior-A", "Previous answer in A");
+  const aCurrent = assistant(2, "A", "mock-0", "Synthetic done");
+  const aUnrelated = assistant(3, "A", "other-A", "Unrelated newer answer in A");
+  const bCurrent = assistant(4, "B", "prior-B", "Cached answer in B");
+  const bUnrelated = assistant(5, "B", "other-B", "Unrelated newer answer in B");
+  let firstFinished = false;
   const frames = new Map(), timers = new Map();
   let seq = 0;
   window.requestAnimationFrame = (callback) => { frames.set(++seq, callback); return seq; };
@@ -40,6 +47,8 @@ function installFixture() {
     if (url === "/api/settings") return Promise.resolve(Response.json(settings));
     if (url === "/api/models") return Promise.resolve(Response.json({ models: [] }));
     if (url === "/api/sessions") return Promise.resolve(Response.json(sessions));
+    if (url === "/api/sessions/A/messages") return Promise.resolve(Response.json(firstFinished ? [aPrevious, aCurrent, aUnrelated] : [aPrevious]));
+    if (url === "/api/sessions/B/messages") return Promise.resolve(Response.json([bCurrent, bUnrelated]));
     return Promise.resolve(Response.json([]));
   };
   window.EventSource = class extends EventTarget {
@@ -58,9 +67,16 @@ function installFixture() {
   }
   const cache = (session) => JSON.parse(localStorage.getItem(`trussium_steps_${session}`));
   const selector = () => document.querySelector('select[aria-label="Session"]');
+  const selectSession = (session) => {
+    selector().value = session;
+    selector().dispatchEvent(new Event("change", { bubbles: true }));
+  };
   const emit = (source, event) => source.onmessage({ data: JSON.stringify(event) });
   const step = (source, number) => emit(source, { type: "tool_executed", step: number, tool: "MOCK A action" });
-  const cachedSteps = (session) => JSON.stringify(cache(session)?.map((event) => event.step));
+  const cachedSteps = (session) => JSON.stringify(cache(session)?.events.map((event) => event.step));
+  const bubble = (answer) => Array.from(document.querySelectorAll("div")).find((element) =>
+    Array.from(element.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent === answer));
+  const summary = (answer) => bubble(answer)?.querySelector("details > summary");
   async function start() {
     const before = streams.length;
     const input = document.querySelector('form[aria-label="Run composer"] textarea');
@@ -73,30 +89,58 @@ function installFixture() {
   }
 
   async function test() {
-    await waitFor(() => selector()?.value === "A", "fixture session A missing");
+    await waitFor(() => selector()?.value === "A" && bubble(aPrevious.content), "fixture session A missing");
     const first = await start();
+    await waitFor(() => document.body.textContent.includes("Steps (0) · Running") && !summary(aPrevious.content),
+      "live run without its own assistant did not get standalone Steps");
     step(first, 1);
     emit(first, { type: "approval_required", step: 2, tool: "mock read-only input" });
     await waitFor(() => document.body.textContent.includes("APPROVAL REQUIRED"), "approval UI waited for the display frame");
     check(cache("A") === null && frames.size === 1 && timers.size === 1, "events did not wait for one shared display batch");
-    emit(first, { type: "completed", step: 3, final_answer: "Synthetic done" });
+    firstFinished = true;
+    emit(first, { type: "completed", step: 3, final_answer: aCurrent.content });
     first.dispatchEvent(new Event("done"));
     await waitFor(() => document.body.textContent.includes("Status: Completed"), "terminal state missing");
     check(cachedSteps("A") === "[1,2,3]" && first.closes === 1 && frames.size === 0 && timers.size === 0, "done lost or duplicated a tail event, or left a pending callback");
+    check(cache("A").v === 1 && cache("A").sessionId === "A" && cache("A").runId === "mock-0",
+      "first batch did not retain its accepted run/session ownership");
+    const raw = localStorage.getItem("trussium_steps_A");
+    check(!raw.includes("MOCK A action") && !raw.includes("mock read-only input") && !raw.includes(aCurrent.content),
+      "persistent summary included live-only event text");
+    await waitFor(() => summary(aCurrent.content)?.textContent.includes("Steps (3)"), "live run did not attach to its matching assistant");
+    check(!summary(aPrevious.content) && !summary(aUnrelated.content), "live steps attached to an unrelated answer");
     step(first, 999);
     check(cachedSteps("A") === "[1,2,3]", "closed stream accepted a late event");
 
     const second = await start();
     step(second, 1);
-    selector().value = "B";
-    selector().dispatchEvent(new Event("change", { bubbles: true }));
-    await waitFor(() => document.body.textContent.includes("saved-B"), "current session did not restore its own steps");
+    selectSession("B");
+    await waitFor(() => summary(bCurrent.content)?.textContent.includes("Steps (1)") && bubble(bUnrelated.content),
+      "current session did not restore the exact matching cached steps");
+    check(!summary(bUnrelated.content), "cached steps attached to the newest but unrelated answer");
+    check(summary(bCurrent.content).parentElement.textContent.includes("step 9"), "cached step label was lost");
+    check(!document.body.textContent.includes("APPROVAL REQUIRED"), "hydrated display invoked approval UI");
     check(!document.body.textContent.includes("MOCK A action"), "originating session's active events leaked into the selected session");
     check(JSON.stringify(cache("B")) === JSON.stringify(cachedB), "switching sessions rewrote the selected session cache");
+    check(frames.size === 1 && timers.size === 1 && cache("A").runId === "mock-0",
+      "changing session unexpectedly published the pending frame");
+    selectSession("A");
+    await waitFor(() => selector()?.value === "A" && bubble(aUnrelated.content)
+      && document.body.textContent.includes("Steps (0) · Running"), "returning to A lost the live accepted run");
+    check(frames.size === 1 && timers.size === 1 && cache("A").runId === "mock-0",
+      "round trip did not preserve the pending Steps frame");
+    frames.values().next().value();
+    await waitFor(() => document.body.textContent.includes("Steps (1) · Running"), "pending frame did not publish to A on return");
+    check(cachedSteps("A") === "[1]" && cache("A").runId === "mock-1" && !summary(aUnrelated.content)
+      && frames.size === 0 && timers.size === 0, "returned Steps frame did not retain its accepted run and session");
 
-    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
-    check(cachedSteps("A") === "[1]" && second.closes === 0, "cacheable pagehide did not persist without closing");
     step(second, 2);
+    selectSession("B");
+    await waitFor(() => summary(bCurrent.content)?.textContent.includes("Steps (1)"), "second switch did not restore B");
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    check(cachedSteps("A") === "[1,2]" && cache("A").runId === "mock-1" && second.closes === 0,
+      "cacheable pagehide did not preserve the originating run without closing");
+    step(second, 3);
     if (typeof window.__trussiumProbeUnmount === "function") {
       window.__trussiumProbeUnmount();
       await settle();
@@ -104,11 +148,11 @@ function installFixture() {
     } else {
       window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
     }
-    check(cachedSteps("A") === "[1,2]" && second.closes === 1 && frames.size === 0 && timers.size === 0, "page departure did not drain its own tail and clean up");
+    check(cachedSteps("A") === "[1,2,3]" && second.closes === 1 && frames.size === 0 && timers.size === 0, "page departure did not drain its own tail and clean up");
     check(JSON.stringify(cache("B")) === JSON.stringify(cachedB), "background run wrote under the wrong session");
     window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
-    step(second, 3);
-    check(cachedSteps("A") === "[1,2]" && second.closes === 1, "duplicate cleanup or late event changed the cache");
+    step(second, 4);
+    check(cachedSteps("A") === "[1,2,3]" && second.closes === 1, "duplicate cleanup or late event changed the cache");
   }
   window.addEventListener("load", () => void test().then(
     () => { document.documentElement.dataset.streamBatchTest = "passed"; },
