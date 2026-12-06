@@ -152,6 +152,7 @@ export function App() {
   const mounted = useRef(true);
   const disposeRunStream = useRef<(() => void) | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  const [stepHistoryGap, setStepHistoryGap] = useState<{ runId: string; scope: string } | null>(null);
   const [oneOffResult, setOneOffResult] = useState<{
     runId: string;
     scope: string;
@@ -634,6 +635,7 @@ export function App() {
     setIsPaused(false);
     setRunStatus("Running...");
     setRunId(acceptedRunId);
+    setStepHistoryGap(null);
     setOneOffResult(activeSessionId ? null : { runId: acceptedRunId, scope, outcome: null });
 
     const es = new EventSource(`${API_BASE}/api/runs/${encodeURIComponent(acceptedRunId)}/events`);
@@ -691,7 +693,10 @@ export function App() {
     window.addEventListener("pagehide", handlePageHide);
     es.onopen = () => { if (streamOpen) setSubmissionMessage(null); };
     es.onerror = () => {
-      if (streamOpen) setSubmissionMessage("Run updates disconnected. The run may still be active.");
+      if (!streamOpen) return;
+      setSubmissionMessage("Run updates disconnected. The run may still be active.");
+      // A connection can reopen without recovering steps published during the gap.
+      setStepHistoryGap((current) => current?.runId === acceptedRunId ? current : { runId: acceptedRunId, scope });
     };
     es.onmessage = (msg) => {
       if (!streamOpen) return;
@@ -1583,6 +1588,12 @@ export function App() {
 
           {!activeSessionId && oneOffResult?.scope === composerScope && oneOffResult.outcome && (
             <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
+          )}
+
+          {stepHistoryGap?.runId === runId && stepHistoryGap.scope === composerScope && (
+            <p role="note" style={{ maxWidth: 960, width: "100%", margin: "0 auto 8px", padding: "0 24px", boxSizing: "border-box", fontSize: 12, color: isLight ? "#475569" : "#cbd5e1" }}>
+              Some steps may be missing because run updates were interrupted.
+            </p>
           )}
 
           {showEmptyWorkbench ? (
