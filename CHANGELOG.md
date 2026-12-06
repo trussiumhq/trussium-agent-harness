@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.28.1 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Retain a note when run steps may be incomplete
+  ([#99](https://github.com/trussiumhq/trussium-agent-harness/pull/99),
+  [`4ff4f9c`](https://github.com/trussiumhq/trussium-agent-harness/commit/4ff4f9c9669bdff71ef4b3eb7458e505321e2698))
+
+
 ## v0.28.0 (2026-12-06)
 
 ### Features
