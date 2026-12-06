@@ -211,8 +211,7 @@ export function App() {
     () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
-  const browserLauncher = useRef<HTMLButtonElement>(null);
-  const browserDismiss = useRef<HTMLButtonElement>(null);
+  const browserToggle = useRef<HTMLButtonElement>(null);
   const moveBrowserFocus = useRef(false);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
@@ -282,12 +281,18 @@ export function App() {
   useLayoutEffect(() => {
     if (!moveBrowserFocus.current) return;
     moveBrowserFocus.current = false;
-    (showRightBrowser ? browserDismiss.current : browserLauncher.current)?.focus({ preventScroll: true });
+    browserToggle.current?.focus({ preventScroll: true });
   }, [showRightBrowser]);
 
   function transitionBrowserPanel(open: boolean) {
     moveBrowserFocus.current = true;
     setShowRightBrowser(open);
+  }
+
+  function handleBrowserEscape(event: React.KeyboardEvent) {
+    if (!showRightBrowser || event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    transitionBrowserPanel(false);
   }
 
   function updateGoal(text: string) {
@@ -993,6 +998,7 @@ export function App() {
     <div
       className="workbench-shell"
       data-scope-sidebar={showLeftSidebar ? "open" : "closed"}
+      data-browser-open={showRightBrowser ? "true" : "false"}
       data-theme={isLight ? "light" : "dark"}
       style={{
         fontFamily: "system-ui, -apple-system, sans-serif",
@@ -1033,7 +1039,91 @@ export function App() {
           --scope-action-border: #7288a7;
           --scope-focus: #1d4ed8;
         }
-        .workbench-header-summary { min-width: 0; flex-wrap: wrap; }
+        .workbench-shell {
+          position: relative;
+          --browser-toggle-size: 40px;
+          --browser-toggle-inset: 12px;
+          --browser-toggle-space: calc(var(--browser-toggle-size) + 6px);
+          --browser-header-height: calc(var(--browser-toggle-size) + var(--browser-toggle-inset) * 2);
+          --browser-header-surface: #111113;
+          --browser-toggle-text: #e2e8f0;
+          --browser-toggle-bg: #252c38;
+          --browser-toggle-active: #344560;
+          --browser-toggle-border: #64748b;
+          --browser-toggle-focus: #93c5fd;
+        }
+        .workbench-shell[data-theme="light"] {
+          --browser-header-surface: #f1f5f9;
+          --browser-toggle-text: #172943;
+          --browser-toggle-bg: #e8eff8;
+          --browser-toggle-active: #d6e4f5;
+          --browser-toggle-border: #7288a7;
+          --browser-toggle-focus: #1d4ed8;
+        }
+        .workbench-header {
+          padding: 12px 0 10px;
+          box-sizing: border-box;
+          flex-wrap: wrap;
+        }
+        .workbench-shell[data-browser-open="false"] .workbench-header {
+          padding-inline-end: var(--browser-toggle-space);
+          min-block-size: var(--browser-header-height);
+        }
+        .workbench-header-summary, .workbench-header-agents {
+          min-inline-size: 0;
+          max-inline-size: 100%;
+          flex-wrap: wrap;
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .workbench-header-agents { display: flex; align-items: center; gap: 6px; }
+        .workbench-shell[data-theme] button.workbench-browser-toggle {
+          position: absolute;
+          inset-block-start: var(--browser-toggle-inset);
+          inset-inline-end: var(--browser-toggle-inset);
+          z-index: 45;
+          display: grid;
+          place-items: center;
+          box-sizing: border-box;
+          inline-size: var(--browser-toggle-size);
+          block-size: var(--browser-toggle-size);
+          padding: 0;
+          border-radius: 8px;
+          border: 1px solid var(--browser-toggle-border) !important;
+          background-color: var(--browser-toggle-bg) !important;
+          color: var(--browser-toggle-text) !important;
+          cursor: pointer;
+          backdrop-filter: none;
+        }
+        .workbench-shell[data-theme] button.workbench-browser-toggle:hover,
+        .workbench-shell[data-theme] button.workbench-browser-toggle[aria-expanded="true"] {
+          background-color: var(--browser-toggle-active) !important;
+        }
+        .workbench-browser-toggle:focus-visible {
+          outline: 2px solid var(--browser-toggle-focus);
+          outline-offset: 2px;
+        }
+        @media (forced-colors: active) {
+          .workbench-browser-toggle:focus-visible { outline-color: Highlight; }
+        }
+        /* Keep a header underneath the fixed corner control when this pane scrolls. */
+        .workbench-browser-header {
+          position: sticky;
+          inset-block-start: 0;
+          z-index: 1;
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          align-items: center;
+          gap: 6px;
+          min-block-size: var(--browser-header-height);
+          padding: 8px var(--browser-toggle-space) 8px 0;
+          margin-block-end: 8px;
+          box-sizing: border-box;
+          background-color: var(--browser-header-surface);
+        }
+        .workbench-browser-header strong { overflow-wrap: anywhere; }
+        .workbench-browser-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
         .workbench-capabilities > summary {
           cursor: pointer;
           border: 1px solid;
@@ -1168,7 +1258,6 @@ export function App() {
           .run-model-actions > select { max-width: min(42vw, 146px) !important; padding-inline: 4px !important; font-size: 11px !important; }
           .run-details-control > summary { font-size: 11px; }
           .workbench-shell {
-            position: relative;
             height: 100dvh !important;
             grid-template-columns: minmax(0, 1fr) !important;
           }
@@ -1547,7 +1636,7 @@ export function App() {
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
-          <div className="workbench-header" style={{ position: "sticky", top: -12, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "12px 0 10px 0", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12, whiteSpace: "nowrap" }}>
+          <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
             <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
@@ -1615,7 +1704,7 @@ export function App() {
               </div>
               <CapabilityCatalog isLight={isLight} />
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
+            <div className="workbench-header-agents">
               {Object.values(subagents).map((sub) => (
                   <span
                     key={sub.id}
@@ -1659,22 +1748,6 @@ export function App() {
                     )}
                   </span>
                 ))}
-              {!showRightBrowser && (
-                <button
-                  type="button"
-                  ref={browserLauncher}
-                  aria-label="Open browser panel"
-                  aria-expanded={false}
-                  title="Expand right browser"
-                  onClick={() => transitionBrowserPanel(true)}
-                  style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
-                >
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-                    <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
-                  </svg>
-                </button>
-              )}
             </div>
           </div>
 
@@ -1992,20 +2065,35 @@ export function App() {
         </form>
       </main>
 
+      {/* The same control occupies the reserved top-right slot in both layouts. */}
+      <button
+        type="button"
+        className="workbench-browser-toggle"
+        ref={browserToggle}
+        aria-label={showRightBrowser ? "Close browser panel" : "Open browser panel"}
+        aria-expanded={showRightBrowser}
+        aria-controls={showRightBrowser ? "workbench-browser-panel" : undefined}
+        title={showRightBrowser ? "Close browser panel" : "Open browser panel"}
+        onClick={() => transitionBrowserPanel(!showRightBrowser)}
+        onKeyDown={handleBrowserEscape}
+      >
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+          <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
+        </svg>
+      </button>
+
       {/* RIGHT PANE: Internal Browser */}
       {showRightBrowser && <aside
+        id="workbench-browser-panel"
         className="workbench-drawer workbench-drawer--right"
         aria-label="Internal browser"
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.defaultPrevented) return;
-          event.preventDefault();
-          transitionBrowserPanel(false);
-        }}
-        style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
+        onKeyDown={handleBrowserEscape}
+        style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "0 12px 12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
+        <div className="workbench-browser-header">
           <strong>Internal Browser</strong>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div className="workbench-browser-actions">
             {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
               <button
                 onClick={() => void toggleTakeover()}
@@ -2039,19 +2127,6 @@ export function App() {
             </button>
             <button onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })} style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
               Refresh
-            </button>
-            <button
-              type="button"
-              ref={browserDismiss}
-              aria-label="Close browser panel"
-              title="Minimize right browser"
-              onClick={() => transitionBrowserPanel(false)}
-              style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-                <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
-              </svg>
             </button>
           </div>
         </div>

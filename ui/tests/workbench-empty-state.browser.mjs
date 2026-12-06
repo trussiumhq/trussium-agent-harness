@@ -1,7 +1,7 @@
 // Run against a disposable Vite build:
 // node ui/node_modules/vite/bin/vite.js build ui --outDir /tmp/trussium-workbench-build
 // CHROME_BIN="/path/to/Chrome" node ui/tests/workbench-empty-state.browser.mjs /tmp/trussium-workbench-build
-// Set SCOPE_FIXTURE=compact, contrast, or narrow-default for a focused check.
+// Set SCOPE_FIXTURE=compact, contrast, narrow-default, or browser-toggle for a focused check.
 // Optional screenshots: SCREENSHOT_PATH, BROWSER_FOCUS_SCREENSHOT_PATH, NARROW_SCOPE_SCREENSHOT_PATH, CAPABILITY_SCREENSHOT_PATH, SCOPE_CAPTURE_PATH.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -18,6 +18,7 @@ const chrome = process.env.CHROME_BIN || "chromium";
 function installFixture() {
   const fixture = new URLSearchParams(location.search);
   const longScope = fixture.has("long-scope");
+  const browserFocus = fixture.has("browser-focus");
   const lightScope = fixture.has("scope-light");
   if (lightScope) {
     const matchMedia = window.matchMedia.bind(window);
@@ -27,17 +28,23 @@ function installFixture() {
       return media;
     };
   }
-  const named = fixture.has("named") || longScope;
-  const workspace = longScope ? "Mock Product Quality Shared Library East" : "MOCK preview workspace";
+  const named = fixture.has("named") || longScope || browserFocus;
+  const workspace = longScope || browserFocus ? "Mock Product Quality Shared Library East" : "MOCK preview workspace";
   const conversation = longScope ? "Mock Launch Review Stakeholder Checklist" : "Mock design review";
   const narrow = fixture.has("narrow");
-  const known = fixture.has("known");
+  const known = fixture.has("known") || browserFocus;
   const approvalMode = fixture.has("unknown") ? undefined : named ? "auto" : "prompt";
   const streams = [];
   const clipboardWrites = [];
   let clipboardRejected = false;
   let requestCount = 0;
   let postCount = 0;
+  let browserAccesses = 0;
+  if (browserFocus) {
+    window.WebSocket = class {
+      constructor() { browserAccesses++; throw new Error("Synthetic fixture blocks browser WebSocket"); }
+    };
+  }
   if (fixture.has("capabilities")) {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
       writeText: async (text) => {
@@ -49,6 +56,14 @@ function installFixture() {
   window.fetch = (url, options) => {
     requestCount++;
     if (options?.method === "POST") postCount++;
+    if (browserFocus && url.startsWith("/api/browser/")) {
+      browserAccesses++;
+      return Promise.reject(new Error("Synthetic fixture blocks access to the internal browser"));
+    }
+    if (browserFocus && url === "/api/sessions/mock-session/messages") return Promise.resolve(Response.json(
+      Array.from({ length: 24 }, (_, i) => ({ id: i + 1, session_id: "mock-session", role: i % 2 ? "assistant" : "user",
+        content: `Mock scroll record ${i + 1}. Synthetic text for exercising the header during conversation scroll.`, created_at: "" })),
+    ));
     if (url === "/api/runs" && known && options?.method === "POST") {
       return Promise.resolve(Response.json({ id: "synthetic-run" }, { status: 201 }));
     }
@@ -223,37 +238,115 @@ function installFixture() {
   }
 
   async function testBrowserFocus() {
-    const openButton = () => document.querySelector('button[title="Expand right browser"]');
+    const selector = 'button[aria-label="Open browser panel"], button[aria-label="Close browser panel"]';
+    const toggle = () => document.querySelector(selector);
     const panel = () => document.querySelector(".workbench-drawer--right");
-    const closeButton = () => panel()?.querySelector('button[title="Minimize right browser"]');
-    const failures = [];
+    const header = () => document.querySelector(".workbench-header");
+    const intersects = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const hit = (element) => {
+      const rect = bound(element);
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    };
+    const scaled = new WeakSet();
+    const scaleText = (within) => {
+      if (!fixture.has("large-text")) return;
+      const elements = [within, ...within.querySelectorAll("*")].filter((el) => !scaled.has(el));
+      const fonts = elements.map((el) => parseFloat(getComputedStyle(el).fontSize));
+      elements.forEach((el, i) => { el.style.fontSize = `${fonts[i] * 2}px`; scaled.add(el); });
+    };
     if (narrow) check(innerWidth === 390, "browser pane check was not 390px");
-    await waitFor(openButton, "browser launcher missing");
-    openButton().focus();
-    openButton().click();
-    await waitFor(closeButton, "browser panel did not open");
-    if (document.activeElement !== closeButton()) failures.push(`open left focus on ${document.activeElement.tagName}`);
-    closeButton().focus();
-    closeButton().click();
-    await waitFor(openButton, "browser panel did not close");
-    if (document.activeElement !== openButton()) failures.push(`close left focus on ${document.activeElement.tagName}`);
-    openButton().focus();
-    openButton().click();
-    await waitFor(closeButton, "browser panel did not reopen");
-    const address = panel().querySelector("input");
-    address.focus();
-    address.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await waitFor(() => toggle() && document.body.textContent.includes("Mock scroll record 24"), "synthetic workbench not ready");
     await settle();
-    if (panel()) failures.push("Escape from the address field did not close");
-    else if (document.activeElement !== openButton()) failures.push("Escape did not restore launcher focus");
-    check(postCount === 0, "browser pane navigation made a POST");
-    check(failures.length === 0, failures.join("; "));
-    if (fixture.has("capture")) {
-      openButton().click();
-      await waitFor(closeButton, "browser panel capture did not open");
-      check(document.activeElement === closeButton(), "browser panel capture did not show close focus");
-      markMock();
+    const control = toggle();
+    const reads = requestCount;
+    scaleText(header());
+    function assertCorner(open, stage) {
+      check(document.querySelectorAll(selector).length === 1 && toggle() === control, `${stage}: browser toggle was duplicated or replaced`);
+      const box = bound(control);
+      const edge = innerWidth - box.right;
+      check(box.width >= 20 && box.height >= 20 && edge >= 0 && edge <= 34 && box.top >= 0 && box.top <= 32,
+        `${stage}: browser control not top-right (${Math.round(edge)} px from right, ${Math.round(box.top)} px from top at ${innerWidth}px)`);
+      check(control.tabIndex >= 0 && control.getAttribute("aria-expanded") === String(open)
+        && control.getAttribute("aria-label") === `${open ? "Close" : "Open"} browser panel`, `${stage}: browser toggle name or expanded state is wrong`);
+      check(hit(control), `${stage}: browser control is obscured`);
     }
+    assertCorner(false, "initial closed");
+    const launch = capabilities().querySelector("summary");
+    check(hit(launch) && !intersects(bound(control), bound(launch)), "browser control overlaps the Capabilities launcher");
+    openDisclosure(capabilities());
+    assertCorner(false, "while Capabilities is expanded");
+    escapeDisclosure(capabilities());
+
+    const mainScroll = [...document.querySelectorAll("main *")].find((el) =>
+      /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight - el.clientHeight > 100);
+    check(mainScroll, "fixture did not create a scrollable conversation");
+    mainScroll.scrollTop = 180;
+    check(mainScroll.scrollTop > 80, "conversation did not scroll");
+    assertCorner(false, "after conversation scroll");
+    control.focus({ preventScroll: true });
+    control.click();
+    await waitFor(panel, "browser pane did not open");
+    assertCorner(true, "open pane");
+    check(document.activeElement === control, "opening with the toggle lost focus");
+    const controlled = control.getAttribute("aria-controls");
+    check(controlled === "workbench-browser-panel" && document.getElementById(controlled) === panel(), "toggle controls the wrong browser pane");
+    scaleText(panel());
+    const filler = document.createElement("div");
+    filler.style.height = "1200px";
+    filler.setAttribute("aria-hidden", "true");
+    panel().append(filler);
+    panel().scrollTop = 220;
+    check(panel().scrollTop > 80, "fixture drawer did not scroll");
+    assertCorner(true, "after drawer scroll");
+    filler.remove();
+    panel().scrollTop = 0;
+    control.click();
+    await waitFor(() => !panel(), "browser pane did not close via the same button");
+    assertCorner(false, "closed again");
+    check(document.activeElement === control, "closing via the toggle lost focus");
+    control.click();
+    await waitFor(panel, "browser pane did not reopen");
+    const address = panel().querySelector("input");
+    check(address, "browser address control missing");
+    address.focus();
+    pressEscape(address);
+    await waitFor(() => !panel() && document.activeElement === control, "Escape did not close the browser pane and restore focus");
+    assertCorner(false, "after Escape");
+    check(requestCount === reads && postCount === 0 && streams.length === 0 && browserAccesses === 0,
+      "browser or Capabilities presentation tried to access a service");
+
+    if (fixture.has("capture")) {
+      mainScroll.scrollTop = 0;
+      markMock();
+      return;
+    }
+
+    // Only this mocked run acceptance produces a request. No approval is sent.
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textbox(), "Mock prompt, no provider");
+    textbox().dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    document.querySelector('form[aria-label="Run composer"] button[type="submit"]').click();
+    await waitFor(() => streams.length === 1, "synthetic approval run did not start");
+    emit("subagent_started", { subagent_id: "mock-role-with-a-long-badge-name", model: "mock-role-model", agent: "coding" });
+    emit("approval_required", { tool: "Synthetic approval" });
+    await waitFor(() => document.body.textContent.includes("APPROVAL REQUIRED"), "synthetic approval prompt disappeared");
+    scaleText(header());
+    assertCorner(false, "pending approval and extra role badge");
+    const approval = [...document.querySelectorAll("button")].filter((button) => ["Approve", "Deny"].includes(button.textContent.trim()));
+    check(approval.length === 2 && approval.every((button) => hit(button) && !intersects(bound(control), bound(button))),
+      "browser toggle overlaps pending approval buttons");
+    const before = requestCount;
+    control.focus({ preventScroll: true });
+    control.click();
+    await waitFor(panel, "browser pane did not open during pending approval");
+    assertCorner(true, "open with approval pending");
+    check(approval.every((button) => !intersects(bound(control), bound(button))), "open toggle overlaps pending approvals");
+    pressEscape(panel().querySelector("input"));
+    await waitFor(() => !panel(), "browser pane did not close after pending approval check");
+    check(approval.every(hit), "previous pending approval controls were not restored");
+    check(requestCount === before && postCount === 1 && browserAccesses === 0, "scope toggle made a live request or decision");
+    emit("completed", { final_answer: "Mock completion" });
+    streams[0].dispatchEvent(new Event("done"));
   }
 
   async function testLongScope() {
@@ -501,6 +594,10 @@ const narrowHost = `<!doctype html><meta charset="utf-8"><title>Narrow workbench
       }, 10);
     </script>
   </body>`;
+const fixtureHeaders = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; connect-src 'none'",
+};
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const path = url.pathname;
@@ -509,9 +606,9 @@ const server = createServer(async (req, res) => {
     for (const flag of ["capture", "browser-focus", "long-scope", "large-text", "capabilities", "known", "scope-light", "scope-contrast", "scope-capture"]) {
       if (url.searchParams.has(flag)) fixtureOptions += `&amp;${flag}=1`;
     }
-    return res.setHeader("Content-Type", "text/html").end(narrowHost.replace("narrow=1", fixtureOptions));
+    return res.writeHead(200, fixtureHeaders).end(narrowHost.replace("narrow=1", fixtureOptions));
   }
-  if (path === "/") return res.setHeader("Content-Type", "text/html").end(index);
+  if (path === "/") return res.writeHead(200, fixtureHeaders).end(index);
   if (!/^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css)$/.test(path)) return res.writeHead(404).end();
   try {
     const asset = await readFile(join(build, path));
@@ -524,20 +621,24 @@ await once(server, "listening");
 const profile = await mkdtemp(join(tmpdir(), "trussium-ui-test-"));
 async function runChrome(query, size, extra) {
   const browserProfile = await mkdtemp(join(profile, "profile-"));
-  const child = spawn(chrome, [
-    "--headless=new", "--disable-gpu", "--no-first-run", "--disable-background-networking",
-    "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--force-dark-mode", `--window-size=${size}`, `--user-data-dir=${browserProfile}`,
-    "--virtual-time-budget=12000", ...extra,
-    `http://127.0.0.1:${server.address().port}/${query}`,
-  ], { stdio: ["ignore", "pipe", "ignore"], timeout: 25000 });
-  let html = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => { html += chunk; });
-  const [code] = await once(child, "close");
-  assert.equal(code, 0, "headless Chrome should exit cleanly");
-  if (extra.includes("--dump-dom")) {
-    const outcome = html.match(/data-workbench-test="([^"]+)"/)?.[1];
-    assert.equal(outcome, "passed", outcome || "browser test did not report a result");
-    if (query.includes("scope-contrast")) console.log(`Minimum scope button contrast ${html.match(/data-scope-contrast="([^"]+)"/)?.[1]}.`);
+  try {
+    const child = spawn(chrome, [
+      "--headless=new", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+      "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--force-dark-mode", `--window-size=${size}`, `--user-data-dir=${browserProfile}`,
+      "--virtual-time-budget=12000", ...extra,
+      `http://127.0.0.1:${server.address().port}/${query}`,
+    ], { stdio: ["ignore", "pipe", "ignore"], timeout: 25000 });
+    let html = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { html += chunk; });
+    const [code] = await once(child, "close");
+    assert.equal(code, 0, "headless Chrome should exit cleanly");
+    if (extra.includes("--dump-dom")) {
+      const outcome = html.match(/data-workbench-test="([^"]+)"/)?.[1];
+      assert.equal(outcome, "passed", outcome || "browser test did not report a result");
+      if (query.includes("scope-contrast")) console.log(`Minimum scope button contrast ${html.match(/data-scope-contrast="([^"]+)"/)?.[1]}.`);
+    }
+  } finally {
+    await rm(browserProfile, { recursive: true, force: true });
   }
 }
 try {
@@ -547,6 +648,11 @@ try {
     await runChrome("?scope-contrast=1&scope-light=1", "900,650", ["--dump-dom"]);
   } else if (focus === "compact") {
     await runChrome("?named=1", "900,650", ["--dump-dom"]);
+  } else if (focus === "browser-toggle") {
+    await runChrome("narrow-host?browser-focus=1", "390,690", ["--dump-dom"]);
+    await runChrome("narrow-host?browser-focus=1&large-text=1", "390,690", ["--dump-dom"]);
+    await runChrome("?browser-focus=1", "1000,690", ["--dump-dom"]);
+    await runChrome("?browser-focus=1&large-text=1", "1000,690", ["--dump-dom"]);
   } else if (focus === "narrow-default") {
     await runChrome("narrow-host?known=1", "390,690", ["--dump-dom"]);
     await runChrome("narrow-host", "390,690", ["--dump-dom"]);
@@ -568,7 +674,8 @@ try {
     await runChrome("narrow-host?long-scope=1&large-text=1&scope-light=1", "390,690", ["--dump-dom"]);
     await runChrome("?scope-contrast=1&scope-light=1", "900,650", ["--dump-dom"]);
     await runChrome("narrow-host?browser-focus=1", "390,690", ["--dump-dom"]);
-    await runChrome("?browser-focus=1", "900,510", ["--dump-dom"]);
+    await runChrome("narrow-host?browser-focus=1&large-text=1", "390,690", ["--dump-dom"]);
+    await runChrome("?browser-focus=1", "1000,690", ["--dump-dom"]);
     await runChrome("", "900,510", ["--dump-dom"]);
     await runChrome("?named=1", "900,510", ["--dump-dom"]);
     await runChrome("?known=1", "900,510", ["--dump-dom"]);
@@ -586,11 +693,11 @@ try {
       await runChrome("?capture=1&details=1", "900,510", [`--screenshot=${detailsImage}`]);
       assert.equal((await readFile(detailsImage)).subarray(1, 4).toString(), "PNG");
     }
-    if (process.env.BROWSER_FOCUS_SCREENSHOT_PATH) {
-      const image = resolve(process.env.BROWSER_FOCUS_SCREENSHOT_PATH);
-      await runChrome("narrow-host?browser-focus=1&capture=1", "390,690", [`--screenshot=${image}`]);
-      assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
-    }
+  }
+  if (process.env.BROWSER_FOCUS_SCREENSHOT_PATH) {
+    const image = resolve(process.env.BROWSER_FOCUS_SCREENSHOT_PATH);
+    await runChrome("narrow-host?browser-focus=1&capture=1", "390,690", [`--screenshot=${image}`]);
+    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
   }
   if (process.env.SCOPE_CAPTURE_PATH) {
     const image = resolve(process.env.SCOPE_CAPTURE_PATH);
