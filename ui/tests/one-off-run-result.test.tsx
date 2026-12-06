@@ -47,3 +47,17 @@ test("states why no answer is available without inventing success", () => {
   assert.match(unknown, /does not confirm the run failed or made no changes/);
   assert.doesNotMatch(unknown, /Copy answer/);
 });
+
+test("distinguishes unverified change evidence from an empty change list", () => {
+  const outcomes = [
+    { kind: "answered", answer: "I updated the example file." },
+    { kind: "error" },
+    { kind: "unavailable" },
+  ] as const;
+  for (const outcome of outcomes) {
+    const html = renderToStaticMarkup(<OneOffRunResult outcome={outcome} isLight />);
+    assert.match(html, /<strong>Change evidence unavailable\.<\/strong>/);
+    assert.match(html, /This result does not verify file changes or external actions\./);
+    assert.match(html, /That does not mean nothing changed\./);
+  }
+});
