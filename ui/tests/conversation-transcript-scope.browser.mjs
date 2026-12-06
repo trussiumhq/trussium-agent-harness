@@ -54,22 +54,23 @@ function installFixture() {
   const selector = () => document.querySelector('select[aria-label="Session"]');
   const composer = () => document.querySelector('form[aria-label="Run composer"] textarea');
   const sees = (answer) => document.body.textContent.includes(answer);
+  const prompt = "Synthetic refresh, no model call";
+  const promptCount = () => Array.from(document.querySelectorAll("main div")).filter((element) =>
+    Array.from(element.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent === prompt),
+  ).length;
   function select(session) {
     selector().value = session;
     selector().dispatchEvent(new Event("change", { bubbles: true }));
   }
-  function release(key, content) {
+  function release(key, content, includeSavedPrompt = false) {
     const request = pending.get(key);
     check(request, `request did not wait: ${key}`);
     pending.delete(key);
-    request.resolve(Response.json([{
-      id: request.session === "sess-a" ? 1 : 2,
-      session_id: request.session,
-      run_id: "fixture-run",
-      role: "assistant",
-      content,
-      created_at: "",
-    }]));
+    const message = { session_id: request.session, run_id: "fixture-run", created_at: "" };
+    request.resolve(Response.json([
+      ...(includeSavedPrompt ? [{ ...message, id: 3, role: "user", content: prompt }] : []),
+      { ...message, id: request.session === "sess-a" ? 1 : 2, role: "assistant", content },
+    ]));
   }
   const waitForRead = (key) => waitFor(() => pending.has(key), `read did not start: ${key}; ${errors.join(", ")}`);
   async function afterRender() {
@@ -98,7 +99,25 @@ function installFixture() {
     await waitForRead("sess-b:2");
     select("sess-a");
     await waitForRead("sess-a:3");
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(composer(), "Synthetic refresh, no model call");
+    select("sess-b");
+    await waitForRead("sess-b:3");
+    select("sess-a");
+    await waitForRead("sess-a:4");
+    release("sess-a:4", "Alpha revisited answer");
+    await waitFor(() => sees("Alpha revisited answer"), "second Alpha selection did not load");
+    release("sess-a:3", "Alpha older visit answer");
+    release("sess-b:2", "Beta second late answer");
+    release("sess-b:3", "Beta third late answer");
+    await afterRender();
+    check(selector().value === "sess-a" && sees("Alpha revisited answer")
+      && !sees("Alpha older visit answer") && !sees("Beta second late answer") && !sees("Beta third late answer"),
+      "an older visit to the same conversation replaced its newest transcript");
+
+    select("sess-b");
+    await waitForRead("sess-b:4");
+    select("sess-a");
+    await waitForRead("sess-a:5");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(composer(), prompt);
     composer().dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => {
       const launch = document.querySelector('button[aria-label="Run Agent"]');
@@ -107,17 +126,20 @@ function installFixture() {
     document.querySelector('button[aria-label="Run Agent"]').click();
     await waitFor(() => streams.length === 1, "synthetic stream missing");
     check(streams[0].url === "/api/runs/fixture-run/events", "unexpected stream");
-    await waitFor(() => sees("Synthetic refresh, no model call"), "optimistic message was not scoped to the selected conversation");
-    streams[0].stream.dispatchEvent(new Event("done"));
-    await waitForRead("sess-a:4");
-    release("sess-a:4", "Alpha latest answer");
-    await waitFor(() => sees("Alpha latest answer"), "post-run transcript refresh missing");
-    release("sess-a:3", "Alpha out-of-order answer");
-    release("sess-b:2", "Beta second late answer");
+    await waitFor(() => promptCount() === 1, "optimistic message was not scoped to the selected conversation");
+    release("sess-a:5", "Alpha snapshot from before run acceptance");
     await afterRender();
-    check(selector().value === "sess-a" && sees("Alpha latest answer")
-      && !sees("Alpha out-of-order answer") && !sees("Beta second late answer"),
-      "an older read replaced the newest same-conversation result");
+    check(promptCount() === 1 && !sees("Alpha snapshot from before run acceptance"),
+      "a transcript read from before acceptance removed the optimistic prompt while the run was active");
+    streams[0].stream.dispatchEvent(new Event("done"));
+    await waitForRead("sess-a:6");
+    release("sess-a:6", "Alpha latest answer", true);
+    await waitFor(() => sees("Alpha latest answer"), "post-run transcript refresh missing");
+    release("sess-b:4", "Beta fourth late answer");
+    await afterRender();
+    check(selector().value === "sess-a" && sees("Alpha latest answer") && promptCount() === 1
+      && !sees("Alpha snapshot from before run acceptance") && !sees("Beta fourth late answer"),
+      "post-run refresh lost or duplicated the prompt or replaced the newest answer");
     check(effects.length === 1 && errors.length === 0, `unexpected fixture activity: ${errors.join(", ")}`);
   }
   window.addEventListener("load", () => void test().then(
@@ -149,7 +171,7 @@ try {
   assert.equal(code, 0, "headless Chrome should exit cleanly");
   const outcome = dom.match(/data-transcript-scope-test="([^"]+)"/)?.[1];
   assert.equal(outcome, "passed", outcome || "browser test did not report a result");
-  console.log("Conversation transcript scope passed (A → B → A and delayed same-session refresh).");
+  console.log("Conversation transcript scope passed (A → B → A, delayed same-session reads, and optimistic prompt lifecycle).");
 } finally {
   await rm(fixture, { recursive: true, force: true });
 }
