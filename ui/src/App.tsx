@@ -985,7 +985,10 @@ export function App() {
         @media (max-width: 700px) {
           .run-scope-label { display: none; }
           .run-scope-summary { gap: 5px; }
-          .run-scope-intent { gap: 4px; }
+          .run-scope-intent { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+          .run-scope-name { overflow: visible; text-overflow: clip; }
+          .run-scope-divider::before { content: "\\00a0"; }
+          .run-scope-divider::after { content: " "; }
           .run-scope-mode { font-size: 10px; }
           .run-scope-mode .run-scope-label { display: inline; }
           .run-model-actions { column-gap: 6px !important; }
@@ -1665,9 +1668,9 @@ export function App() {
             >
               <span className="run-scope-intent" aria-hidden="true">
                 <span className="run-scope-name"><strong className="run-scope-label">Workspace: </strong>{workspaceName}</span>
-                <span>·</span>
+                <span className="run-scope-divider">·</span>
                 <span className="run-scope-name"><strong className="run-scope-label">Conversation: </strong>{conversationName}</span>
-                <span>·</span>
+                <span className="run-scope-divider">·</span>
                 <span><strong className="run-scope-label">Target: </strong>{configuredTarget}</span>
               </span>
               <span className="run-scope-mode" aria-hidden="true"><span className="run-scope-label">Approval: </span>{approvalMode}</span>
