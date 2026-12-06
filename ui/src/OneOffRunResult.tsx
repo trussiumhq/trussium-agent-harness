@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+
 type TerminalKind = "answered" | "no_answer" | "step_limit" | "cancelled" | "error" | "unavailable";
 
 interface TerminalEvent {
@@ -41,6 +43,26 @@ export function outcomeFromRunEvent(event: TerminalEvent): OneOffRunOutcome | nu
 
 export function OneOffRunResult({ outcome, isLight }: { outcome: OneOffRunOutcome; isLight: boolean }) {
   const { title, description } = outcomeCopy[outcome.kind];
+  const [copyNotice, setCopyNotice] = useState<{ outcome: OneOffRunOutcome; message: string } | null>(null);
+  const copyAttempt = useRef(0);
+  const foreground = isLight ? "#0f172a" : "#e4e4e7";
+  const border = isLight ? "#cbd5e1" : "#334155";
+
+  async function copyAnswer() {
+    if (outcome.kind !== "answered") return;
+    const attempt = ++copyAttempt.current;
+    setCopyNotice(null);
+    let message: string;
+    try {
+      await navigator.clipboard.writeText(outcome.answer);
+      message = "Answer copied.";
+    } catch {
+      message = "Clipboard unavailable. Select the answer text to copy it manually.";
+    }
+    if (copyAttempt.current === attempt) {
+      setCopyNotice({ outcome, message });
+    }
+  }
 
   return (
     <section
@@ -48,20 +70,35 @@ export function OneOffRunResult({ outcome, isLight }: { outcome: OneOffRunOutcom
       style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px", padding: "0 24px", boxSizing: "border-box" }}
     >
       <div
-        role="status"
         style={{
           padding: "10px 14px",
           borderRadius: 16,
-          border: isLight ? "1px solid #cbd5e1" : "1px solid #334155",
+          border: `1px solid ${border}`,
           background: isLight ? "#f1f5f9" : "#0f172a",
-          color: isLight ? "#0f172a" : "#e4e4e7",
+          color: foreground,
           overflowWrap: "anywhere",
         }}
       >
-        <h2 style={{ margin: "0 0 4px", fontSize: 14 }}>{title}</h2>
-        <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.55 }}>
-          {outcome.kind === "answered" ? outcome.answer : description}
+        <div role="status">
+          <h2 style={{ margin: "0 0 4px", fontSize: 14 }}>{title}</h2>
+          <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.55 }}>
+            {outcome.kind === "answered" ? outcome.answer : description}
+          </div>
         </div>
+        {outcome.kind === "answered" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+            <button
+              type="button"
+              onClick={() => void copyAnswer()}
+              style={{ color: foreground, border: `1px solid ${border}`, borderRadius: 6, fontSize: 12, padding: "5px 8px", minHeight: 28, cursor: "pointer" }}
+            >
+              Copy answer
+            </button>
+            <span role="status" style={{ fontSize: 12 }}>
+              {copyNotice?.outcome === outcome ? copyNotice.message : ""}
+            </span>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -15,6 +15,7 @@ test("renders a parent one-off final answer as escaped, whitespace-preserving te
   assert.match(html, /white-space:pre-wrap/);
   assert.match(html, /Created report\.\nThis is text: &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /<button type="button"[^>]*>Copy answer<\/button>/);
 });
 
 test("ignores non-terminal events and terminal events from subagents", () => {
@@ -37,10 +38,12 @@ test("states why no answer is available without inventing success", () => {
     assert.ok(outcome);
     const html = renderToStaticMarkup(<OneOffRunResult outcome={outcome} isLight />);
     assert.match(html, expected);
+    assert.doesNotMatch(html, /Copy answer/);
     assert.doesNotMatch(html, /<h2[^>]*>Run result<\/h2>/);
   }
 
   const unknown = renderToStaticMarkup(<OneOffRunResult outcome={{ kind: "unavailable" }} isLight />);
   assert.match(unknown, /No final result was received/);
   assert.match(unknown, /does not confirm the run failed or made no changes/);
+  assert.doesNotMatch(unknown, /Copy answer/);
 });

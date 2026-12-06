@@ -14,7 +14,24 @@ if (!process.argv[2]) throw new Error("Pass the directory of an isolated Vite bu
 const chrome = process.env.CHROME_BIN || "chromium";
 
 function installFixture() {
-  const requests = [], responses = [], streams = [];
+  const requests = [], responses = [], streams = [], copies = [], heldCopies = [];
+  let fetches = 0, writes = 0, clipboardMode = "write";
+  const nativeSet = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (...args) {
+    writes++;
+    return nativeSet.apply(this, args);
+  };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText(text) {
+        copies.push(text);
+        if (clipboardMode === "deny") return Promise.reject(new Error("clipboard denied"));
+        if (clipboardMode === "hold") return new Promise((resolve) => heldCopies.push(resolve));
+        return Promise.resolve();
+      },
+    },
+  });
   const session = { id: "session-1", title: "Saved conversation" };
   const settings = {
     trussium_url: "", mcp_sandbox_url: "", mcp_sandbox_token: "",
@@ -22,6 +39,7 @@ function installFixture() {
     desktop_backend: "auto", screenshot_max_dim: 1024, approval_mode: "prompt",
   };
   window.fetch = (url, options) => {
+    fetches++;
     if (url === "/api/runs" && options?.method === "POST") {
       requests.push(JSON.parse(options.body));
       return new Promise((resolve) => responses.push(resolve));
@@ -47,6 +65,7 @@ function installFixture() {
   const form = () => document.querySelector('form[aria-label="Run composer"]');
   const input = () => form().querySelector("textarea");
   const result = () => document.querySelector('section[aria-label="One-off run result"]');
+  const copy = () => result()?.querySelector('button[type="button"]');
   const sessionSelect = () => document.querySelector('select[aria-label="Session"]');
   async function selectSession(id) {
     sessionSelect().value = id;
@@ -77,11 +96,28 @@ function installFixture() {
     emit(first, { type: "completed", subagent_id: "child", final_answer: "Wrong answer" });
     await tick();
     check(!result(), "child terminal event appeared as a run result");
-    const answer = "Parent result\n<" + "script>this is text</" + "script>";
+    const answer = "  Parent result\n  <" + "script>this is text</" + "script>  ";
     emit(first, { type: "completed", final_answer: answer });
     done(first);
     await waitFor(() => result()?.textContent.includes(answer), "one-off answer not rendered");
     check(!result().querySelector("script"), "one-off answer was injected as markup");
+    check(copies.length === 0, "answer was copied without a request");
+    const copyFetches = fetches, copyPosts = requests.length, copyWrites = writes;
+    const firstCopy = copy();
+    check(firstCopy?.textContent === "Copy answer", "answered result has no explicit copy action");
+    firstCopy.focus();
+    firstCopy.click();
+    await waitFor(() => result()?.textContent.includes("Answer copied."), "copy success not announced");
+    check(copies.length === 1 && copies[0] === answer, "copy changed text or whitespace");
+    check(document.activeElement === firstCopy, "copy moved focus");
+    clipboardMode = "deny";
+    firstCopy.click();
+    await waitFor(() => result()?.textContent.includes("Select the answer text"), "clipboard fallback missing");
+    check(document.activeElement === firstCopy, "clipboard denial moved focus");
+    check(fetches === copyFetches && requests.length === copyPosts && writes === copyWrites, "copy caused fetch, run, or storage side effect");
+    clipboardMode = "hold";
+    firstCopy.click();
+    await waitFor(() => heldCopies.length === 1, "delayed clipboard fixture missing");
 
     const reject = await post("Keep the draft", null);
     check(result()?.textContent.includes(answer), "pending submit erased the previous result");
@@ -95,20 +131,35 @@ function installFixture() {
     emit(first, { type: "completed", final_answer: "Late old result" });
     await tick();
     check(!result(), "late event from another run became the result");
-    emit(second, { type: "max_steps_reached" });
+    const nextAnswer = "A different answer from the next run.";
+    emit(second, { type: "completed", final_answer: nextAnswer });
     done(second);
-    await waitFor(() => result()?.textContent.includes("Step limit reached"), "step-limit result missing");
-    check(!result().textContent.includes(answer), "step-limit result included prior answer");
+    await waitFor(() => result()?.textContent.includes(nextAnswer), "next answered result missing");
+    heldCopies.shift()();
+    await tick();
+    check(!result().textContent.includes("Answer copied."), "late clipboard result leaked to the next run");
+    clipboardMode = "write";
+    copy().click();
+    await waitFor(() => result()?.textContent.includes("Answer copied."), "next result did not copy");
+    check(copies.at(-1) === nextAnswer, "next copy used a stale result");
 
-    const third = await accept("run-3", await post("No terminal event", null));
+    const third = await accept("run-3", await post("Reach step limit", null));
+    emit(third, { type: "max_steps_reached" });
     done(third);
+    await waitFor(() => result()?.textContent.includes("Step limit reached"), "step-limit result missing");
+    check(!result().textContent.includes(nextAnswer), "step-limit result included prior answer");
+    check(!copy(), "step-limit result displayed copy");
+
+    const fourth = await accept("run-4", await post("No terminal event", null));
+    done(fourth);
     await waitFor(() => result()?.textContent.includes("Run result unavailable"), "missing terminal result was not disclosed");
+    check(!copy(), "unavailable result displayed copy");
 
     await selectSession(session.id);
     check(!result(), "one-off result bled into a saved conversation");
-    const fourth = await accept("run-4", await post("Saved session run", session.id));
-    emit(fourth, { type: "completed", final_answer: "Saved session answer" });
-    done(fourth);
+    const fifth = await accept("run-5", await post("Saved session run", session.id));
+    emit(fifth, { type: "completed", final_answer: "Saved session answer" });
+    done(fifth);
     await tick();
     check(!result(), "saved session showed one-off result card");
   }
