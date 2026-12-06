@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.27.4 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Wrap long run scope names on narrow screens
+  ([#95](https://github.com/trussiumhq/trussium-agent-harness/pull/95),
+  [`9f80e2f`](https://github.com/trussiumhq/trussium-agent-harness/commit/9f80e2fefbbf54377ab553a616330a6ba3de988b))
+
+
 ## v0.27.3 (2026-12-06)
 
 ### Bug Fixes
