@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.29.0 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Attach Steps to their accepted run and conversation
+  ([#101](https://github.com/trussiumhq/trussium-agent-harness/pull/101),
+  [`e822b22`](https://github.com/trussiumhq/trussium-agent-harness/commit/e822b22bd01657c6d13b8f6611a5d527dd64ed8f))
+
+### Features
+
+- **ui**: Add run-owned display-only Steps snapshots
+  ([#101](https://github.com/trussiumhq/trussium-agent-harness/pull/101),
+  [`e822b22`](https://github.com/trussiumhq/trussium-agent-harness/commit/e822b22bd01657c6d13b8f6611a5d527dd64ed8f))
+
+
 ## v0.28.1 (2026-12-06)
 
 ### Bug Fixes
