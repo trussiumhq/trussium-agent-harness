@@ -1,7 +1,7 @@
 // Run against a disposable Vite build:
 // node ui/node_modules/vite/bin/vite.js build ui --outDir /tmp/trussium-workbench-build
 // CHROME_BIN="/path/to/Chrome" node ui/tests/workbench-empty-state.browser.mjs /tmp/trussium-workbench-build
-// Optional: set SCREENSHOT_PATH to capture synthetic desktop and narrow views.
+// Optional: set SCREENSHOT_PATH for synthetic workbench views or BROWSER_FOCUS_SCREENSHOT_PATH for the 390px focus view.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -88,7 +88,53 @@ function installFixture() {
     streams[0].onmessage({ data: JSON.stringify({ type, agent: "coding", ...fields }) });
   }
 
+  function markMock() {
+    const badge = document.createElement("span");
+    badge.textContent = "MOCK · synthetic data";
+    badge.setAttribute("aria-hidden", "true");
+    Object.assign(badge.style, {
+      position: "fixed", bottom: "2px", right: "10px", zIndex: "60", fontSize: "10px",
+      color: "#cbd5e1", pointerEvents: "none",
+    });
+    document.body.appendChild(badge);
+  }
+
+  async function testBrowserFocus() {
+    const openButton = () => document.querySelector('button[title="Expand right browser"]');
+    const panel = () => document.querySelector(".workbench-drawer--right");
+    const closeButton = () => panel()?.querySelector('button[title="Minimize right browser"]');
+    const failures = [];
+    if (narrow) check(innerWidth === 390, "browser pane check was not 390px");
+    await waitFor(openButton, "browser launcher missing");
+    openButton().focus();
+    openButton().click();
+    await waitFor(closeButton, "browser panel did not open");
+    if (document.activeElement !== closeButton()) failures.push(`open left focus on ${document.activeElement.tagName}`);
+    closeButton().focus();
+    closeButton().click();
+    await waitFor(openButton, "browser panel did not close");
+    if (document.activeElement !== openButton()) failures.push(`close left focus on ${document.activeElement.tagName}`);
+    openButton().focus();
+    openButton().click();
+    await waitFor(closeButton, "browser panel did not reopen");
+    const address = panel().querySelector("input");
+    address.focus();
+    address.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    if (panel()) failures.push("Escape from the address field did not close");
+    else if (document.activeElement !== openButton()) failures.push("Escape did not restore launcher focus");
+    check(postCount === 0, "browser pane navigation made a POST");
+    check(failures.length === 0, failures.join("; "));
+    if (fixture.has("capture")) {
+      openButton().click();
+      await waitFor(closeButton, "browser panel capture did not open");
+      check(document.activeElement === closeButton(), "browser panel capture did not show close focus");
+      markMock();
+    }
+  }
+
   async function test() {
+    if (fixture.has("browser-focus")) return testBrowserFocus();
     await waitFor(textbox, "goal does not have an accessible name");
     const form = document.querySelector('form[aria-label="Run composer"]');
     const heading = document.querySelector("main h1");
@@ -179,16 +225,7 @@ function installFixture() {
     }
 
     if (fixture.has("details")) openDisclosure(details());
-    if (fixture.has("capture")) {
-      const badge = document.createElement("span");
-      badge.textContent = "MOCK · synthetic data";
-      badge.setAttribute("aria-hidden", "true");
-      Object.assign(badge.style, {
-        position: "fixed", bottom: "2px", right: "10px", zIndex: "60", fontSize: "10px",
-        color: "#cbd5e1", pointerEvents: "none",
-      });
-      document.body.appendChild(badge);
-    }
+    if (fixture.has("capture")) markMock();
   }
   window.addEventListener("load", () => void test().then(
     () => { document.documentElement.dataset.workbenchTest = "passed"; },
@@ -217,9 +254,13 @@ const narrowHost = `<!doctype html><meta charset="utf-8"><title>Narrow workbench
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const path = url.pathname;
-  if (path === "/narrow-host") return res.setHeader("Content-Type", "text/html").end(
-    url.searchParams.has("capture") ? narrowHost.replace("narrow=1", "narrow=1&amp;capture=1") : narrowHost,
-  );
+  if (path === "/narrow-host") {
+    let fixtureOptions = "narrow=1";
+    for (const flag of ["capture", "browser-focus"]) {
+      if (url.searchParams.has(flag)) fixtureOptions += `&amp;${flag}=1`;
+    }
+    return res.setHeader("Content-Type", "text/html").end(narrowHost.replace("narrow=1", fixtureOptions));
+  }
   if (path === "/") return res.setHeader("Content-Type", "text/html").end(index);
   if (!/^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css)$/.test(path)) return res.writeHead(404).end();
   try {
@@ -249,6 +290,8 @@ async function runChrome(query, size, extra) {
   }
 }
 try {
+  await runChrome("narrow-host?browser-focus=1", "390,690", ["--dump-dom"]);
+  await runChrome("?browser-focus=1", "900,510", ["--dump-dom"]);
   await runChrome("", "900,510", ["--dump-dom"]);
   await runChrome("?named=1", "900,510", ["--dump-dom"]);
   await runChrome("?known=1", "900,510", ["--dump-dom"]);
@@ -264,6 +307,11 @@ try {
     const detailsImage = resolve(image.replace(/\.png$/, "-details.png"));
     await runChrome("?capture=1&details=1", "900,510", [`--screenshot=${detailsImage}`]);
     assert.equal((await readFile(detailsImage)).subarray(1, 4).toString(), "PNG");
+  }
+  if (process.env.BROWSER_FOCUS_SCREENSHOT_PATH) {
+    const image = resolve(process.env.BROWSER_FOCUS_SCREENSHOT_PATH);
+    await runChrome("narrow-host?browser-focus=1&capture=1", "390,690", [`--screenshot=${image}`]);
+    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
   }
   console.log("Workbench empty-state browser tests passed.");
 } finally {

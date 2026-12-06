@@ -164,6 +164,9 @@ export function App() {
     () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
+  const browserLauncher = useRef<HTMLButtonElement>(null);
+  const browserDismiss = useRef<HTMLButtonElement>(null);
+  const moveBrowserFocus = useRef(false);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
   const visibleComposerScope = useRef(composerScope);
@@ -212,6 +215,17 @@ export function App() {
       restoreScopeAfterSidebar.current = false;
       scopeDisclosure.current?.querySelector("summary")?.focus();
     }
+  }
+
+  useLayoutEffect(() => {
+    if (!moveBrowserFocus.current) return;
+    moveBrowserFocus.current = false;
+    (showRightBrowser ? browserDismiss.current : browserLauncher.current)?.focus({ preventScroll: true });
+  }, [showRightBrowser]);
+
+  function transitionBrowserPanel(open: boolean) {
+    moveBrowserFocus.current = true;
+    setShowRightBrowser(open);
   }
 
   function updateGoal(text: string) {
@@ -1399,9 +1413,11 @@ export function App() {
               {!showRightBrowser && (
                 <button
                   type="button"
-                  aria-label="Toggle right browser"
+                  ref={browserLauncher}
+                  aria-label="Open browser panel"
+                  aria-expanded={false}
                   title="Expand right browser"
-                  onClick={() => setShowRightBrowser(true)}
+                  onClick={() => transitionBrowserPanel(true)}
                   style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
@@ -1720,7 +1736,16 @@ export function App() {
       </main>
 
       {/* RIGHT PANE: Internal Browser */}
-      {showRightBrowser && <aside className="workbench-drawer workbench-drawer--right" style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}>
+      {showRightBrowser && <aside
+        className="workbench-drawer workbench-drawer--right"
+        aria-label="Internal browser"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          transitionBrowserPanel(false);
+        }}
+        style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
+      >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6, flexWrap: "wrap" }}>
           <strong>Internal Browser</strong>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -1760,9 +1785,10 @@ export function App() {
             </button>
             <button
               type="button"
-              aria-label="Toggle right browser"
+              ref={browserDismiss}
+              aria-label="Close browser panel"
               title="Minimize right browser"
-              onClick={() => setShowRightBrowser(false)}
+              onClick={() => transitionBrowserPanel(false)}
               style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
