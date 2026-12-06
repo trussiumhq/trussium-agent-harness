@@ -99,6 +99,10 @@ export function OneOffRunResult({ outcome, isLight }: { outcome: OneOffRunOutcom
             </span>
           </div>
         )}
+        <p style={{ margin: "8px 0 0", fontSize: 12, lineHeight: 1.5, color: isLight ? "#475569" : "#cbd5e1" }}>
+          <strong>Change evidence unavailable.</strong>{" "}
+          This result does not verify file changes or external actions. That does not mean nothing changed.
+        </p>
       </div>
     </section>
   );

@@ -66,6 +66,10 @@ function installFixture() {
   const input = () => form().querySelector("textarea");
   const result = () => document.querySelector('section[aria-label="One-off run result"]');
   const copy = () => result()?.querySelector('button[type="button"]');
+  function checkChangeEvidence() {
+    check(result()?.querySelector("p > strong")?.textContent === "Change evidence unavailable.", "missing separate change evidence label");
+    check(result()?.textContent.includes("That does not mean nothing changed."), "unavailable evidence was ambiguous");
+  }
   const sessionSelect = () => document.querySelector('select[aria-label="Session"]');
   async function selectSession(id) {
     sessionSelect().value = id;
@@ -96,10 +100,13 @@ function installFixture() {
     emit(first, { type: "completed", subagent_id: "child", final_answer: "Wrong answer" });
     await tick();
     check(!result(), "child terminal event appeared as a run result");
-    const answer = "  Parent result\n  <" + "script>this is text</" + "script>  ";
+    const answer = "  I updated the example file.\n  <" + "script>this is text</" + "script>  ";
+    const evidenceFetches = fetches, evidenceWrites = writes;
     emit(first, { type: "completed", final_answer: answer });
     done(first);
     await waitFor(() => result()?.textContent.includes(answer), "one-off answer not rendered");
+    checkChangeEvidence();
+    check(fetches === evidenceFetches && writes === evidenceWrites, "showing change-evidence status started collection");
     check(!result().querySelector("script"), "one-off answer was injected as markup");
     check(copies.length === 0, "answer was copied without a request");
     const copyFetches = fetches, copyPosts = requests.length, copyWrites = writes;
@@ -147,12 +154,14 @@ function installFixture() {
     emit(third, { type: "max_steps_reached" });
     done(third);
     await waitFor(() => result()?.textContent.includes("Step limit reached"), "step-limit result missing");
+    checkChangeEvidence();
     check(!result().textContent.includes(nextAnswer), "step-limit result included prior answer");
     check(!copy(), "step-limit result displayed copy");
 
     const fourth = await accept("run-4", await post("No terminal event", null));
     done(fourth);
     await waitFor(() => result()?.textContent.includes("Run result unavailable"), "missing terminal result was not disclosed");
+    checkChangeEvidence();
     check(!copy(), "unavailable result displayed copy");
 
     await selectSession(session.id);
