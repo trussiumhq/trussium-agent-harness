@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.32.1 (2026-12-06)
+
+### Bug Fixes
+
+- Persist BYO API keys in SQLite settings table
+  ([#121](https://github.com/trussiumhq/trussium-agent-harness/pull/121),
+  [`09285cf`](https://github.com/trussiumhq/trussium-agent-harness/commit/09285cf0724e39ed5ceb7790e32bdc98fd7f8a35))
+
+
 ## v0.32.0 (2026-12-06)
 
 ### Features
