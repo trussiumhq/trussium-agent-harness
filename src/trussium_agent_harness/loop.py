@@ -210,6 +210,24 @@ def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
     return isinstance(name, str) and name in allowed_names and isinstance(value["arguments"], dict)
 
 
+def _supports_reasoning(model: str) -> bool:
+    low = model.strip().lower()
+    return any(
+        low.startswith(prefix)
+        for prefix in (
+            "gpt-6",
+            "gpt-5",
+            "o3",
+            "o4",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-3.5-pro",
+            "claude-sonnet-5",
+            "claude-opus-4",
+        )
+    )
+
+
 def _is_compact_model(model: str) -> bool:
     low = model.strip().lower()
     if not low or low == "auto":
@@ -464,6 +482,8 @@ class AgentHarness:
         payload: dict[str, Any] = {"model": model, "messages": messages}
         if tools:
             payload["tools"] = tools
+        if self._config.reasoning_effort != "auto" and _supports_reasoning(model):
+            payload["reasoning_effort"] = self._config.reasoning_effort
 
         for attempt in range(2 if correcting_format else 1, 3):
             if self._is_cancelled is not None and self._is_cancelled():

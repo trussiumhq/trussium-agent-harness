@@ -248,6 +248,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionRead = useRef({ sessionId: "", generation: 0 });
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+  const [reasoningEffort, setReasoningEffort] = useState<"auto" | "low" | "medium" | "high" | "xhigh">("auto");
   const [showLeftSidebar, setShowLeftSidebar] = useState(
     () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
   );
@@ -684,6 +685,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
+          reasoning_effort: reasoningEffort,
         }),
       });
       if (!mounted.current) return;
@@ -2067,6 +2069,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </button>
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+              <select
+                aria-label="Reasoning"
+                title="Reasoning effort (for reasoning-capable models)"
+                value={reasoningEffort}
+                onChange={(e) => setReasoningEffort(e.target.value as "auto" | "low" | "medium" | "high" | "xhigh")}
+                style={{ background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
+              >
+                <option value="auto" style={{ background: "#0f172a" }}>Reasoning: Auto</option>
+                <option value="low" style={{ background: "#0f172a" }}>Reasoning: Low</option>
+                <option value="medium" style={{ background: "#0f172a" }}>Reasoning: Medium</option>
+                <option value="high" style={{ background: "#0f172a" }}>Reasoning: High</option>
+                <option value="xhigh" style={{ background: "#0f172a" }}>Reasoning: XHigh</option>
+              </select>
               <select
                 aria-label="Model"
                 value={workspaceModel}
