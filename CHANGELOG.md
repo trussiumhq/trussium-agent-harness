@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.30.2 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Anchor the browser toggle at the workbench corner
+  ([#109](https://github.com/trussiumhq/trussium-agent-harness/pull/109),
+  [`c8ef7b2`](https://github.com/trussiumhq/trussium-agent-harness/commit/c8ef7b247a7ef513e3f4dd6d81f23cabbed25214))
+
+- **ui**: Keep the Browser sidebar toggle at the top right
+  ([#109](https://github.com/trussiumhq/trussium-agent-harness/pull/109),
+  [`c8ef7b2`](https://github.com/trussiumhq/trussium-agent-harness/commit/c8ef7b247a7ef513e3f4dd6d81f23cabbed25214))
+
+### Testing
+
+- **ui**: Verify the top-right browser pane toggle
+  ([#109](https://github.com/trussiumhq/trussium-agent-harness/pull/109),
+  [`c8ef7b2`](https://github.com/trussiumhq/trussium-agent-harness/commit/c8ef7b247a7ef513e3f4dd6d81f23cabbed25214))
+
+
 ## v0.30.1 (2026-12-06)
 
 ### Bug Fixes
