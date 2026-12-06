@@ -39,3 +39,21 @@ make a request. Escape closes the reference and returns focus to its summary.
 Pending Approve and Deny buttons must remain visible and reachable when the
 reference is open. Providers/MCP remain unverified descriptions rather than
 live status or selectors. The workbench browser fixture covers these checks.
+
+The standalone runtime capability preview is fixture-only and not mounted in
+the app. It does not issue requests or expose controls. It distinguishes a
+valid empty discovery response from an unavailable response, preserves the
+runtime's configured contract order, and rejects stale scope/revision pairs.
+Run its focused renderer/adapter regression from `ui/`:
+
+```sh
+tmp=$(mktemp -d)
+./node_modules/.bin/esbuild tests/capability-discovery-preview.test.tsx --bundle --platform=node --format=cjs --jsx=automatic --outfile="$tmp/capability-discovery-preview.test.cjs"
+node --test "$tmp/capability-discovery-preview.test.cjs"
+```
+
+Before live integration, discovery would need to be bound to the same
+server-resolved runtime as the selected workspace would use. Neither a
+Local/Kubernetes display label nor the global model catalog establishes that
+identity. A future caller must tag a successful discovery sample with an
+opaque resolved scope and a fresh revision, not with a raw runtime URL.
