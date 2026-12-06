@@ -427,6 +427,18 @@ def create_app(
             coding_model=settings.coding_model,
             vision_model=settings.vision_model,
         )
+        byo_models: list[str] = []
+        if settings.openai_api_key.strip():
+            byo_models.extend(["gpt-6.2-astra", "gpt-5.4", "gpt-4.1-mini"])
+        if settings.anthropic_api_key.strip():
+            byo_models.extend(["claude-sonnet-5.5", "claude-opus-4.5"])
+        if settings.gemini_api_key.strip():
+            byo_models.extend(
+                ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-pro"]
+            )
+        for model_name in byo_models:
+            if model_name not in discovered:
+                discovered.append(model_name)
         return {
             "models": discovered,
             "model_context_limits": reported_limits,
