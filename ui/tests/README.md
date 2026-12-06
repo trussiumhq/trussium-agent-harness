@@ -60,3 +60,13 @@ tmp=$(mktemp -d)
 ./node_modules/.bin/esbuild tests/run-step-snapshot.test.ts --bundle --platform=node --format=cjs --outfile="$tmp/run-step-snapshot.test.cjs"
 node --test "$tmp/run-step-snapshot.test.cjs"
 ```
+
+The provider usage decoder treats incomplete responses as unavailable and
+validates chart rows independently. The browser `context-meter` suite also
+checks that malformed aggregate data cannot interrupt the composer.
+
+```sh
+tmp=$(mktemp -d)
+./node_modules/.bin/esbuild tests/provider-telemetry.test.ts --bundle --platform=node --format=cjs --outfile="$tmp/provider-telemetry.test.cjs"
+node --test "$tmp/provider-telemetry.test.cjs"
+```
