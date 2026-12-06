@@ -39,3 +39,12 @@ make a request. Escape closes the reference and returns focus to its summary.
 Pending Approve and Deny buttons must remain visible and reachable when the
 reference is open. Providers/MCP remain unverified descriptions rather than
 live status or selectors. The workbench browser fixture covers these checks.
+
+The Settings UI build ID is derived from the loaded frontend entry, not the
+server version. Run its standalone parsing and rendering regression test:
+
+```sh
+tmp=$(mktemp -d)
+./node_modules/.bin/esbuild tests/ui-build-info.test.tsx --bundle --platform=node --format=cjs --jsx=automatic --outfile="$tmp/ui-build-info.test.cjs"
+node --test "$tmp/ui-build-info.test.cjs"
+```
