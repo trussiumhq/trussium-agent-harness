@@ -5,9 +5,9 @@ import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 import {
-  decodeRunStepSnapshot,
-  encodeRunStepSnapshot,
+  decodeRunStepHistory,
   snapshotForAssistantMessage,
+  updateRunStepHistory,
   type RunStepSnapshot,
   type RunStepSummary,
 } from "./RunStepSnapshot";
@@ -107,6 +107,36 @@ interface LiveRunSteps {
   sessionId: string;
   runId: string;
   events: RunEvent[];
+  updatesInterrupted?: boolean;
+}
+
+interface ObservedRunStepCache {
+  raw: string | null;
+  runs: RunStepSnapshot[];
+}
+
+const maxInMemoryStepSessions = 4;
+
+function readObservedRunStepCache(sessionId: string, known?: ObservedRunStepCache): ObservedRunStepCache {
+  try {
+    const raw = localStorage.getItem(`trussium_steps_${sessionId}`);
+    return known?.raw === raw ? known : { raw, runs: decodeRunStepHistory(raw, sessionId) };
+  } catch {
+    // Storage can be disabled; previously observed Steps in this tab are still useful.
+    return known ?? { raw: null, runs: [] };
+  }
+}
+
+function rememberObservedRunStepCache(
+  cache: Map<string, ObservedRunStepCache>, sessionId: string, known: ObservedRunStepCache,
+) {
+  cache.delete(sessionId);
+  if (!known.runs.length) return;
+  cache.set(sessionId, known);
+  if (cache.size > maxInMemoryStepSessions) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
 }
 
 type StopRequest = { runId: string } & (
@@ -188,11 +218,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const submissionPhase = useRef<"idle" | "starting" | "active">("idle");
   const [isRunActive, setIsRunActive] = useState(false);
   const [liveRunSteps, setLiveRunSteps] = useState<LiveRunSteps | null>(null);
-  const [cachedRunSteps, setCachedRunSteps] = useState<{ scope: string; snapshot: RunStepSnapshot } | null>(null);
+  const [cachedRunSteps, setCachedRunSteps] = useState<{ scope: string; runs: RunStepSnapshot[] } | null>(null);
+  const observedRunStepCache = useRef(new Map<string, ObservedRunStepCache>());
   const mounted = useRef(true);
   const disposeRunStream = useRef<(() => void) | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
-  const [stepHistoryGap, setStepHistoryGap] = useState<{ runId: string; scope: string } | null>(null);
   const [oneOffResult, setOneOffResult] = useState<{
     runId: string;
     scope: string;
@@ -238,7 +268,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionMessages = pendingMessages.length ? [...persistedMessages, ...pendingMessages] : persistedMessages;
   const visibleComposerScope = useRef(composerScope);
   const visibleLiveSteps = liveRunSteps?.scope === composerScope ? liveRunSteps : null;
-  const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.snapshot : null;
+  const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.runs : null;
   const events = visibleLiveSteps?.events ?? [];
   const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
   const liveStepsHaveAssistant = visibleLiveSteps
@@ -386,15 +416,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, []);
 
   useEffect(() => {
-    let snapshot: RunStepSnapshot | undefined;
-    if (activeSessionId) {
-      try {
-        snapshot = decodeRunStepSnapshot(localStorage.getItem(`trussium_steps_${activeSessionId}`), activeSessionId);
-      } catch {
-        // A storage denial is not evidence of any observed steps.
-      }
+    if (!activeSessionId) {
+      setCachedRunSteps(null);
+      return;
     }
-    setCachedRunSteps(snapshot ? { scope: composerScope, snapshot } : null);
+    const cache = observedRunStepCache.current;
+    const saved = readObservedRunStepCache(activeSessionId, cache.get(activeSessionId));
+    rememberObservedRunStepCache(cache, activeSessionId, saved);
+    setCachedRunSteps({ scope: composerScope, runs: saved.runs });
   }, [activeSessionId, composerScope]);
 
   const [isLight, setIsLight] = useState<boolean>(() =>
@@ -742,7 +771,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setIsPaused(false);
     setRunStatus("Running...");
     setRunId(acceptedRunId);
-    setStepHistoryGap(null);
     setOneOffResult(activeSessionId ? null : { runId: acceptedRunId, scope, outcome: null });
 
     const es = new EventSource(`${API_BASE}/api/runs/${encodeURIComponent(acceptedRunId)}/events`);
@@ -755,28 +783,47 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     let displayTimer: number | null = null;
     let streamOpen = true;
     let workerReportedCancellation = false;
+    let updatesInterrupted = false;
+    let interruptionToPublish = false;
     function flushDisplayEvents(publish: boolean) {
       if (displayFrame !== null) window.cancelAnimationFrame(displayFrame);
       if (displayTimer !== null) window.clearTimeout(displayTimer);
       displayFrame = null;
       displayTimer = null;
-      if (bufferedEvents.length === 0) return;
-      savedRunEvents = [...savedRunEvents, ...bufferedEvents];
-      bufferedEvents = [];
+      if (bufferedEvents.length === 0 && !interruptionToPublish) return;
+      if (bufferedEvents.length > 0) {
+        savedRunEvents = [...savedRunEvents, ...bufferedEvents];
+        bufferedEvents = [];
+      }
+      interruptionToPublish = false;
       // Write to the session that accepted the run, not the session
       // currently selected when a delayed frame publishes its events.
       if (acceptedOwner.sessionId) {
-        try {
-          const snapshot = encodeRunStepSnapshot({ ...acceptedOwner, events: savedRunEvents });
-          if (snapshot) localStorage.setItem(`trussium_steps_${acceptedOwner.sessionId}`, snapshot);
-        } catch {
-          // Quota and browser storage policy do not prevent on-screen updates.
+        const sessionId = acceptedOwner.sessionId;
+        const cache = observedRunStepCache.current;
+        const previous = readObservedRunStepCache(sessionId, cache.get(sessionId));
+        const update = updateRunStepHistory(previous.runs, {
+          ...acceptedOwner, events: savedRunEvents, updatesInterrupted,
+        });
+        if (update) {
+          let raw = previous.raw;
+          try {
+            if (raw !== update.encoded) localStorage.setItem(`trussium_steps_${sessionId}`, update.encoded);
+            raw = update.encoded;
+          } catch {
+            // Quota and browser storage policy do not prevent on-screen updates.
+          }
+          rememberObservedRunStepCache(cache, sessionId, { raw, runs: update.runs });
+          if (publish && mounted.current && visibleComposerScope.current === scope) {
+            setCachedRunSteps({ scope, runs: update.runs });
+          }
         }
       }
       if (publish && mounted.current) {
         const observed = savedRunEvents;
-        setLiveRunSteps((current) => current?.runId === acceptedOwner.runId
-          ? { ...acceptedOwner, events: observed }
+        const interrupted = updatesInterrupted;
+        setLiveRunSteps((current) => current?.runId === acceptedOwner.runId && current.scope === scope
+          ? { ...acceptedOwner, events: observed, updatesInterrupted: interrupted }
           : current);
       }
     }
@@ -807,7 +854,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       if (!streamOpen) return;
       setSubmissionMessage("Run updates disconnected. The run may still be active.");
       // A connection can reopen without recovering steps published during the gap.
-      setStepHistoryGap((current) => current?.runId === acceptedRunId ? current : { runId: acceptedRunId, scope });
+      if (!updatesInterrupted) {
+        updatesInterrupted = true;
+        interruptionToPublish = true;
+        flushDisplayEvents(true);
+      }
     };
     es.onmessage = (msg) => {
       if (!streamOpen) return;
@@ -1856,8 +1907,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               {sessionMessages.map((m) => {
                 const isUser = m.role === "user";
                 const liveSteps = snapshotForAssistantMessage(visibleLiveSteps, m);
-                const cachedSteps = snapshotForAssistantMessage(visibleCachedSteps, m);
+                const cachedSteps = visibleCachedSteps?.find((snapshot) => snapshotForAssistantMessage(snapshot, m));
                 const runSteps = liveSteps?.events ?? cachedSteps?.events ?? [];
+                const updatesInterrupted = liveSteps?.updatesInterrupted || cachedSteps?.updatesInterrupted;
                 return (
                   <div
                     key={m.id}
@@ -1879,7 +1931,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       wordBreak: "break-word",
                     }}
                   >
-                    {runSteps.length > 0 && (
+                    {(runSteps.length > 0 || updatesInterrupted) && (
                       <details style={{ marginBottom: 8, fontSize: 12, opacity: 0.85 }}>
                         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
                           Steps ({runSteps.length})
@@ -1892,6 +1944,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                             return "";
                           })()}
                         </summary>
+                        {!liveSteps && <p>Steps observed in this browser only.</p>}
+                        {updatesInterrupted && <p role="note">Step updates were interrupted. Some steps may be missing.</p>}
                         {!liveSteps && cachedSteps?.truncated && <p>Earlier steps were not retained in this browser.</p>}
                         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
                           {runSteps.map((s, i) => {
@@ -1943,7 +1997,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
           )}
 
-          {stepHistoryGap?.runId === runId && stepHistoryGap.scope === composerScope && (
+          {visibleLiveSteps?.updatesInterrupted && !liveStepsHaveAssistant && (
             <p role="note" style={{ maxWidth: 960, width: "100%", margin: "0 auto 8px", padding: "0 24px", boxSizing: "border-box", fontSize: 12, color: isLight ? "#475569" : "#cbd5e1" }}>
               Some steps may be missing because run updates were interrupted.
             </p>

@@ -48,3 +48,15 @@ tmp=$(mktemp -d)
 ./node_modules/.bin/esbuild tests/ui-build-info.test.tsx --bundle --platform=node --format=cjs --jsx=automatic --outfile="$tmp/ui-build-info.test.cjs"
 node --test "$tmp/ui-build-info.test.cjs"
 ```
+
+Conversation Steps record only structural events seen in this browser, not a
+complete run receipt. Per conversation, up to four recent observations are
+retained, subject to 200 events per run and the existing 32,000-character
+storage budget. A stream interruption is attached to its exact run. This
+test covers the legacy snapshot, ownership, redaction and limits:
+
+```sh
+tmp=$(mktemp -d)
+./node_modules/.bin/esbuild tests/run-step-snapshot.test.ts --bundle --platform=node --format=cjs --outfile="$tmp/run-step-snapshot.test.cjs"
+node --test "$tmp/run-step-snapshot.test.cjs"
+```

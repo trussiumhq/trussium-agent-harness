@@ -116,7 +116,8 @@ function installProbe(config) {
     document.querySelector('form[aria-label="Run composer"] button[type="submit"]').click();
     await until(() => doneAt !== undefined && stepCount === config.count + 1);
     await wait(60);
-    const events = JSON.parse(localStorage.getItem("trussium_steps_perf-local") || "null");
+    const cached = JSON.parse(localStorage.getItem("trussium_steps_perf-local") || "null");
+    const events = cached?.v === 2 ? cached.runs.at(-1)?.events : cached?.events ?? cached;
     const stepsInOrder = Array.isArray(events) && events.length === config.count + 1 &&
       events.every((event, index) => index === config.count ? event.type === "completed" : event.step === index + 1);
     return {

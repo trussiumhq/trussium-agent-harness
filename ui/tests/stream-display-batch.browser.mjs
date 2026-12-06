@@ -66,6 +66,10 @@ function installFixture() {
     throw new Error(label);
   }
   const cache = (session) => JSON.parse(localStorage.getItem(`trussium_steps_${session}`));
+  const latest = (session) => {
+    const saved = cache(session);
+    return saved?.v === 2 ? saved.runs.at(-1) : saved;
+  };
   const selector = () => document.querySelector('select[aria-label="Session"]');
   const selectSession = (session) => {
     selector().value = session;
@@ -73,7 +77,7 @@ function installFixture() {
   };
   const emit = (source, event) => source.onmessage({ data: JSON.stringify(event) });
   const step = (source, number) => emit(source, { type: "tool_executed", step: number, tool: "MOCK A action" });
-  const cachedSteps = (session) => JSON.stringify(cache(session)?.events.map((event) => event.step));
+  const cachedSteps = (session) => JSON.stringify(latest(session)?.events.map((event) => event.step));
   const bubble = (answer) => Array.from(document.querySelectorAll("div")).find((element) =>
     Array.from(element.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent === answer));
   const summary = (answer) => bubble(answer)?.querySelector("details > summary");
@@ -102,7 +106,7 @@ function installFixture() {
     first.dispatchEvent(new Event("done"));
     await waitFor(() => document.body.textContent.includes("Status: Completed"), "terminal state missing");
     check(cachedSteps("A") === "[1,2,3]" && first.closes === 1 && frames.size === 0 && timers.size === 0, "done lost or duplicated a tail event, or left a pending callback");
-    check(cache("A").v === 1 && cache("A").sessionId === "A" && cache("A").runId === "mock-0",
+    check(cache("A").v === 2 && cache("A").sessionId === "A" && latest("A").runId === "mock-0",
       "first batch did not retain its accepted run/session ownership");
     const raw = localStorage.getItem("trussium_steps_A");
     check(!raw.includes("MOCK A action") && !raw.includes("mock read-only input") && !raw.includes(aCurrent.content),
@@ -122,23 +126,25 @@ function installFixture() {
     check(!document.body.textContent.includes("APPROVAL REQUIRED"), "hydrated display invoked approval UI");
     check(!document.body.textContent.includes("MOCK A action"), "originating session's active events leaked into the selected session");
     check(JSON.stringify(cache("B")) === JSON.stringify(cachedB), "switching sessions rewrote the selected session cache");
-    check(frames.size === 1 && timers.size === 1 && cache("A").runId === "mock-0",
+    check(frames.size === 1 && timers.size === 1 && latest("A").runId === "mock-0",
       "changing session unexpectedly published the pending frame");
     selectSession("A");
     await waitFor(() => selector()?.value === "A" && bubble(aUnrelated.content)
       && document.body.textContent.includes("Steps (0) · Running"), "returning to A lost the live accepted run");
-    check(frames.size === 1 && timers.size === 1 && cache("A").runId === "mock-0",
+    check(frames.size === 1 && timers.size === 1 && latest("A").runId === "mock-0",
       "round trip did not preserve the pending Steps frame");
     frames.values().next().value();
     await waitFor(() => document.body.textContent.includes("Steps (1) · Running"), "pending frame did not publish to A on return");
-    check(cachedSteps("A") === "[1]" && cache("A").runId === "mock-1" && !summary(aUnrelated.content)
+    check(cachedSteps("A") === "[1]" && latest("A").runId === "mock-1" && !summary(aUnrelated.content)
       && frames.size === 0 && timers.size === 0, "returned Steps frame did not retain its accepted run and session");
+    check(cache("A").runs[0].runId === "mock-0" && summary(aCurrent.content)?.textContent.includes("Steps (3)"),
+      "next run replaced an earlier assistant's exact Steps");
 
     step(second, 2);
     selectSession("B");
     await waitFor(() => summary(bCurrent.content)?.textContent.includes("Steps (1)"), "second switch did not restore B");
     window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
-    check(cachedSteps("A") === "[1,2]" && cache("A").runId === "mock-1" && second.closes === 0,
+    check(cachedSteps("A") === "[1,2]" && latest("A").runId === "mock-1" && second.closes === 0,
       "cacheable pagehide did not preserve the originating run without closing");
     step(second, 3);
     if (typeof window.__trussiumProbeUnmount === "function") {

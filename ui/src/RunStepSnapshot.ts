@@ -7,6 +7,7 @@ const stepTypes = [
 ] as const;
 const stepTypeSet = new Set<string>(stepTypes);
 const maxStoredSteps = 200;
+const maxStoredRuns = 4;
 const maxEncodedLength = 32_000;
 
 type RunStepType = (typeof stepTypes)[number];
@@ -26,6 +27,7 @@ interface RunStepOwnership {
 export interface RunStepSnapshot extends RunStepOwnership {
   events: RunStepSummary[];
   truncated: boolean;
+  updatesInterrupted?: true;
 }
 
 interface MessageOwner {
@@ -62,7 +64,9 @@ function projectEvent(value: unknown, fromCache: boolean): RunStepSummary | unde
   return summary;
 }
 
-export function encodeRunStepSnapshot(input: RunStepOwnership & { events: readonly unknown[] }): string | undefined {
+type ObservedSteps = RunStepOwnership & { events: readonly unknown[]; updatesInterrupted?: boolean };
+
+function projectSnapshot(input: ObservedSteps): RunStepSnapshot | undefined {
   if (!validId(input.sessionId) || !validId(input.runId)) return;
   const events: RunStepSummary[] = [];
   let truncated = false;
@@ -75,30 +79,83 @@ export function encodeRunStepSnapshot(input: RunStepOwnership & { events: readon
     }
     events.push(event);
   }
-  if (!events.length) return;
-  return JSON.stringify({
-    v: 1, sessionId: input.sessionId, runId: input.runId, events: events.reverse(), truncated,
-  });
+  if (!events.length && !input.updatesInterrupted) return;
+  return {
+    sessionId: input.sessionId, runId: input.runId, events: events.reverse(), truncated,
+    ...(input.updatesInterrupted ? { updatesInterrupted: true as const } : {}),
+  };
 }
 
-export function decodeRunStepSnapshot(raw: string | null, sessionId: string): RunStepSnapshot | undefined {
-  if (!raw || raw.length > maxEncodedLength || !validId(sessionId)) return;
-  let snapshot: Record<string, unknown> | undefined;
-  try {
-    snapshot = record(JSON.parse(raw));
-  } catch {
-    return;
-  }
-  if (!snapshot || snapshot.v !== 1 || snapshot.sessionId !== sessionId || !validId(snapshot.runId)
-    || typeof snapshot.truncated !== "boolean" || !Array.isArray(snapshot.events)
-    || !snapshot.events.length || snapshot.events.length > maxStoredSteps) return;
+function readSnapshot(
+  snapshot: Record<string, unknown> | undefined,
+  sessionId: string,
+  legacy: boolean,
+): RunStepSnapshot | undefined {
+  const interrupted = !legacy && snapshot?.updatesInterrupted === true;
+  if (!snapshot || !validId(snapshot.runId) || typeof snapshot.truncated !== "boolean"
+    || (snapshot.sessionId !== undefined && snapshot.sessionId !== sessionId)
+    || (!legacy && snapshot.updatesInterrupted !== undefined && !interrupted)
+    || !Array.isArray(snapshot.events) || snapshot.events.length > maxStoredSteps
+    || (!snapshot.events.length && !interrupted)) return;
   const events: RunStepSummary[] = [];
   for (const value of snapshot.events) {
     const event = projectEvent(value, true);
     if (!event) return;
     events.push(event);
   }
-  return { sessionId, runId: snapshot.runId, events, truncated: snapshot.truncated };
+  return {
+    sessionId, runId: snapshot.runId, events, truncated: snapshot.truncated,
+    ...(interrupted ? { updatesInterrupted: true as const } : {}),
+  };
+}
+
+export function decodeRunStepHistory(raw: string | null, sessionId: string): RunStepSnapshot[] {
+  if (!raw || raw.length > maxEncodedLength || !validId(sessionId)) return [];
+  let envelope: Record<string, unknown> | undefined;
+  try {
+    envelope = record(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+  if (!envelope || envelope.sessionId !== sessionId) return [];
+  if (envelope.v === 1) {
+    const snapshot = readSnapshot(envelope, sessionId, true);
+    return snapshot ? [snapshot] : [];
+  }
+  if (envelope.v !== 2 || !Array.isArray(envelope.runs) || envelope.runs.length > maxStoredRuns) return [];
+  const runs: RunStepSnapshot[] = [];
+  const knownRuns = new Set<string>();
+  for (const value of envelope.runs) {
+    const snapshot = readSnapshot(record(value), sessionId, false);
+    if (!snapshot || knownRuns.has(snapshot.runId)) return [];
+    knownRuns.add(snapshot.runId);
+    runs.push(snapshot);
+  }
+  return runs;
+}
+
+/** Preserve recent observations under the old per-conversation byte budget. */
+export function updateRunStepHistory(
+  previous: readonly RunStepSnapshot[],
+  input: ObservedSteps,
+): { runs: RunStepSnapshot[]; encoded: string } | undefined {
+  const snapshot = projectSnapshot(input);
+  if (!snapshot) return;
+  const ownHistory = previous.filter((run) => run.sessionId === snapshot.sessionId);
+  const matching = ownHistory.find((run) => run.runId === snapshot.runId);
+  if (matching?.updatesInterrupted) snapshot.updatesInterrupted = true;
+  const runs = [...ownHistory.filter((run) => run.runId !== snapshot.runId), snapshot].slice(-maxStoredRuns);
+  const encode = () => JSON.stringify({
+    v: 2,
+    sessionId: snapshot.sessionId,
+    runs: runs.map(({ runId, events, truncated, updatesInterrupted }) => ({ runId, events, truncated, updatesInterrupted })),
+  });
+  let encoded = encode();
+  while (encoded.length > maxEncodedLength && runs.length > 1) {
+    runs.shift();
+    encoded = encode();
+  }
+  return encoded.length <= maxEncodedLength ? { runs, encoded } : undefined;
 }
 
 /** Match by recorded ownership, never by a message's position in the transcript. */
