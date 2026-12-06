@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.27.1 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Preserve keyboard focus across browser panel toggles
+  ([#89](https://github.com/trussiumhq/trussium-agent-harness/pull/89),
+  [`296308e`](https://github.com/trussiumhq/trussium-agent-harness/commit/296308ec104188af85be7ed433b5514b2aa4d9bf))
+
+### Build System
+
+- **ui**: Refresh bundled browser panel focus
+  ([#89](https://github.com/trussiumhq/trussium-agent-harness/pull/89),
+  [`296308e`](https://github.com/trussiumhq/trussium-agent-harness/commit/296308ec104188af85be7ed433b5514b2aa4d9bf))
+
+
 ## v0.27.0 (2026-12-06)
 
 ### Build System
