@@ -5,7 +5,8 @@ import { CapabilityCatalog } from "../src/CapabilityCatalog";
 
 test("exposes a native disclosure and clearly distinguishes roles, skills, and adapters", () => {
   const html = renderToStaticMarkup(<CapabilityCatalog isLight={false} />);
-  assert.match(html, /^<details\b[^>]*><summary\b[^>]*>Capability reference<\/summary>/);
+  assert.match(html, /^<details\b[^>]*><summary\b[^>]*aria-label="Capabilities reference"[^>]*>Capabilities<\/summary>/);
+  assert.match(html, /aria-label="Read-only capability reference"/);
   assert.match(html, /built-in roles, not selectable agent profiles/);
   assert.match(html, /does not load or select skills/);
   assert.match(html, /Configured by the runtime owner/);

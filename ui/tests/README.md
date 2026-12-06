@@ -31,12 +31,11 @@ tmp=$(mktemp -d)
 node --test "$tmp/capability-catalog.test.cjs"
 ```
 
-The catalog is nested under **Run details** and receives only the theme, not
-workspace settings. On desktop and at 390 px, open Run details, Tab to the
-collapsed capability reference, and press Enter. Tab then Enter on a Copy
-button should only copy the named example and announce the result, never submit
-the composer or make a request. Escape closes the nested reference and returns
-focus to its summary; a second Escape closes Run details. Pending Approve and
-Deny buttons must remain visible and clickable with the popover open.
-Providers/MCP remain unverified descriptions rather than live status or
-selectors.
+The catalog is a separate **Capabilities** disclosure in the workbench header
+and receives only the theme, not workspace settings. On desktop and at 390 px,
+Tab to Capabilities and press Enter. Tab then Enter on a Copy button should only
+copy the named example and announce the result, never submit the composer or
+make a request. Escape closes the reference and returns focus to its summary.
+Pending Approve and Deny buttons must remain visible and reachable when the
+reference is open. Providers/MCP remain unverified descriptions rather than
+live status or selectors. The workbench browser fixture covers these checks.

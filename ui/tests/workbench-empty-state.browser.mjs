@@ -1,7 +1,7 @@
 // Run against a disposable Vite build:
 // node ui/node_modules/vite/bin/vite.js build ui --outDir /tmp/trussium-workbench-build
 // CHROME_BIN="/path/to/Chrome" node ui/tests/workbench-empty-state.browser.mjs /tmp/trussium-workbench-build
-// Optional screenshots: SCREENSHOT_PATH, BROWSER_FOCUS_SCREENSHOT_PATH, NARROW_SCOPE_SCREENSHOT_PATH.
+// Optional screenshots: SCREENSHOT_PATH, BROWSER_FOCUS_SCREENSHOT_PATH, NARROW_SCOPE_SCREENSHOT_PATH, CAPABILITY_SCREENSHOT_PATH.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -24,8 +24,20 @@ function installFixture() {
   const known = fixture.has("known");
   const approvalMode = fixture.has("unknown") ? undefined : named ? "auto" : "prompt";
   const streams = [];
+  const clipboardWrites = [];
+  let clipboardRejected = false;
+  let requestCount = 0;
   let postCount = 0;
+  if (fixture.has("capabilities")) {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async (text) => {
+        if (clipboardRejected) throw new Error("Synthetic clipboard error");
+        clipboardWrites.push(text);
+      },
+    } });
+  }
   window.fetch = (url, options) => {
+    requestCount++;
     if (options?.method === "POST") postCount++;
     if (url === "/api/runs" && known && options?.method === "POST") {
       return Promise.resolve(Response.json({ id: "synthetic-run" }, { status: 201 }));
@@ -67,6 +79,7 @@ function installFixture() {
   const scope = () => document.querySelector('.run-scope');
   const scopeGroup = () => document.querySelector('[aria-label="Run scope"]');
   const details = () => document.querySelector('.run-details-control');
+  const capabilities = () => document.querySelector(".workbench-header .workbench-capabilities");
   const context = () => document.querySelector('[aria-label="Context and model"]');
   const runtime = () => document.querySelector('[aria-label="Aggregate runtime usage"]');
   const model = () => document.querySelector('select[aria-label="Model"]');
@@ -173,7 +186,48 @@ function installFixture() {
     check(postCount === 0, "scope disclosure made a POST");
   }
 
+  async function testCapabilities() {
+    await waitFor(textbox, "workbench did not appear");
+    await waitFor(() => model()?.selectedOptions[0].textContent.includes("Default model (auto)"), "mock app did not settle");
+    await settle();
+    if (narrow) check(innerWidth === 390, "capability disclosure test did not run at exactly 390px");
+    const disclosure = capabilities();
+    check(disclosure, "Capabilities reference is missing from the workbench header");
+    const summary = disclosure.querySelector("summary");
+    const panel = disclosure.querySelector(".workbench-capability-panel");
+    check(summary.textContent.trim() === "Capabilities" && contained(summary), "discoverable capability label is missing or clipped");
+    check(!details().querySelector(".workbench-capabilities") && document.querySelectorAll(".workbench-capabilities").length === 1, "reference was duplicated under Run details");
+    check(!disclosure.open && panel.getClientRects().length === 0, "reference should start collapsed");
+    const requestsBefore = requestCount;
+    openDisclosure(disclosure);
+    const bounds = bound(panel);
+    const composer = document.querySelector('[aria-label="Run composer"]');
+    check(panel.getClientRects().length > 0 && contained(panel) && panel.scrollWidth <= panel.clientWidth + 1, "reference panel overflows the workbench");
+    check(bounds.bottom <= bound(composer).top, "reference covers the primary composer");
+    panel.focus();
+    check(document.activeElement === panel && panel.tabIndex === 0 && panel.scrollHeight > panel.clientHeight,
+      "scrolling static catalog sections is not keyboard reachable");
+    check(panel.textContent.includes("Reference only") && panel.textContent.includes("does not load or select skills"), "reference gives a false impression of live skills");
+    check(!details().open, "opening the reference changed Run details state");
+    const command = panel.querySelector('button[aria-label="Copy trussium version"]');
+    if (fixture.has("capture")) {
+      summary.focus();
+      markMock();
+      return;
+    }
+    command.focus();
+    command.click();
+    await waitFor(() => panel.querySelector('[role="status"]').textContent.includes("Copied trussium version"), "copy was not announced");
+    check(clipboardWrites.length === 1 && clipboardWrites[0] === "trussium version", "copy did not use exactly the named text");
+    clipboardRejected = true;
+    command.click();
+    await waitFor(() => panel.querySelector('[role="status"]').textContent.includes("Clipboard unavailable"), "copy failure was not announced");
+    escapeDisclosure(disclosure, command);
+    check(requestCount === requestsBefore && postCount === 0, "capability navigation or copy made a request");
+  }
+
   async function test() {
+    if (fixture.has("capabilities")) return testCapabilities();
     if (fixture.has("browser-focus")) return testBrowserFocus();
     if (longScope) return testLongScope();
     await waitFor(textbox, "goal does not have an accessible name");
@@ -263,6 +317,15 @@ function installFixture() {
       escapeDisclosure(details());
       emit("approval_required", { tool: "Synthetic approval" });
       await waitFor(() => document.body.textContent.includes("APPROVAL REQUIRED"), "live blocking approval was hidden with Run details closed");
+      openDisclosure(capabilities());
+      const approvalButtons = Array.from(document.querySelectorAll("button")).filter((button) =>
+        ["Approve", "Deny"].includes(button.textContent.trim()),
+      );
+      check(approvalButtons.length === 2 && approvalButtons.every((button) => {
+        const rect = bound(button);
+        return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === button;
+      }), "capability panel hid existing approval controls");
+      escapeDisclosure(capabilities());
       check(postCount === 1 && !details().open, "mock UI made an unexpected approval or run request");
       emit("completed", { final_answer: "Synthetic result." });
       streams[0].dispatchEvent(new Event("done"));
@@ -300,7 +363,7 @@ const server = createServer(async (req, res) => {
   const path = url.pathname;
   if (path === "/narrow-host") {
     let fixtureOptions = "narrow=1";
-    for (const flag of ["capture", "browser-focus", "long-scope", "large-text"]) {
+    for (const flag of ["capture", "browser-focus", "long-scope", "large-text", "capabilities", "known"]) {
       if (url.searchParams.has(flag)) fixtureOptions += `&amp;${flag}=1`;
     }
     return res.setHeader("Content-Type", "text/html").end(narrowHost.replace("narrow=1", fixtureOptions));
@@ -334,6 +397,13 @@ async function runChrome(query, size, extra) {
   }
 }
 try {
+  await runChrome("narrow-host?capabilities=1", "390,690", ["--dump-dom"]);
+  await runChrome("?capabilities=1", "900,600", ["--dump-dom"]);
+  if (process.env.CAPABILITY_SCREENSHOT_PATH) {
+    const image = resolve(process.env.CAPABILITY_SCREENSHOT_PATH);
+    await runChrome("narrow-host?capabilities=1&capture=1", "390,690", [`--screenshot=${image}`]);
+    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
+  }
   if (process.env.NARROW_SCOPE_SCREENSHOT_PATH) {
     const image = resolve(process.env.NARROW_SCOPE_SCREENSHOT_PATH);
     await runChrome("narrow-host?long-scope=1&capture=1", "390,690", [`--screenshot=${image}`]);
@@ -346,6 +416,7 @@ try {
   await runChrome("", "900,510", ["--dump-dom"]);
   await runChrome("?named=1", "900,510", ["--dump-dom"]);
   await runChrome("?known=1", "900,510", ["--dump-dom"]);
+  await runChrome("narrow-host?known=1", "390,690", ["--dump-dom"]);
   await runChrome("?unknown=1", "900,510", ["--dump-dom"]);
   await runChrome("narrow-host", "390,690", ["--dump-dom"]);
   if (process.env.SCREENSHOT_PATH) {

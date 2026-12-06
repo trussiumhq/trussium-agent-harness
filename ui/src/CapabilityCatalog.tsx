@@ -38,7 +38,7 @@ export function CapabilityCatalog({ isLight }: { isLight: boolean }) {
 
   return (
     <details
-      style={{ border: `1px solid ${border}`, borderRadius: 8, fontSize: 13, padding: "8px 12px" }}
+      className="workbench-capabilities"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !event.currentTarget.open) return;
         event.preventDefault();
@@ -47,8 +47,14 @@ export function CapabilityCatalog({ isLight }: { isLight: boolean }) {
         event.currentTarget.querySelector("summary")?.focus();
       }}
     >
-      <summary style={{ cursor: "pointer", fontWeight: 600 }}>Capability reference</summary>
-      <div style={{ lineHeight: 1.5, color: secondary }}>
+      <summary aria-label="Capabilities reference" style={{ borderColor: border, color: text }}>Capabilities</summary>
+      <div
+        className="workbench-capability-panel"
+        role="group"
+        aria-label="Read-only capability reference"
+        tabIndex={0}
+        style={{ border: `1px solid ${border}`, background: isLight ? "#ffffff" : "#18181b", borderRadius: 8, fontSize: 13, padding: "8px 12px", lineHeight: 1.5, color: secondary }}
+      >
         <p style={{ margin: "6px 0" }}>Reference only. This panel does not check which tools are connected or change what a run can use.</p>
         <section aria-label="Agent roles">
           <h3 style={headingStyle}>Agents</h3>
