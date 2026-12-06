@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.30.3 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Keep accepted prompts visible across conversation switches
+  ([#111](https://github.com/trussiumhq/trussium-agent-harness/pull/111),
+  [`48ac1bc`](https://github.com/trussiumhq/trussium-agent-harness/commit/48ac1bc1f91ea890478fb7335843ac6f85f04827))
+
+- **ui**: Retain accepted prompts while switching conversations
+  ([#111](https://github.com/trussiumhq/trussium-agent-harness/pull/111),
+  [`48ac1bc`](https://github.com/trussiumhq/trussium-agent-harness/commit/48ac1bc1f91ea890478fb7335843ac6f85f04827))
+
+### Testing
+
+- **ui**: Cover an accepted prompt across conversation switches
+  ([#111](https://github.com/trussiumhq/trussium-agent-harness/pull/111),
+  [`48ac1bc`](https://github.com/trussiumhq/trussium-agent-harness/commit/48ac1bc1f91ea890478fb7335843ac6f85f04827))
+
+
 ## v0.30.2 (2026-12-06)
 
 ### Bug Fixes
