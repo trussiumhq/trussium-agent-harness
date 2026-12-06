@@ -746,7 +746,7 @@ export function App() {
         }
       }
       queueDisplayEvent(ev);
-      if (ev.subagent_id) {
+      if (ev.subagent_id && ev.type !== "model_attempt") {
         setSubagents((prev) => {
           const existing = prev[ev.subagent_id as string];
           const nextStatus =
@@ -762,7 +762,7 @@ export function App() {
           };
         });
       }
-      if (ev.agent && !ev.subagent_id) {
+      if (ev.agent && !ev.subagent_id && ev.type !== "model_attempt") {
         setActiveAgent(ev.agent);
         const model = ev.model;
         if (typeof model === "string" && model.trim()) {
@@ -1632,7 +1632,7 @@ export function App() {
                                   {delta && <span style={{ fontSize: 11, color: "#94a3b8" }}>{delta}</span>}
                                   {"model" in s && s.model && (
                                     <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                                      {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                                      {s.type === "model_attempt" ? "Requested model: " : s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
                                     </span>
                                   )}
                                 </span>
@@ -1701,7 +1701,7 @@ export function App() {
                       </span>
                       {s.model && (
                         <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                          {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                          {s.type === "model_attempt" ? "Requested model: " : s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
                         </span>
                       )}
                     </div>
@@ -1828,6 +1828,7 @@ export function App() {
                   <dl className="run-detail-list" role="group" aria-label="Context and model">
                     <dt>{visibleRunContext ? "Reported run model:" : "Selected model:"}</dt>{" "}<dd>{modelName}</dd>
                     <dt>Configured fallback:</dt>{" "}<dd>{settings?.fallback_model || (settings ? "None specified" : "Not reported")}</dd>
+                    <dt>Auto backup:</dt>{" "}<dd>Used only if Auto cannot select an initial model, not after a failed call.</dd>
                     <dt>Transport retry:</dt>{" "}<dd>Once only if the request did not reach the runtime. An uncertain timeout is not resent by the Harness.</dd>
                     {contextLimit !== undefined && (
                       <><dt>Reported model window:</dt>{" "}<dd>{contextLimit.toLocaleString()} tokens</dd></>
