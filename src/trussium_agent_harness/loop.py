@@ -24,7 +24,10 @@ SIDE_EFFECT_TOOLS = frozenset(
         "edit_file",
         "run_command",
         "browser_click",
+        "browser_click_at",
         "browser_type",
+        "browser_type_text",
+        "browser_press_key",
         "desktop_click",
         "desktop_type",
         "desktop_hotkey",
@@ -146,9 +149,9 @@ def _extract_inline_tool_calls(text: str, allowed_names: set[str]) -> list[dict[
         except json.JSONDecodeError:
             continue
         if isinstance(obj, dict):
-            name = str(obj.get("name", ""))
+            name = obj.get("name")
             args = obj.get("arguments")
-            if name in allowed_names and isinstance(args, dict):
+            if isinstance(name, str) and name in allowed_names and isinstance(args, dict):
                 calls.append({"id": f"inline-{len(calls) + 1}", "name": name, "arguments": args})
     return calls
 
@@ -227,13 +230,16 @@ class MCPSandboxClient:
     def list_tools(self) -> list[dict[str, Any]]:
         data = self._rpc("tools/list", {})
         tools = data.get("tools", [])
+        if not isinstance(tools, list):
+            return []
         return [
             {
-                "name": str(t["name"]),
+                "name": t["name"],
                 "description": str(t.get("description", "")),
                 "parameters": dict(t.get("inputSchema", {"type": "object", "properties": {}})),
             }
             for t in tools
+            if isinstance(t, Mapping) and isinstance(t.get("name"), str)
         ]
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -256,8 +262,9 @@ class MCPSandboxClient:
         return result
 
 
+DELEGATE_SUBAGENT_NAME = "delegate_subagent"
 DELEGATE_SUBAGENT_TOOL: dict[str, Any] = {
-    "name": "delegate_subagent",
+    "name": DELEGATE_SUBAGENT_NAME,
     "description": (
         "Delegate a focused subtask to a specialized subagent (coding, browser, or vision) "
         "with its own isolated context and model. Multiple delegate_subagent calls in one "
@@ -472,6 +479,7 @@ class AgentHarness:
         role: str,
         goal: str,
         requested_model: str | None,
+        parent_tools: frozenset[str],
         max_steps: int | None = None,
         allowed_tools: Sequence[str] | None = None,
     ) -> dict[str, Any]:
@@ -484,8 +492,10 @@ class AgentHarness:
         if max_steps is not None:
             bounded_steps = max(1, min(20, int(max_steps)))
             sub_config = replace(sub_config, max_steps=bounded_steps)
+        # A run may narrow its child's scope; it cannot add tools it did not
+        # advertise itself. An explicit empty list grants no sandbox tools.
         scoped_tools = (
-            frozenset(str(t) for t in allowed_tools if str(t).strip()) if allowed_tools else None
+            parent_tools if allowed_tools is None else parent_tools.intersection(allowed_tools)
         )
         resolved_model = self._resolve_model_for_agent_with_config(sub_config, normalized_role)
         self._emit(
@@ -579,15 +589,30 @@ class AgentHarness:
         )
         compact_mode = _is_compact_model(initial_model)
 
+        known_tool_names = {DELEGATE_SUBAGENT_NAME}
         if chat_only:
             tools: list[dict[str, Any]] = []
             effective_system = CHAT_SYSTEM_PROMPT
         else:
-            all_tools = self._sandbox.list_tools()
+            # A sandbox cannot advertise the internal delegation tool on the
+            # harness's behalf.
+            all_tools = [
+                t
+                for t in self._sandbox.list_tools()
+                if isinstance(t.get("name"), str)
+                and t["name"]
+                and t["name"] == t["name"].strip()
+                and t["name"] != DELEGATE_SUBAGENT_NAME
+            ]
+            known_tool_names.update(t["name"] for t in all_tools)
             tools = self._select_tools(all_tools, goal)
             if self._allowed_tools is not None:
-                tools = [t for t in tools if str(t.get("name")) in self._allowed_tools]
-            if self._allow_subagents and not compact_mode:
+                tools = [t for t in tools if t["name"] in self._allowed_tools]
+            if (
+                self._allow_subagents
+                and not compact_mode
+                and (self._allowed_tools is None or DELEGATE_SUBAGENT_NAME in self._allowed_tools)
+            ):
                 tools = [*tools, DELEGATE_SUBAGENT_TOOL]
             if system_prompt is not None:
                 effective_system = system_prompt
@@ -596,6 +621,10 @@ class AgentHarness:
             else:
                 effective_system = DEFAULT_SYSTEM_PROMPT
 
+        # The exact run-specific advertised names are the dispatch boundary.
+        # No case folding, trimming, or alias translation can widen it.
+        effective_tool_names = frozenset(t["name"] for t in tools)
+        delegatable_tool_names = effective_tool_names.difference({DELEGATE_SUBAGENT_NAME})
         messages: list[dict[str, Any]] = []
         if effective_system:
             messages.append({"role": "system", "content": effective_system})
@@ -659,11 +688,11 @@ class AgentHarness:
                 }
             )
 
-            tool_calls = assistant_msg.get("tool_calls") or []
+            raw_tool_calls = assistant_msg.get("tool_calls")
+            tool_calls = raw_tool_calls if isinstance(raw_tool_calls, list) else []
             if not tool_calls and tools:
                 tool_calls = _extract_inline_tool_calls(
-                    str(assistant_msg.get("content") or ""),
-                    {str(t.get("name")) for t in tools},
+                    str(assistant_msg.get("content") or ""), set(effective_tool_names)
                 )
             if not tool_calls:
                 answer = str(assistant_msg.get("content") or "")
@@ -678,8 +707,9 @@ class AgentHarness:
                             "role": "user",
                             "content": (
                                 "Do not output raw JSON or an empty reply. Either invoke one of "
-                                "your provided tools (e.g. run_command, write_file, "
-                                "browser_navigate) or return a concise plain-text answer."
+                                "your provided tools or return a concise plain-text answer."
+                                if tools
+                                else "Reply in plain text without invoking tools."
                             ),
                         }
                     )
@@ -719,8 +749,72 @@ class AgentHarness:
                     final_answer=answer,
                 )
 
-            delegate_calls = [c for c in tool_calls if str(c.get("name")) == "delegate_subagent"]
-            regular_calls = [c for c in tool_calls if str(c.get("name")) != "delegate_subagent"]
+            delegate_calls: list[dict[str, Any]] = []
+            regular_calls: list[dict[str, Any]] = []
+            for call in tool_calls:
+                call_id = call.get("id") if isinstance(call, Mapping) else None
+                name = call.get("name") if isinstance(call, Mapping) else None
+                arguments = call.get("arguments") if isinstance(call, Mapping) else None
+                known_name = name if isinstance(name, str) and name in known_tool_names else None
+
+                reason: str | None = None
+                message = ""
+                if not isinstance(call_id, str) or not call_id:
+                    reason = "tool_request_invalid"
+                    message = "The tool request could not be identified."
+                elif known_name is None:
+                    reason = "tool_not_recognized"
+                    message = "The requested tool is not recognized for this run."
+                elif known_name not in effective_tool_names:
+                    reason = "tool_outside_scope"
+                    message = "This tool is not available in the current run or role."
+                elif arguments is not None and not isinstance(arguments, Mapping):
+                    reason = "tool_request_invalid"
+                    message = "The tool request was not formatted correctly."
+                else:
+                    args = dict(arguments or {})
+                    if known_name == DELEGATE_SUBAGENT_NAME:
+                        requested_tools = args.get("allowed_tools")
+                        requested_steps = args.get("max_steps")
+                        if (
+                            "allowed_tools" in args
+                            and (
+                                not isinstance(requested_tools, list)
+                                or not all(isinstance(item, str) for item in requested_tools)
+                            )
+                        ) or (
+                            requested_steps is not None
+                            and (
+                                not isinstance(requested_steps, int)
+                                or isinstance(requested_steps, bool)
+                            )
+                        ):
+                            reason = "tool_request_invalid"
+                            message = "The delegated scope or step budget is not valid."
+                        else:
+                            delegate_calls.append({"id": call_id, "arguments": args})
+                    else:
+                        regular_calls.append({"id": call_id, "name": known_name, "arguments": args})
+
+                if reason is None:
+                    continue
+                denied_message: dict[str, Any] = {
+                    "type": "tool_denied",
+                    "step": step,
+                    "reason": reason,
+                    "message": message,
+                }
+                if known_name is not None:
+                    denied_message["tool"] = known_name
+                self._emit(denied_message)
+                if isinstance(call_id, str) and call_id:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": json.dumps({"error": reason, "message": message}),
+                        }
+                    )
 
             if delegate_calls:
                 with ThreadPoolExecutor(max_workers=min(4, len(delegate_calls))) as pool:
@@ -732,6 +826,7 @@ class AgentHarness:
                                 step=step,
                                 role=str((call.get("arguments") or {}).get("role", "coding")),
                                 goal=str((call.get("arguments") or {}).get("goal", "")),
+                                parent_tools=delegatable_tool_names,
                                 requested_model=(
                                     str(call["arguments"]["model"])
                                     if isinstance(call.get("arguments"), Mapping)
@@ -839,7 +934,7 @@ class AgentHarness:
         if any(keyword in lowered for keyword in _UI_KEYWORDS):
             return all_tools
         scoped = [tool for tool in all_tools if tool.get("name") in CODING_TOOLS]
-        return scoped or all_tools
+        return scoped
 
     @staticmethod
     def _default_prompt(tool_name: str, arguments: Mapping[str, Any]) -> bool:

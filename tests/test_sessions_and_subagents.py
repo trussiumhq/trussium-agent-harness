@@ -109,7 +109,7 @@ class _ConcurrentSubagentTrussium:
 def test_concurrent_subagent_delegation_emits_attributed_events() -> None:
     cfg = HarnessConfig(
         trussium_url="http://127.0.0.1:9000",
-        coding_model="auto",
+        coding_model="fixture-wide",
         vision_model="auto",
         mcp_sandbox_url="http://127.0.0.1:8080/v1/mcp",
         mcp_sandbox_token="tok",
@@ -121,7 +121,7 @@ def test_concurrent_subagent_delegation_emits_attributed_events() -> None:
         trussium_client=_ConcurrentSubagentTrussium(),
         sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
         on_event=events.append,
-    ).run("Delegate two tasks concurrently")
+    ).run("Delegate two project-file tasks concurrently")
 
     assert res.status == "completed"
     assert res.final_answer == "Both subagents finished cleanly."
@@ -265,7 +265,7 @@ def test_subagent_budget_allowed_tools_and_cancellation() -> None:
 
     cfg = HarnessConfig(
         trussium_url="http://127.0.0.1:9000",
-        coding_model="qwen2.5-coder:7b",
+        coding_model="fixture-wide",
         vision_model="gemini-3.5-flash-lite",
         mcp_sandbox_url="http://127.0.0.1:8080/v1/mcp",
         mcp_sandbox_token="tok",
