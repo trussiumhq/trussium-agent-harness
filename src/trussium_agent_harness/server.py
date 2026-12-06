@@ -61,6 +61,7 @@ class RunStartRequest(BaseModel):
     vision_model: str | None = None
     max_steps: int = Field(default=20, ge=1, le=100)
     max_tokens: int | None = Field(default=None, ge=1)
+    reasoning_effort: str = "auto"
     max_cost_usd: float | None = Field(default=None, gt=0.0)
 
 
@@ -572,6 +573,7 @@ def create_app(
             mcp_sandbox_url=sandbox_url,
             mcp_sandbox_token=settings.mcp_sandbox_token,
             fallback_model=settings.fallback_model,
+            reasoning_effort=payload.reasoning_effort,
             available_models=tuple(discovered),
             approval_mode=settings.approval_mode,
             max_steps=payload.max_steps,

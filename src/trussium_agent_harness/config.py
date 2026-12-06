@@ -28,6 +28,7 @@ class HarnessConfig:
     mcp_sandbox_token: str
     trussium_api_key: str | None = None
     fallback_model: str = ""
+    reasoning_effort: str = "auto"
     available_models: tuple[str, ...] = ()
     approval_mode: ApprovalMode = "prompt"
     max_steps: int = 20
