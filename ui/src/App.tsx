@@ -660,6 +660,12 @@ export function App() {
     setLiveRunSteps({ ...acceptedOwner, events: [] });
     if (visibleComposerScope.current === scope) {
       if (latestGoal.current === draft) updateGoal("");
+      // A read started before acceptance cannot include this optimistic prompt.
+      // The post-run refresh starts a new generation after the server has saved it.
+      const read = sessionRead.current;
+      if (activeSessionId && read.sessionId === activeSessionId) {
+        sessionRead.current = { sessionId: activeSessionId, generation: read.generation + 1 };
+      }
       setSessionTranscript((current) => ({
         sessionId: activeSessionId,
         messages: [
