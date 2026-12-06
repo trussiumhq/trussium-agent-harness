@@ -2,6 +2,43 @@
 
 <!-- version list -->
 
+## v0.30.0 (2026-12-06)
+
+### Bug Fixes
+
+- Bound model retries and label reported usage
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+- **loop**: Bound and report model completion attempts
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+- **loop**: Preserve ordinary JSON model answers
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+- **ui**: Clarify when Auto can select the configured fallback
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+- **ui**: Distinguish requested models from reported usage
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+### Build System
+
+- **ui**: Refresh model attempt display assets
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+### Features
+
+- **ui**: Show reported or unknown model call usage
+  ([#103](https://github.com/trussiumhq/trussium-agent-harness/pull/103),
+  [`1c0585f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1c0585f89ecb5f6d35db6d33d1a37c4f12397c6c))
+
+
 ## v0.29.0 (2026-12-06)
 
 ### Bug Fixes
