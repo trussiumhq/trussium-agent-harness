@@ -55,6 +55,19 @@ interface SessionMessage {
   created_at: string;
 }
 
+interface AcceptedConversationPrompt extends SessionMessage {
+  scope: string;
+  run_id: string;
+  role: "user";
+}
+
+const maxAcceptedConversationPrompts = 16;
+
+function isPersistedPrompt(message: SessionMessage, pending: AcceptedConversationPrompt): boolean {
+  return message.session_id === pending.session_id && message.run_id === pending.run_id
+    && message.role === "user";
+}
+
 interface SubagentCard {
   id: string;
   role: string;
@@ -203,8 +216,10 @@ export function App() {
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
   const [sessionTranscript, setSessionTranscript] = useState<{ sessionId: string; messages: SessionMessage[] } | null>(null);
+  // Accepted prompts are not yet in the store and must not be tied to whichever transcript is selected.
+  const [acceptedPrompts, setAcceptedPrompts] = useState<AcceptedConversationPrompt[]>([]);
+  const nextPromptDisplayId = useRef(-1);
   const sessionRead = useRef({ sessionId: "", generation: 0 });
-  const sessionMessages = sessionTranscript?.sessionId === activeSessionId ? sessionTranscript.messages : [];
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [showLeftSidebar, setShowLeftSidebar] = useState(
@@ -215,6 +230,11 @@ export function App() {
   const moveBrowserFocus = useRef(false);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
+  const persistedMessages = sessionTranscript?.sessionId === activeSessionId ? sessionTranscript.messages : [];
+  const pendingMessages = acceptedPrompts.filter((prompt) => prompt.scope === composerScope
+    && prompt.session_id === activeSessionId
+    && !persistedMessages.some((message) => isPersistedPrompt(message, prompt)));
+  const sessionMessages = pendingMessages.length ? [...persistedMessages, ...pendingMessages] : persistedMessages;
   const visibleComposerScope = useRef(composerScope);
   const visibleLiveSteps = liveRunSteps?.scope === composerScope ? liveRunSteps : null;
   const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.snapshot : null;
@@ -482,7 +502,12 @@ export function App() {
       // The same conversation can be selected again while its older read is still pending.
       if (!mounted.current || sessionRead.current.sessionId !== sessionId || sessionRead.current.generation !== generation) return;
       if (Array.isArray(messages)) {
-        setSessionTranscript({ sessionId, messages: messages.filter((message) => message?.session_id === sessionId) });
+        const scopedMessages: SessionMessage[] = messages.filter((message) => message?.session_id === sessionId);
+        setSessionTranscript({ sessionId, messages: scopedMessages });
+        setAcceptedPrompts((current) => {
+          const unpersisted = current.filter((prompt) => !scopedMessages.some((message) => isPersistedPrompt(message, prompt)));
+          return unpersisted.length === current.length ? current : unpersisted;
+        });
       }
     } catch {
       // A failed refresh must not clear the conversation's most recent transcript.
@@ -668,6 +693,22 @@ export function App() {
     setIsRunActive(true);
     const acceptedOwner = { scope, sessionId: activeSessionId, runId: acceptedRunId };
     setLiveRunSteps({ ...acceptedOwner, events: [] });
+    if (activeSessionId) {
+      // Negative, UI-only IDs cannot collide with saved rows or another prompt accepted in the same clock tick.
+      const optimistic: AcceptedConversationPrompt = {
+        id: nextPromptDisplayId.current--,
+        scope,
+        session_id: activeSessionId,
+        run_id: acceptedRunId,
+        role: "user",
+        content: submittedGoal,
+        created_at: new Date().toISOString(),
+      };
+      setAcceptedPrompts((current) => [
+        ...current.filter((prompt) => prompt.session_id !== activeSessionId || prompt.run_id !== acceptedRunId),
+        optimistic,
+      ].slice(-maxAcceptedConversationPrompts));
+    }
     if (visibleComposerScope.current === scope) {
       if (latestGoal.current === draft) updateGoal("");
       // A read started before acceptance cannot include this optimistic prompt.
@@ -676,19 +717,21 @@ export function App() {
       if (activeSessionId && read.sessionId === activeSessionId) {
         sessionRead.current = { sessionId: activeSessionId, generation: read.generation + 1 };
       }
-      setSessionTranscript((current) => ({
-        sessionId: activeSessionId,
-        messages: [
-          ...(current?.sessionId === activeSessionId ? current.messages : []),
-          {
-            id: Date.now(),
-            session_id: activeSessionId,
-            role: "user",
-            content: submittedGoal,
-            created_at: new Date().toISOString(),
-          },
-        ],
-      }));
+      if (!activeSessionId) {
+        setSessionTranscript((current) => ({
+          sessionId: activeSessionId,
+          messages: [
+            ...(current?.sessionId === activeSessionId ? current.messages : []),
+            {
+              id: Date.now(),
+              session_id: activeSessionId,
+              role: "user",
+              content: submittedGoal,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }));
+      }
     }
     setPendingApproval(null);
     setPreviewSrc(null);
