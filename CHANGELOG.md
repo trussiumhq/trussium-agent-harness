@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.30.4 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Identify the frontend loaded in Settings
+  ([#113](https://github.com/trussiumhq/trussium-agent-harness/pull/113),
+  [`91e86fd`](https://github.com/trussiumhq/trussium-agent-harness/commit/91e86fdb4db30785cfbf0985dad74251569a986e))
+
+
 ## v0.30.3 (2026-12-06)
 
 ### Bug Fixes
