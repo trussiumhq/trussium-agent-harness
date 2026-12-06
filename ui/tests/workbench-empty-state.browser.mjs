@@ -1,7 +1,7 @@
 // Run against a disposable Vite build:
 // node ui/node_modules/vite/bin/vite.js build ui --outDir /tmp/trussium-workbench-build
 // CHROME_BIN="/path/to/Chrome" node ui/tests/workbench-empty-state.browser.mjs /tmp/trussium-workbench-build
-// Optional: set SCREENSHOT_PATH for synthetic workbench views or BROWSER_FOCUS_SCREENSHOT_PATH for the 390px focus view.
+// Optional screenshots: SCREENSHOT_PATH, BROWSER_FOCUS_SCREENSHOT_PATH, NARROW_SCOPE_SCREENSHOT_PATH.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -16,7 +16,10 @@ const chrome = process.env.CHROME_BIN || "chromium";
 
 function installFixture() {
   const fixture = new URLSearchParams(location.search);
-  const named = fixture.has("named");
+  const longScope = fixture.has("long-scope");
+  const named = fixture.has("named") || longScope;
+  const workspace = longScope ? "Mock Product Quality Shared Library East" : "MOCK preview workspace";
+  const conversation = longScope ? "Mock Launch Review Stakeholder Checklist" : "Mock design review";
   const narrow = fixture.has("narrow");
   const known = fixture.has("known");
   const approvalMode = fixture.has("unknown") ? undefined : named ? "auto" : "prompt";
@@ -39,10 +42,10 @@ function installFixture() {
       totals: { requests: 2, fallbacks: 0, total_tokens: 4321, cloud_tokens: 0, local_tokens: 4321, estimated_cost_usd: 0 },
     }));
     if (url === "/api/projects" && named) return Promise.resolve(Response.json([
-      { id: "mock", name: "MOCK preview workspace", folder_path: "/synthetic", target: "kubernetes" },
+      { id: "mock", name: workspace, folder_path: "/synthetic", target: "kubernetes" },
     ]));
     if (url === "/api/sessions" && named) return Promise.resolve(Response.json([
-      { id: "mock-session", title: "Mock design review", project_id: "mock" },
+      { id: "mock-session", title: conversation, project_id: "mock" },
     ]));
     return Promise.resolve(Response.json([]));
   };
@@ -133,8 +136,46 @@ function installFixture() {
     }
   }
 
+  async function testLongScope() {
+    check(narrow && innerWidth === 390, "long scope fixture did not run at exactly 390px");
+    await waitFor(() => scope()?.querySelector("summary")?.getAttribute("aria-label")?.includes(conversation), "synthetic named scope was not selected");
+    const summary = scope().querySelector("summary");
+    const intent = summary.querySelector(".run-scope-intent");
+    const mode = summary.querySelector(".run-scope-mode");
+    if (fixture.has("large-text")) {
+      const fonts = [summary, mode].map((el) => parseFloat(getComputedStyle(el).fontSize));
+      [summary, mode].forEach((el, i) => { el.style.fontSize = `${fonts[i] * 2}px`; });
+    }
+    if (fixture.has("capture")) {
+      markMock();
+      return;
+    }
+    const failures = [];
+    for (const [index, expected] of [workspace, conversation].entries()) {
+      const name = intent.querySelectorAll(".run-scope-name")[index];
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const nameBox = bound(name);
+      const fragments = Array.from(range.getClientRects()).filter((r) => r.width >= 1);
+      const summaryBox = bound(summary);
+      if (name.textContent.trim().endsWith(expected) && fragments.length > 0 && fragments.every((r) =>
+        r.left >= nameBox.left - 1 && r.right <= nameBox.right + 1 && r.left >= summaryBox.left && r.right <= summaryBox.right,
+      )) continue;
+      failures.push(expected);
+    }
+    check(failures.length === 0, `Selected scope clips at ${innerWidth}px: ${failures.join("; ")}`);
+    check(!scope().open && contained(summary) && summary.scrollWidth <= summary.clientWidth + 1, "closed scope overflows the composer");
+    check(contained(mode) && mode.textContent.includes("Automatic"), "approval mode disappeared at 390px");
+    check(intent.textContent.includes("Kubernetes") && summary.getAttribute("aria-label").includes(workspace), "configured target or accessible workspace name changed");
+    openDisclosure(scope());
+    check(scopeGroup().textContent.includes(workspace) && scopeGroup().textContent.includes(conversation), "open scope lost full names");
+    escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change workspace"));
+    check(postCount === 0, "scope disclosure made a POST");
+  }
+
   async function test() {
     if (fixture.has("browser-focus")) return testBrowserFocus();
+    if (longScope) return testLongScope();
     await waitFor(textbox, "goal does not have an accessible name");
     const form = document.querySelector('form[aria-label="Run composer"]');
     const heading = document.querySelector("main h1");
@@ -167,6 +208,9 @@ function installFixture() {
       check(Math.abs(bound(model()).top - bound(submit).top) < 8, "model selector is not beside Run at 390px");
       check(bound(textbox()).width >= innerWidth - 75, "goal was compressed by sidebar width");
       check(contained(scope().querySelector("summary")) && scope().querySelector("summary").scrollWidth <= scope().clientWidth, "scope summary overflowed narrow viewport");
+      const defaultIntent = scope().querySelector(".run-scope-intent");
+      const defaultNameLines = Array.from(defaultIntent.querySelectorAll(".run-scope-name")).map((name) => bound(name).top);
+      check(Math.abs(defaultNameLines[0] - defaultNameLines[1]) < 1, "short default scope no longer fits on one line");
     }
 
     openDisclosure(scope());
@@ -256,7 +300,7 @@ const server = createServer(async (req, res) => {
   const path = url.pathname;
   if (path === "/narrow-host") {
     let fixtureOptions = "narrow=1";
-    for (const flag of ["capture", "browser-focus"]) {
+    for (const flag of ["capture", "browser-focus", "long-scope", "large-text"]) {
       if (url.searchParams.has(flag)) fixtureOptions += `&amp;${flag}=1`;
     }
     return res.setHeader("Content-Type", "text/html").end(narrowHost.replace("narrow=1", fixtureOptions));
@@ -290,6 +334,13 @@ async function runChrome(query, size, extra) {
   }
 }
 try {
+  if (process.env.NARROW_SCOPE_SCREENSHOT_PATH) {
+    const image = resolve(process.env.NARROW_SCOPE_SCREENSHOT_PATH);
+    await runChrome("narrow-host?long-scope=1&capture=1", "390,690", [`--screenshot=${image}`]);
+    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
+  }
+  await runChrome("narrow-host?long-scope=1", "390,690", ["--dump-dom"]);
+  await runChrome("narrow-host?long-scope=1&large-text=1", "390,690", ["--dump-dom"]);
   await runChrome("narrow-host?browser-focus=1", "390,690", ["--dump-dom"]);
   await runChrome("?browser-focus=1", "900,510", ["--dump-dom"]);
   await runChrome("", "900,510", ["--dump-dom"]);
