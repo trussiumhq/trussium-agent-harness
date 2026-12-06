@@ -1,7 +1,8 @@
 // Run against a disposable Vite build:
 // node ui/node_modules/vite/bin/vite.js build ui --outDir /tmp/trussium-workbench-build
 // CHROME_BIN="/path/to/Chrome" node ui/tests/workbench-empty-state.browser.mjs /tmp/trussium-workbench-build
-// Optional screenshots: SCREENSHOT_PATH, BROWSER_FOCUS_SCREENSHOT_PATH, NARROW_SCOPE_SCREENSHOT_PATH, CAPABILITY_SCREENSHOT_PATH.
+// Set SCOPE_FIXTURE=compact, contrast, or narrow-default for a focused check.
+// Optional screenshots: SCREENSHOT_PATH, BROWSER_FOCUS_SCREENSHOT_PATH, NARROW_SCOPE_SCREENSHOT_PATH, CAPABILITY_SCREENSHOT_PATH, SCOPE_CAPTURE_PATH.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -17,6 +18,15 @@ const chrome = process.env.CHROME_BIN || "chromium";
 function installFixture() {
   const fixture = new URLSearchParams(location.search);
   const longScope = fixture.has("long-scope");
+  const lightScope = fixture.has("scope-light");
+  if (lightScope) {
+    const matchMedia = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const media = matchMedia(query);
+      if (query === "(prefers-color-scheme: light)") Object.defineProperty(media, "matches", { value: true });
+      return media;
+    };
+  }
   const named = fixture.has("named") || longScope;
   const workspace = longScope ? "Mock Product Quality Shared Library East" : "MOCK preview workspace";
   const conversation = longScope ? "Mock Launch Review Stakeholder Checklist" : "Mock design review";
@@ -77,13 +87,107 @@ function installFixture() {
   }
   const textbox = () => document.querySelector('textarea[aria-label="Agent goal"]');
   const scope = () => document.querySelector('.run-scope');
-  const scopeGroup = () => document.querySelector('[aria-label="Run scope"]');
+  const scopeGroup = () => document.querySelector(".run-scope-panel[role=group]");
   const details = () => document.querySelector('.run-details-control');
   const capabilities = () => document.querySelector(".workbench-header .workbench-capabilities");
   const context = () => document.querySelector('[aria-label="Context and model"]');
   const runtime = () => document.querySelector('[aria-label="Aggregate runtime usage"]');
   const model = () => document.querySelector('select[aria-label="Model"]');
   const bound = (el) => el.getBoundingClientRect();
+  const scopeSummary = () => scope().querySelector("summary");
+  const leftSidebar = () => document.querySelector(".workbench-drawer--left");
+  const visibleText = (element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent.trim() || getComputedStyle(text.parentElement).visibility !== "visible") continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      if ([...range.getClientRects()].some((rect) => rect.width >= 1 && rect.height >= 1)) parts.push(text.textContent.trim());
+    }
+    return parts.join(" ");
+  };
+  const fragmentsFit = (element, outer = element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const box = bound(outer);
+    const parts = [...range.getClientRects()].filter((rect) => rect.width >= 1 && rect.height >= 1);
+    return parts.length > 0 && parts.every((rect) => rect.left >= box.left - 1 && rect.right <= box.right + 1
+      && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1);
+  };
+  const scopeNames = () => named ? [workspace, conversation] : ["Default workspace", "One-off"];
+  const approvalText = () => approvalMode === "prompt" ? "Ask first" : approvalMode === "auto" ? "Automatic" : "Not reported";
+  function assertScopeSummary(sidebarOpen) {
+    const summary = scopeSummary();
+    const label = summary.getAttribute("aria-label");
+    const rendered = visibleText(summary);
+    const target = named ? "Kubernetes" : "Local";
+    const mode = approvalText();
+    check(Boolean(leftSidebar()) === sidebarOpen, "fixture did not reach the expected sidebar state");
+    check(scopeNames().every((value) => label.includes(value)) && label.includes(target) && label.includes(mode), "scope accessible name lost full context");
+    // Do not mistake the always-complete accessible name or hidden DOM for visible duplication.
+    check(scopeNames().every((value) => rendered.includes(value) === !sidebarOpen), sidebarOpen
+      ? "workspace or conversation still duplicated while sidebar is visible"
+      : "compact scope lost workspace or conversation with sidebar closed");
+    check(rendered.includes(target) && rendered.includes(mode), "configured target or approval disappeared from the visible scope");
+    check(/execution|target/i.test(rendered) && /approval/i.test(rendered), "target or approval lost its visible meaning");
+    check(contained(summary) && summary.scrollWidth <= summary.clientWidth + 1, "scope summary overflows the composer");
+  }
+  function colorParts(value) {
+    const parts = value.match(/-?[0-9.]+/g)?.map(Number);
+    check(/^rgba?\(/.test(value) && parts && (parts.length === 3 || parts.length === 4), `unexpected computed color: ${value}`);
+    return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+  }
+  function composite(top, bottom) {
+    return [0, 1, 2].map((i) => top[i] * top[3] + bottom[i] * (1 - top[3]));
+  }
+  function relativeLuminance(color) {
+    return color.reduce((total, value, i) => {
+      const srgb = value / 255;
+      return total + [0.2126, 0.7152, 0.0722][i] * (srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  }
+  function textContrast(button) {
+    // Workbench layers have solid colors, ending in an opaque panel. Include
+    // the theme button's translucent background over that reachable surface.
+    const layers = [];
+    for (let layer = button; layer; layer = layer.parentElement) {
+      const fill = colorParts(getComputedStyle(layer).backgroundColor);
+      layers.push(fill);
+      if (fill[3] === 1) break;
+    }
+    check(layers.at(-1)[3] === 1, "scope button did not have an opaque rendered backing");
+    const background = layers.reduceRight((under, layer) => composite(layer, under), [255, 255, 255]);
+    const foreground = composite(colorParts(getComputedStyle(button).color), background);
+    const a = relativeLuminance(foreground);
+    const b = relativeLuminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+  function assertScopeButtons() {
+    const theme = document.querySelector(".workbench-shell").dataset.theme;
+    check(theme === (lightScope ? "light" : "dark"), "scope did not render the intended theme");
+    const group = scopeGroup();
+    const ratios = [];
+    for (const action of ["Change workspace", "Change conversation"]) {
+      const button = buttonWithLabel(group, action);
+      check(button && visibleText(button) === action && fragmentsFit(button) && contained(button), `${action} label is clipped`);
+      const ratio = textContrast(button);
+      ratios.push(ratio);
+      check(ratio >= 4.5, `${theme} ${action} text contrast ${ratio.toFixed(2)}:1 is below 4.5:1`);
+      const before = getComputedStyle(button).boxShadow;
+      button.focus();
+      const focused = getComputedStyle(button);
+      check(document.activeElement === button && ((focused.outlineStyle !== "none" && parseFloat(focused.outlineWidth) > 0)
+        || (focused.boxShadow !== "none" && focused.boxShadow !== before)), `${action} has no visible focus indicator`);
+    }
+    document.documentElement.dataset.scopeContrast = `${theme}: ${Math.min(...ratios).toFixed(2)}:1`;
+  }
+  function assertActionsOnly() {
+    const group = scopeGroup();
+    check(group.querySelectorAll("button").length === 2 && !group.querySelector("dl"), "open scope duplicates its summary details");
+    check(visibleText(group) === "Change workspace Change conversation", "open scope is not action-only");
+    assertScopeButtons();
+  }
   const contained = (el) => bound(el).left >= 0 && bound(el).right <= innerWidth + 1;
   const buttonWithLabel = (within, label) => Array.from(within.querySelectorAll("button")).find((button) => button.textContent.trim() === label);
   function openDisclosure(disclosure) {
@@ -94,10 +198,13 @@ function installFixture() {
     check(disclosure.open, "native disclosure did not open");
     return summary;
   }
+  function pressEscape(element) {
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  }
   function escapeDisclosure(disclosure, from) {
     const innermost = from ?? disclosure.querySelector("summary");
     innermost.focus();
-    innermost.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    pressEscape(innermost);
     check(!disclosure.open && document.activeElement === disclosure.querySelector("summary"), "Escape did not close and restore summary focus");
   }
   function emit(type, fields = {}) {
@@ -152,38 +259,48 @@ function installFixture() {
   async function testLongScope() {
     check(narrow && innerWidth === 390, "long scope fixture did not run at exactly 390px");
     await waitFor(() => scope()?.querySelector("summary")?.getAttribute("aria-label")?.includes(conversation), "synthetic named scope was not selected");
-    const summary = scope().querySelector("summary");
-    const intent = summary.querySelector(".run-scope-intent");
-    const mode = summary.querySelector(".run-scope-mode");
+    const summary = scopeSummary();
+    const names = summary.querySelectorAll(".run-scope-name");
     if (fixture.has("large-text")) {
-      const fonts = [summary, mode].map((el) => parseFloat(getComputedStyle(el).fontSize));
-      [summary, mode].forEach((el, i) => { el.style.fontSize = `${fonts[i] * 2}px`; });
+      const elements = [summary, ...summary.querySelectorAll("*")];
+      const fonts = elements.map((element) => parseFloat(getComputedStyle(element).fontSize));
+      elements.forEach((element, index) => { element.style.fontSize = `${fonts[index] * 2}px`; });
     }
     if (fixture.has("capture")) {
       markMock();
       return;
     }
-    const failures = [];
-    for (const [index, expected] of [workspace, conversation].entries()) {
-      const name = intent.querySelectorAll(".run-scope-name")[index];
-      const range = document.createRange();
-      range.selectNodeContents(name);
-      const nameBox = bound(name);
-      const fragments = Array.from(range.getClientRects()).filter((r) => r.width >= 1);
-      const summaryBox = bound(summary);
-      if (name.textContent.trim().endsWith(expected) && fragments.length > 0 && fragments.every((r) =>
-        r.left >= nameBox.left - 1 && r.right <= nameBox.right + 1 && r.left >= summaryBox.left && r.right <= summaryBox.right,
-      )) continue;
-      failures.push(expected);
-    }
-    check(failures.length === 0, `Selected scope clips at ${innerWidth}px: ${failures.join("; ")}`);
-    check(!scope().open && contained(summary) && summary.scrollWidth <= summary.clientWidth + 1, "closed scope overflows the composer");
-    check(contained(mode) && mode.textContent.includes("Automatic"), "approval mode disappeared at 390px");
-    check(intent.textContent.includes("Kubernetes") && summary.getAttribute("aria-label").includes(workspace), "configured target or accessible workspace name changed");
+    await settle();
+    const requestsBefore = requestCount;
+    assertScopeSummary(false);
+    check(names.length === 2 && [...names].every((name) => fragmentsFit(name, summary)), "long selected names clip at 390px");
     openDisclosure(scope());
-    check(scopeGroup().textContent.includes(workspace) && scopeGroup().textContent.includes(conversation), "open scope lost full names");
+    assertActionsOnly();
     escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change workspace"));
-    check(postCount === 0, "scope disclosure made a POST");
+    openDisclosure(scope());
+    buttonWithLabel(scopeGroup(), "Change conversation").click();
+    await waitFor(() => document.activeElement.matches('select[aria-label="Session"]'), "long scope did not focus the conversation drawer");
+    assertScopeSummary(true);
+    leftSidebar().querySelector('button[title="Minimize left sidebar"]').click();
+    await waitFor(() => !leftSidebar(), "long scope drawer did not close");
+    assertScopeSummary(false);
+    check(document.activeElement === summary, "long scope focus was not restored");
+    check(requestCount === requestsBefore && postCount === 0 && streams.length === 0, "scope disclosures made a request");
+  }
+
+  async function testScopeContrast() {
+    await waitFor(() => scope() && model()?.selectedOptions[0].textContent.includes("Default model (auto)"), "scope did not load");
+    const requestsBefore = requestCount;
+    openDisclosure(scope());
+    assertScopeButtons();
+    if (fixture.has("scope-capture")) {
+      check(narrow && innerWidth === 390, "scope capture must be 390 px");
+      buttonWithLabel(scopeGroup(), "Change workspace").focus();
+      markMock();
+      return;
+    }
+    escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change conversation"));
+    check(requestCount === requestsBefore && postCount === 0 && streams.length === 0, "scope button focus or Escape made a request");
   }
 
   async function testCapabilities() {
@@ -229,6 +346,7 @@ function installFixture() {
   async function test() {
     if (fixture.has("capabilities")) return testCapabilities();
     if (fixture.has("browser-focus")) return testBrowserFocus();
+    if (fixture.has("scope-contrast")) return testScopeContrast();
     if (longScope) return testLongScope();
     await waitFor(textbox, "goal does not have an accessible name");
     const form = document.querySelector('form[aria-label="Run composer"]');
@@ -244,17 +362,11 @@ function installFixture() {
     check(!scope().open && !details().open && context().getClientRects().length === 0, "diagnostics should start collapsed");
     check(bound(scope()).bottom <= bound(textbox()).top, "compact scope is not above the prompt");
     check(context().textContent.includes("Next-call context: unavailable") && !context().querySelector("meter, progress, [role=progressbar]"), "empty recipe reintroduced a guessed context bar");
-    if (named) {
-      await waitFor(() => scopeGroup().textContent.includes("MOCK preview workspace") && scopeGroup().textContent.includes("Mock design review"), "project and conversation scope did not update");
-      check(scopeGroup().textContent.includes("Configured target: Kubernetes"), "Kubernetes target missing");
-    } else {
-      check(scopeGroup().textContent.includes("Workspace: Default workspace"), "default workspace not named");
-      check(scopeGroup().textContent.includes("Conversation: One-off run"), "one-off scope not named");
-      check(scopeGroup().textContent.includes("Configured target: Local"), "local configured target not named");
-    }
-    const expectedApproval = approvalMode === "prompt" ? "Ask first" : approvalMode === "auto" ? "Automatic" : "Not reported";
-    await waitFor(() => scope().querySelector("summary").getAttribute("aria-label").includes(`approval mode ${expectedApproval}`), "truthful approval mode not exposed");
-    check(scope().querySelector(".run-scope-mode").textContent.includes(expectedApproval), "approval mode is not visible above the prompt");
+    await waitFor(() => scopeNames().every((name) => scopeSummary().getAttribute("aria-label").includes(name))
+      && scopeSummary().getAttribute("aria-label").includes(approvalText()), "project or conversation scope did not settle");
+    await settle();
+    const scopeReadsBefore = requestCount;
+    assertScopeSummary(!narrow);
     if (narrow) {
       check(innerWidth === 390, "test did not use a 390px viewport");
       check(!document.querySelector(".workbench-drawer--left"), "sidebar hid first-run goal at narrow width");
@@ -262,29 +374,56 @@ function installFixture() {
       check(Math.abs(bound(model()).top - bound(submit).top) < 8, "model selector is not beside Run at 390px");
       check(bound(textbox()).width >= innerWidth - 75, "goal was compressed by sidebar width");
       check(contained(scope().querySelector("summary")) && scope().querySelector("summary").scrollWidth <= scope().clientWidth, "scope summary overflowed narrow viewport");
-      const defaultIntent = scope().querySelector(".run-scope-intent");
-      const defaultNameLines = Array.from(defaultIntent.querySelectorAll(".run-scope-name")).map((name) => bound(name).top);
-      check(Math.abs(defaultNameLines[0] - defaultNameLines[1]) < 1, "short default scope no longer fits on one line");
+      if (!named) {
+        const names = [...scopeSummary().querySelectorAll(".run-scope-name")];
+        check(names.length === 2 && names.every((name) => fragmentsFit(name, scopeSummary())), "short default scope clips at 390px");
+        const rows = names.flatMap((name) => {
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          return [...range.getClientRects()].filter((rect) => rect.width >= 1).map((rect) => rect.top);
+        });
+        check(rows.length >= 2 && Math.max(...rows) - Math.min(...rows) < 1, "short default scope no longer fits on one line");
+      }
     }
 
+    if (!narrow) {
+      leftSidebar().querySelector('button[title="Minimize left sidebar"]').click();
+      await waitFor(() => !leftSidebar(), "desktop sidebar did not collapse");
+      assertScopeSummary(false);
+    }
+    const promptTopBefore = bound(textbox()).top;
     openDisclosure(scope());
+    assertActionsOnly();
+    check(Math.abs(bound(textbox()).top - promptTopBefore) <= 1, "open scope moved the prompt before any approval was pending");
     escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change conversation"));
     openDisclosure(scope());
     buttonWithLabel(scopeGroup(), "Change workspace").click();
     await waitFor(() => document.activeElement.matches('aside button[aria-pressed="true"]'), "workspace action did not focus selected native control");
     check(!scope().open, "scope disclosure did not close when revealing workspace");
+    assertScopeSummary(true);
     if (narrow) {
       const drawer = document.querySelector(".workbench-drawer--left");
       check(getComputedStyle(drawer).position === "absolute", "sidebar took a grid column on narrow layout");
       check(contained(form) && bound(form).width >= innerWidth - 25, "opening sidebar compressed composer");
-      drawer.querySelector('button[title="Minimize left sidebar"]').click();
-      await waitFor(() => !document.querySelector(".workbench-drawer--left"), "sidebar did not close");
-      check(document.activeElement === scope().querySelector("summary"), "closing drawer did not restore scope focus");
+      pressEscape(document.activeElement);
+      await waitFor(() => !leftSidebar(), "Escape did not close an action-opened drawer");
+      check(document.activeElement === scopeSummary(), "Escape did not restore scope focus");
+      assertScopeSummary(false);
     }
     openDisclosure(scope());
     buttonWithLabel(scopeGroup(), "Change conversation").click();
     await waitFor(() => document.activeElement.matches('select[aria-label="Session"]'), "conversation action did not focus native selector");
-    if (narrow) document.querySelector('button[title="Minimize left sidebar"]').click();
+    assertScopeSummary(true);
+    if (narrow) {
+      leftSidebar().querySelector('button[title="Minimize left sidebar"]').click();
+      await waitFor(() => !leftSidebar(), "scope drawer stayed open");
+      assertScopeSummary(false);
+    } else {
+      pressEscape(document.activeElement);
+      await waitFor(() => document.activeElement === scopeSummary(), "Escape did not return focus from an already-visible sidebar");
+      assertScopeSummary(true);
+    }
+    check(requestCount === scopeReadsBefore && postCount === 0 && streams.length === 0, "scope display or focus unexpectedly made a request");
 
     openDisclosure(details());
     check(context().getClientRects().length > 0 && contained(details().querySelector(".run-details-panel")), "Run details are clipped or hidden after opening");
@@ -321,11 +460,15 @@ function installFixture() {
       const approvalButtons = Array.from(document.querySelectorAll("button")).filter((button) =>
         ["Approve", "Deny"].includes(button.textContent.trim()),
       );
-      check(approvalButtons.length === 2 && approvalButtons.every((button) => {
+      const approvalButtonsReachable = () => approvalButtons.length === 2 && approvalButtons.every((button) => {
         const rect = bound(button);
         return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === button;
-      }), "capability panel hid existing approval controls");
+      });
+      check(approvalButtonsReachable(), "capability panel hid existing approval controls");
       escapeDisclosure(capabilities());
+      openDisclosure(scope());
+      check(approvalButtonsReachable(), "scope panel hid existing approval controls");
+      escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change conversation"));
       check(postCount === 1 && !details().open, "mock UI made an unexpected approval or run request");
       emit("completed", { final_answer: "Synthetic result." });
       streams[0].dispatchEvent(new Event("done"));
@@ -363,7 +506,7 @@ const server = createServer(async (req, res) => {
   const path = url.pathname;
   if (path === "/narrow-host") {
     let fixtureOptions = "narrow=1";
-    for (const flag of ["capture", "browser-focus", "long-scope", "large-text", "capabilities", "known"]) {
+    for (const flag of ["capture", "browser-focus", "long-scope", "large-text", "capabilities", "known", "scope-light", "scope-contrast", "scope-capture"]) {
       if (url.searchParams.has(flag)) fixtureOptions += `&amp;${flag}=1`;
     }
     return res.setHeader("Content-Type", "text/html").end(narrowHost.replace("narrow=1", fixtureOptions));
@@ -383,7 +526,7 @@ async function runChrome(query, size, extra) {
   const browserProfile = await mkdtemp(join(profile, "profile-"));
   const child = spawn(chrome, [
     "--headless=new", "--disable-gpu", "--no-first-run", "--disable-background-networking",
-    "--force-dark-mode", `--window-size=${size}`, `--user-data-dir=${browserProfile}`,
+    "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--force-dark-mode", `--window-size=${size}`, `--user-data-dir=${browserProfile}`,
     "--virtual-time-budget=12000", ...extra,
     `http://127.0.0.1:${server.address().port}/${query}`,
   ], { stdio: ["ignore", "pipe", "ignore"], timeout: 25000 });
@@ -394,48 +537,67 @@ async function runChrome(query, size, extra) {
   if (extra.includes("--dump-dom")) {
     const outcome = html.match(/data-workbench-test="([^"]+)"/)?.[1];
     assert.equal(outcome, "passed", outcome || "browser test did not report a result");
+    if (query.includes("scope-contrast")) console.log(`Minimum scope button contrast ${html.match(/data-scope-contrast="([^"]+)"/)?.[1]}.`);
   }
 }
 try {
-  await runChrome("narrow-host?capabilities=1", "390,690", ["--dump-dom"]);
-  await runChrome("?capabilities=1", "900,600", ["--dump-dom"]);
-  if (process.env.CAPABILITY_SCREENSHOT_PATH) {
-    const image = resolve(process.env.CAPABILITY_SCREENSHOT_PATH);
-    await runChrome("narrow-host?capabilities=1&capture=1", "390,690", [`--screenshot=${image}`]);
+  const focus = process.env.SCOPE_FIXTURE;
+  if (focus === "contrast") {
+    await runChrome("?scope-contrast=1", "900,650", ["--dump-dom"]);
+    await runChrome("?scope-contrast=1&scope-light=1", "900,650", ["--dump-dom"]);
+  } else if (focus === "compact") {
+    await runChrome("?named=1", "900,650", ["--dump-dom"]);
+  } else if (focus === "narrow-default") {
+    await runChrome("narrow-host?known=1", "390,690", ["--dump-dom"]);
+    await runChrome("narrow-host", "390,690", ["--dump-dom"]);
+  } else if (focus !== "capture") {
+    await runChrome("narrow-host?capabilities=1", "390,690", ["--dump-dom"]);
+    await runChrome("?capabilities=1", "900,600", ["--dump-dom"]);
+    if (process.env.CAPABILITY_SCREENSHOT_PATH) {
+      const image = resolve(process.env.CAPABILITY_SCREENSHOT_PATH);
+      await runChrome("narrow-host?capabilities=1&capture=1", "390,690", [`--screenshot=${image}`]);
+      assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
+    }
+    if (process.env.NARROW_SCOPE_SCREENSHOT_PATH) {
+      const image = resolve(process.env.NARROW_SCOPE_SCREENSHOT_PATH);
+      await runChrome("narrow-host?long-scope=1&capture=1", "390,690", [`--screenshot=${image}`]);
+      assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
+    }
+    await runChrome("narrow-host?long-scope=1", "390,690", ["--dump-dom"]);
+    await runChrome("narrow-host?long-scope=1&large-text=1", "390,690", ["--dump-dom"]);
+    await runChrome("narrow-host?long-scope=1&large-text=1&scope-light=1", "390,690", ["--dump-dom"]);
+    await runChrome("?scope-contrast=1&scope-light=1", "900,650", ["--dump-dom"]);
+    await runChrome("narrow-host?browser-focus=1", "390,690", ["--dump-dom"]);
+    await runChrome("?browser-focus=1", "900,510", ["--dump-dom"]);
+    await runChrome("", "900,510", ["--dump-dom"]);
+    await runChrome("?named=1", "900,510", ["--dump-dom"]);
+    await runChrome("?known=1", "900,510", ["--dump-dom"]);
+    await runChrome("narrow-host?known=1", "390,690", ["--dump-dom"]);
+    await runChrome("?unknown=1", "900,510", ["--dump-dom"]);
+    await runChrome("narrow-host", "390,690", ["--dump-dom"]);
+    if (process.env.SCREENSHOT_PATH) {
+      const image = resolve(process.env.SCREENSHOT_PATH);
+      await runChrome("?capture=1", "900,510", [`--screenshot=${image}`]);
+      assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
+      const narrowImage = resolve(image.replace(/\.png$/, "-narrow.png"));
+      await runChrome("narrow-host?capture=1", "390,690", [`--screenshot=${narrowImage}`]);
+      assert.equal((await readFile(narrowImage)).subarray(1, 4).toString(), "PNG");
+      const detailsImage = resolve(image.replace(/\.png$/, "-details.png"));
+      await runChrome("?capture=1&details=1", "900,510", [`--screenshot=${detailsImage}`]);
+      assert.equal((await readFile(detailsImage)).subarray(1, 4).toString(), "PNG");
+    }
+    if (process.env.BROWSER_FOCUS_SCREENSHOT_PATH) {
+      const image = resolve(process.env.BROWSER_FOCUS_SCREENSHOT_PATH);
+      await runChrome("narrow-host?browser-focus=1&capture=1", "390,690", [`--screenshot=${image}`]);
+      assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
+    }
+  }
+  if (process.env.SCOPE_CAPTURE_PATH) {
+    const image = resolve(process.env.SCOPE_CAPTURE_PATH);
+    await runChrome("narrow-host?scope-contrast=1&scope-capture=1", "390,690", [`--screenshot=${image}`]);
     assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
   }
-  if (process.env.NARROW_SCOPE_SCREENSHOT_PATH) {
-    const image = resolve(process.env.NARROW_SCOPE_SCREENSHOT_PATH);
-    await runChrome("narrow-host?long-scope=1&capture=1", "390,690", [`--screenshot=${image}`]);
-    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
-  }
-  await runChrome("narrow-host?long-scope=1", "390,690", ["--dump-dom"]);
-  await runChrome("narrow-host?long-scope=1&large-text=1", "390,690", ["--dump-dom"]);
-  await runChrome("narrow-host?browser-focus=1", "390,690", ["--dump-dom"]);
-  await runChrome("?browser-focus=1", "900,510", ["--dump-dom"]);
-  await runChrome("", "900,510", ["--dump-dom"]);
-  await runChrome("?named=1", "900,510", ["--dump-dom"]);
-  await runChrome("?known=1", "900,510", ["--dump-dom"]);
-  await runChrome("narrow-host?known=1", "390,690", ["--dump-dom"]);
-  await runChrome("?unknown=1", "900,510", ["--dump-dom"]);
-  await runChrome("narrow-host", "390,690", ["--dump-dom"]);
-  if (process.env.SCREENSHOT_PATH) {
-    const image = resolve(process.env.SCREENSHOT_PATH);
-    await runChrome("?capture=1", "900,510", [`--screenshot=${image}`]);
-    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
-    const narrowImage = resolve(image.replace(/\.png$/, "-narrow.png"));
-    await runChrome("narrow-host?capture=1", "390,690", [`--screenshot=${narrowImage}`]);
-    assert.equal((await readFile(narrowImage)).subarray(1, 4).toString(), "PNG");
-    const detailsImage = resolve(image.replace(/\.png$/, "-details.png"));
-    await runChrome("?capture=1&details=1", "900,510", [`--screenshot=${detailsImage}`]);
-    assert.equal((await readFile(detailsImage)).subarray(1, 4).toString(), "PNG");
-  }
-  if (process.env.BROWSER_FOCUS_SCREENSHOT_PATH) {
-    const image = resolve(process.env.BROWSER_FOCUS_SCREENSHOT_PATH);
-    await runChrome("narrow-host?browser-focus=1&capture=1", "390,690", [`--screenshot=${image}`]);
-    assert.equal((await readFile(image)).subarray(1, 4).toString(), "PNG");
-  }
-  console.log("Workbench empty-state browser tests passed.");
+  console.log(`Workbench browser tests passed${focus ? ` (${focus})` : ""}.`);
 } finally {
   server.close();
   await rm(profile, { recursive: true, force: true });
