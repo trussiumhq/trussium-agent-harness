@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.33.0 (2026-12-06)
+
+### Features
+
+- Expose frontier models in /api/models when BYO API keys are set
+  ([#122](https://github.com/trussiumhq/trussium-agent-harness/pull/122),
+  [`e6b57c4`](https://github.com/trussiumhq/trussium-agent-harness/commit/e6b57c4bc73a743bb35dcd616dce5d4e752ec828))
+
+
 ## v0.32.1 (2026-12-06)
 
 ### Bug Fixes
