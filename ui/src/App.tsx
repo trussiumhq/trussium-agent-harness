@@ -2,6 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
+import {
+  decodeRunStepSnapshot,
+  encodeRunStepSnapshot,
+  snapshotForAssistantMessage,
+  type RunStepSnapshot,
+  type RunStepSummary,
+} from "./RunStepSnapshot";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const API_BASE = isTauri ? "http://127.0.0.1:8787" : "";
@@ -75,6 +82,13 @@ interface RunEvent {
   message?: string;
 }
 
+interface LiveRunSteps {
+  scope: string;
+  sessionId: string;
+  runId: string;
+  events: RunEvent[];
+}
+
 type StopRequest = { runId: string } & (
   | { phase: "sending" | "acknowledged" }
   | { phase: "failed"; message: string }
@@ -97,9 +111,11 @@ function workerReportedStop(event: RunEvent): boolean {
   return event.type === "cancelled" && !event.subagent_id && tokenCount(event.step, 0) !== undefined;
 }
 
-function runEventLabel(event: RunEvent): string {
-  if (event.type !== "cancelled" || event.subagent_id) return event.type;
-  return workerReportedStop(event) ? "Worker reported cancellation" : "Stop request acknowledged";
+function runEventLabel(event: RunEvent | RunStepSummary): string {
+  if (event.type !== "cancelled"
+    || ("subagent_id" in event && event.subagent_id)
+    || ("isSubagent" in event && event.isSubagent)) return event.type;
+  return tokenCount(event.step, 0) !== undefined ? "Worker reported cancellation" : "Stop request acknowledged";
 }
 
 function approvalModeLabel(mode: string | undefined): string {
@@ -148,7 +164,8 @@ export function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionPhase = useRef<"idle" | "starting" | "active">("idle");
   const [isRunActive, setIsRunActive] = useState(false);
-  const [eventLog, setEventLog] = useState<{ scope: string; events: RunEvent[] } | null>(null);
+  const [liveRunSteps, setLiveRunSteps] = useState<LiveRunSteps | null>(null);
+  const [cachedRunSteps, setCachedRunSteps] = useState<{ scope: string; snapshot: RunStepSnapshot } | null>(null);
   const mounted = useRef(true);
   const disposeRunStream = useRef<(() => void) | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
@@ -189,7 +206,12 @@ export function App() {
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
   const composerScope = JSON.stringify([activeProjectId, activeSessionId]);
   const visibleComposerScope = useRef(composerScope);
-  const events = eventLog?.scope === composerScope ? eventLog.events : [];
+  const visibleLiveSteps = liveRunSteps?.scope === composerScope ? liveRunSteps : null;
+  const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.snapshot : null;
+  const events = visibleLiveSteps?.events ?? [];
+  const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
+  const liveStepsHaveAssistant = visibleLiveSteps
+    && sessionMessages.some((message) => snapshotForAssistantMessage(visibleLiveSteps, message));
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
@@ -317,14 +339,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!activeSessionId) return;
-    try {
-      const saved = localStorage.getItem(`trussium_steps_${activeSessionId}`);
-      const parsed = saved ? JSON.parse(saved) : [];
-      setEventLog({ scope: composerScope, events: Array.isArray(parsed) ? parsed : [] });
-    } catch {
-      // The scoped view already hides any previous session's events.
+    let snapshot: RunStepSnapshot | undefined;
+    if (activeSessionId) {
+      try {
+        snapshot = decodeRunStepSnapshot(localStorage.getItem(`trussium_steps_${activeSessionId}`), activeSessionId);
+      } catch {
+        // A storage denial is not evidence of any observed steps.
+      }
     }
+    setCachedRunSteps(snapshot ? { scope: composerScope, snapshot } : null);
   }, [activeSessionId, composerScope]);
 
   const [isLight, setIsLight] = useState<boolean>(() =>
@@ -489,7 +512,6 @@ export function App() {
     const forked = (await res.json()) as (typeof sessions)[number];
     setSessions((prev) => [forked, ...prev]);
     setActiveSessionId(forked.id);
-    setEventLog(null);
     setRunStatus("Idle");
     void fetchSessionMessages(forked.id);
   }
@@ -613,8 +635,9 @@ export function App() {
     if (!mounted.current) return;
     submissionPhase.current = "active";
     setIsRunActive(true);
+    const acceptedOwner = { scope, sessionId: activeSessionId, runId: acceptedRunId };
+    setLiveRunSteps({ ...acceptedOwner, events: [] });
     if (visibleComposerScope.current === scope) {
-      setEventLog({ scope, events: [] });
       if (latestGoal.current === draft) updateGoal("");
       setSessionMessages((prev) => [
         ...prev,
@@ -658,15 +681,19 @@ export function App() {
       bufferedEvents = [];
       // Write to the session that accepted the run, not the session
       // currently selected when a delayed frame publishes its events.
-      if (activeSessionId) {
+      if (acceptedOwner.sessionId) {
         try {
-          localStorage.setItem(`trussium_steps_${activeSessionId}`, JSON.stringify(savedRunEvents));
+          const snapshot = encodeRunStepSnapshot({ ...acceptedOwner, events: savedRunEvents });
+          if (snapshot) localStorage.setItem(`trussium_steps_${acceptedOwner.sessionId}`, snapshot);
         } catch {
           // Quota and browser storage policy do not prevent on-screen updates.
         }
       }
-      if (publish && mounted.current && visibleComposerScope.current === scope) {
-        setEventLog({ scope, events: savedRunEvents });
+      if (publish && mounted.current) {
+        const observed = savedRunEvents;
+        setLiveRunSteps((current) => current?.runId === acceptedOwner.runId
+          ? { ...acceptedOwner, events: observed }
+          : current);
       }
     }
     function queueDisplayEvent(ev: RunEvent) {
@@ -924,7 +951,7 @@ export function App() {
   const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : "Local";
   const approvalMode = approvalModeLabel(settings?.approval_mode);
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
-  const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !isRunActive
+  const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
 
   return (
@@ -1527,10 +1554,11 @@ export function App() {
 
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              {sessionMessages.map((m, idx) => {
+              {sessionMessages.map((m) => {
                 const isUser = m.role === "user";
-                const isLastAssistant = !isUser && idx === sessionMessages.length - 1;
-                const runSteps = isLastAssistant ? events : [];
+                const liveSteps = snapshotForAssistantMessage(visibleLiveSteps, m);
+                const cachedSteps = snapshotForAssistantMessage(visibleCachedSteps, m);
+                const runSteps = liveSteps?.events ?? cachedSteps?.events ?? [];
                 return (
                   <div
                     key={m.id}
@@ -1565,6 +1593,7 @@ export function App() {
                             return "";
                           })()}
                         </summary>
+                        {!liveSteps && cachedSteps?.truncated && <p>Earlier steps were not retained in this browser.</p>}
                         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
                           {runSteps.map((s, i) => {
                             const ts = (s as { _ts?: number })._ts;
@@ -1588,11 +1617,11 @@ export function App() {
                                 <span>
                                   <strong>{runEventLabel(s)}</strong>
                                   {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
-                                  {s.tool ? ` · ${String(s.tool)}` : ""}
+                                  {"tool" in s && s.tool ? ` · ${String(s.tool)}` : ""}
                                 </span>
                                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                                   {delta && <span style={{ fontSize: 11, color: "#94a3b8" }}>{delta}</span>}
-                                  {s.model && (
+                                  {"model" in s && s.model && (
                                     <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
                                       {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
                                     </span>
@@ -1628,14 +1657,14 @@ export function App() {
                 Describe the outcome you want and anything the agent should leave unchanged.
               </p>
             </section>
-          ) : (events.length > 0 || isRunActive) && sessionMessages[sessionMessages.length - 1]?.role !== "assistant" ? (
+          ) : (events.length > 0 || visibleRunActive) && !liveStepsHaveAssistant ? (
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
                 <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                  Steps ({events.length}){isRunActive ? ` · ${stopStatusLabel ?? "Running..."}` : ""}
+                  Steps ({events.length}){visibleRunActive ? ` · ${stopStatusLabel ?? "Running..."}` : ""}
                 </summary>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                  {events.length === 0 && isRunActive && (
+                  {events.length === 0 && visibleRunActive && (
                     <div style={{ fontSize: 12, color: "#94a3b8" }}>
                       {currentStop?.phase === "acknowledged" ? "Waiting for the run to finish…"
                         : currentStop?.phase === "sending" ? "Waiting for stop confirmation…" : "Waiting for model response..."}
