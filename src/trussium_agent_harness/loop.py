@@ -95,20 +95,51 @@ _ACTION_OR_TOOL_KEYWORDS = (
 )
 
 
-def _reported_input_tokens(completion: Mapping[str, Any]) -> int | None:
-    """Use a completed call's usage only; some providers encode missing usage as zero."""
+def _reported_usage_count(
+    completion: Mapping[str, Any], keys: tuple[str, ...], *, minimum: int
+) -> int | None:
     usage = completion.get("usage")
     if not isinstance(usage, Mapping):
         return None
     counts: set[int] = set()
-    for key in ("input_tokens", "prompt_tokens"):
+    for key in keys:
         if key not in usage:
             continue
         value = usage[key]
-        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
             return None
         counts.add(value)
     return next(iter(counts)) if len(counts) == 1 else None
+
+
+def _reported_input_tokens(completion: Mapping[str, Any]) -> int | None:
+    """Use a completed call's usage only; some providers encode missing usage as zero."""
+    return _reported_usage_count(completion, ("input_tokens", "prompt_tokens"), minimum=1)
+
+
+def _request_not_dispatched(error: Exception) -> bool:
+    """The SDK preserves the httpx error as the direct cause of its wrapper."""
+    cause = error.__cause__ if type(error) is RuntimeError else error
+    # The connection is not established or allocated yet. A read/write timeout,
+    # generic connection error, HTTP status, and arbitrary codes are not equivalent.
+    return isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout))
+
+
+class ModelCompletionError(RuntimeError):
+    """Safe to display through the run error event; do not include remote details."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        messages = {
+            "not_dispatched": "The Harness could not send the model request.",
+            "unconfirmed": "The model request could not be confirmed. Usage is unknown.",
+            "invalid_response": "The model returned an unusable response.",
+        }
+        super().__init__(messages[code])
+
+
+class _CancelledBeforeModelCall(Exception):
+    """The run was cancelled before another model request could be sent."""
 
 
 def _is_chat_only_goal(goal: str) -> bool:
@@ -151,6 +182,32 @@ def _extract_inline_tool_calls(text: str, allowed_names: set[str]) -> list[dict[
             if name in allowed_names and isinstance(args, dict):
                 calls.append({"id": f"inline-{len(calls) + 1}", "name": name, "arguments": args})
     return calls
+
+
+def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
+    """Recognize clear tool-shaped text for correction, not execution."""
+    if not allowed_names:
+        return False
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if (
+            len(lines) < 3
+            or lines[0].strip().lower() not in {"```json", "```"}
+            or lines[-1].strip() != "```"
+        ):
+            return False
+        candidate = "\n".join(lines[1:-1]).strip()
+    if not candidate.startswith("{"):
+        return False
+    try:
+        value = json.loads(candidate)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(value, dict) or value.keys() != {"name", "arguments"}:
+        return False
+    name = value["name"]
+    return isinstance(name, str) and name in allowed_names and isinstance(value["arguments"], dict)
 
 
 def _is_compact_model(model: str) -> bool:
@@ -348,9 +405,7 @@ class AgentHarness:
             with self._emit_lock:
                 self._on_event(payload)
 
-    def _resolve_model_for_agent(self, agent: str, *, role_overrides: dict[str, str]) -> str:
-        if agent in role_overrides:
-            return role_overrides[agent]
+    def _resolve_model_for_agent(self, agent: str) -> str:
         configured = (
             self._config.vision_model if agent == "vision" else self._config.coding_model
         ).strip()
@@ -378,86 +433,99 @@ class AgentHarness:
             return self._config.fallback_model.strip()
         return "gpt-4.1-mini"
 
-    def _fallback_candidates(self, current_model: str) -> list[str]:
-        candidates: list[str] = []
-        explicit = self._config.fallback_model.strip()
-        if explicit and explicit.lower() != "auto" and explicit != current_model:
-            candidates.append(explicit)
-        for candidate in self._config.available_models:
-            if (
-                candidate
-                and candidate.lower() != "auto"
-                and candidate != current_model
-                and candidate not in candidates
-            ):
-                candidates.append(candidate)
-        return candidates
+    def _wait_for_model_retry(self, attempt_index: int) -> None:
+        # Preserve the existing exponential backoff; the cap permits only its 1 s base.
+        delay = min(4.0, float(2**attempt_index))
+        if self._is_cancelled is None:
+            time.sleep(delay)
+            return
+        deadline = time.monotonic() + delay
+        while not self._is_cancelled():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.05, remaining))
+        raise _CancelledBeforeModelCall
 
-    def _resolve_fallback_model(self, current_model: str) -> str | None:
-        candidates = self._fallback_candidates(current_model)
-        return candidates[0] if candidates else None
-
-    def _complete_with_retries(
-        self, payload: dict[str, Any], max_retries: int = 3
-    ) -> dict[str, Any]:
-        """Retry transient runtime errors up to max_retries times before falling back."""
-        last_exc: Exception | None = None
-        for attempt in range(max_retries + 1):
-            try:
-                result: dict[str, Any] = self._trussium.complete(payload)
-                return result
-            except Exception as exc:
-                last_exc = exc
-                msg = str(exc).lower()
-                is_transient = any(
-                    code in msg
-                    for code in ("500", "502", "503", "429", "request failed", "timed out")
-                )
-                if not is_transient or attempt >= max_retries:
-                    raise
-                time.sleep(min(4.0, float(2**attempt)))
-        assert last_exc is not None
-        raise last_exc
-
-    def _complete_with_fallback(
+    def _complete_model_step(
         self,
         *,
         step: int,
+        logical_step: int,
         agent: str,
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-        role_overrides: dict[str, str],
-    ) -> tuple[dict[str, Any], str]:
+        correcting_format: bool,
+    ) -> tuple[dict[str, Any], int]:
+        # This budget covers only Harness -> SDK calls, not downstream retries.
+        # Catalog names do not attest modality or tool support, so the legacy
+        # contract cannot safely select another model on a failed or invalid reply.
         payload: dict[str, Any] = {"model": model, "messages": messages}
         if tools:
             payload["tools"] = tools
-        try:
-            return self._complete_with_retries(payload), model
-        except Exception as exc:  # noqa: BLE001
-            last_exc: Exception = exc
-            prev_model = model
-            for fallback in self._fallback_candidates(model):
-                role_overrides[agent] = fallback
+
+        for attempt in range(2 if correcting_format else 1, 3):
+            if self._is_cancelled is not None and self._is_cancelled():
+                raise _CancelledBeforeModelCall
+            if correcting_format:
+                phase = "format_correction"
+            else:
+                phase = "initial" if attempt == 1 else "pre_dispatch_retry"
+            observation = {
+                "type": "model_attempt",
+                "step": step,
+                "logical_step": logical_step,
+                "agent": agent,
+                "model": model,
+                "attempt": attempt,
+                "phase": phase,
+            }
+            try:
+                completion = self._trussium.complete(payload)
+            except Exception as error:
+                not_dispatched = _request_not_dispatched(error)
                 self._emit(
                     {
-                        "type": "model_switched",
-                        "step": step,
-                        "agent": agent,
-                        "from_model": prev_model,
-                        "model": fallback,
-                        "reason": str(last_exc),
+                        **observation,
+                        "outcome": "failed",
+                        "usage_status": "not_dispatched" if not_dispatched else "unknown",
+                        "input_tokens": None,
+                        "output_tokens": None,
                     }
                 )
-                try:
-                    retry_payload: dict[str, Any] = {"model": fallback, "messages": messages}
-                    if tools:
-                        retry_payload["tools"] = tools
-                    return self._trussium.complete(retry_payload), fallback
-                except Exception as next_exc:  # noqa: BLE001
-                    last_exc = next_exc
-                    prev_model = fallback
-            raise last_exc
+                if not not_dispatched or attempt == 2:
+                    raise ModelCompletionError(
+                        "not_dispatched" if not_dispatched else "unconfirmed"
+                    ) from error
+                self._wait_for_model_retry(attempt - 1)
+                if self._wait_if_paused is not None:
+                    self._wait_if_paused()
+            else:
+                input_tokens = _reported_input_tokens(completion)
+                output_tokens = _reported_usage_count(
+                    completion, ("output_tokens", "completion_tokens"), minimum=0
+                )
+                reported = input_tokens is not None and output_tokens is not None
+                self._emit(
+                    {
+                        **observation,
+                        "outcome": "response_received",
+                        "usage_status": "reported" if reported else "unknown",
+                        "input_tokens": input_tokens if reported else None,
+                        "output_tokens": output_tokens if reported else None,
+                    }
+                )
+                return completion, attempt
+        raise AssertionError("model call budget exhausted without a result")
+
+    def _cancelled_result(self, completed_steps: int) -> AgentRunResult:
+        self._emit({"type": "cancelled", "step": completed_steps})
+        return AgentRunResult(
+            status="cancelled",
+            steps=completed_steps,
+            final_answer="Subagent cancelled." if self._forced_role else "Run cancelled.",
+        )
 
     def close(self) -> None:
         if self._owns_trussium:
@@ -574,8 +642,7 @@ class AgentHarness:
             and _is_chat_only_goal(goal)
         )
         initial_model = self._resolve_model_for_agent(
-            self._forced_role if self._forced_role in {"coding", "browser", "vision"} else "coding",
-            role_overrides={},
+            self._forced_role if self._forced_role in {"coding", "browser", "vision"} else "coding"
         )
         compact_mode = _is_compact_model(initial_model)
 
@@ -609,21 +676,15 @@ class AgentHarness:
         messages.append({"role": "user", "content": goal})
 
         has_vision_context = self._forced_role == "vision"
-        retried_tool_format = False
-        switched_on_format_failure = False
-        role_overrides: dict[str, str] = {}
+        format_correction_used = False
+        format_correction: tuple[int, str] | None = None
         model_context_limits = dict(self._config.model_context_limits)
         is_ui_goal = self._forced_role == "browser" or any(
             keyword in goal.lower() for keyword in _UI_KEYWORDS
         )
         for step in range(1, self._config.max_steps + 1):
             if self._is_cancelled is not None and self._is_cancelled():
-                self._emit({"type": "cancelled", "step": step - 1})
-                return AgentRunResult(
-                    status="cancelled",
-                    steps=step - 1,
-                    final_answer="Subagent cancelled." if self._forced_role else "Run cancelled.",
-                )
+                return self._cancelled_result(step - 1)
             if self._wait_if_paused is not None:
                 self._wait_if_paused()
             agent = (
@@ -631,18 +692,29 @@ class AgentHarness:
                 if self._forced_role in {"coding", "browser", "vision"}
                 else ("vision" if has_vision_context else ("browser" if is_ui_goal else "coding"))
             )
-            model = self._resolve_model_for_agent(agent, role_overrides=role_overrides)
+            correcting_format = format_correction is not None
+            logical_step, model = format_correction or (step, self._resolve_model_for_agent(agent))
+            format_correction = None
             self._emit({"type": "step_started", "step": step, "agent": agent, "model": model})
-            completion, model = self._complete_with_fallback(
-                step=step,
-                agent=agent,
-                model=model,
-                messages=messages,
-                tools=tools,
-                role_overrides=role_overrides,
-            )
-            choice = completion["choices"][0]
-            assistant_msg = dict(choice["message"])
+            try:
+                completion, attempt = self._complete_model_step(
+                    step=step,
+                    logical_step=logical_step,
+                    agent=agent,
+                    model=model,
+                    messages=messages,
+                    tools=tools,
+                    correcting_format=correcting_format,
+                )
+            except _CancelledBeforeModelCall:
+                return self._cancelled_result(step - 1)
+            choices = completion.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+                raise ModelCompletionError("invalid_response")
+            message = choices[0].get("message")
+            if not isinstance(message, Mapping):
+                raise ModelCompletionError("invalid_response")
+            assistant_msg = dict(message)
             messages.append(assistant_msg)
             returned = completion.get("model")
             reported_model = returned if isinstance(returned, str) and returned.strip() else None
@@ -668,42 +740,29 @@ class AgentHarness:
             if not tool_calls:
                 answer = str(assistant_msg.get("content") or "")
                 stripped = answer.strip()
-                looks_like_raw_tool_json = (
-                    stripped.startswith(("{", "```json")) and '"name"' in stripped
-                )
-                if not retried_tool_format and (not stripped or looks_like_raw_tool_json):
-                    retried_tool_format = True
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                "Do not output raw JSON or an empty reply. Either invoke one of "
-                                "your provided tools (e.g. run_command, write_file, "
-                                "browser_navigate) or return a concise plain-text answer."
-                            ),
-                        }
-                    )
-                    continue
-                if (
-                    retried_tool_format
-                    and not switched_on_format_failure
-                    and (not stripped or looks_like_raw_tool_json)
-                ):
-                    fallback = self._resolve_fallback_model(model)
-                    if fallback is not None:
-                        switched_on_format_failure = True
-                        role_overrides[agent] = fallback
-                        self._emit(
+                tool_names = {name for tool in tools if isinstance(name := tool.get("name"), str)}
+                looks_like_raw_tool_json = _is_raw_advertised_tool_request(stripped, tool_names)
+                if not stripped or looks_like_raw_tool_json:
+                    if (
+                        not format_correction_used
+                        and attempt == 1
+                        and step < self._config.max_steps
+                    ):
+                        format_correction_used = True
+                        format_correction = (logical_step, model)
+                        messages.append(
                             {
-                                "type": "model_switched",
-                                "step": step,
-                                "agent": agent,
-                                "from_model": model,
-                                "model": fallback,
-                                "reason": "empty_or_invalid_tool_output",
+                                "role": "user",
+                                "content": (
+                                    "Use the supplied tool call interface, or return a non-empty "
+                                    "answer in the requested format. Do not return raw tool JSON."
+                                    if tools
+                                    else "Return a concise, non-empty plain-text answer."
+                                ),
                             }
                         )
                         continue
+                    raise ModelCompletionError("invalid_response")
                 self._emit(
                     {
                         "type": "completed",

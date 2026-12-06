@@ -1,4 +1,4 @@
-"""Tests for auto model resolution, automatic fallback switching, and store persistence."""
+"""Tests for auto model resolution and configured fallback persistence."""
 
 from __future__ import annotations
 
@@ -48,50 +48,6 @@ class _RoleRoutingTrussium:
         }
 
 
-class _FailingPrimaryTrussium:
-    def __init__(self) -> None:
-        self.models_called: list[str] = []
-
-    def complete(self, payload: dict[str, Any]) -> dict[str, Any]:
-        model = str(payload["model"])
-        self.models_called.append(model)
-        if model == "qwen2.5-coder:7b":
-            raise RuntimeError("primary_unavailable")
-        return {
-            "choices": [
-                {
-                    "message": {
-                        "role": "assistant",
-                        "content": f"recovered with {model}",
-                    }
-                }
-            ]
-        }
-
-
-class _InvalidFormatPrimaryTrussium:
-    def __init__(self) -> None:
-        self.models_called: list[str] = []
-
-    def complete(self, payload: dict[str, Any]) -> dict[str, Any]:
-        model = str(payload["model"])
-        self.models_called.append(model)
-        if model == "qwen3:0.6b":
-            return {
-                "choices": [{"message": {"role": "assistant", "content": '{"name":"read_file"}'}}]
-            }
-        return {
-            "choices": [
-                {
-                    "message": {
-                        "role": "assistant",
-                        "content": f"valid answer from {model}",
-                    }
-                }
-            ]
-        }
-
-
 def test_auto_mode_picks_coding_vs_browser_models() -> None:
     cfg = HarnessConfig(
         trussium_url="http://127.0.0.1:9000",
@@ -127,54 +83,23 @@ def test_auto_mode_picks_coding_vs_browser_models() -> None:
     assert browser_events[0]["model"] == "gemini-3.5-flash-lite"
 
 
-def test_fallback_model_on_provider_error_and_invalid_tool_json() -> None:
+def test_configured_fallback_remains_an_initial_default_if_auto_has_no_candidates() -> None:
     cfg = HarnessConfig(
-        trussium_url="http://127.0.0.1:9000",
-        coding_model="qwen2.5-coder:7b",
-        vision_model="gemini-3.5-flash-lite",
-        fallback_model="gemini-3.5-flash-lite",
-        mcp_sandbox_url="http://127.0.0.1:8080/v1/mcp",
-        mcp_sandbox_token="tok",
-        available_models=("qwen2.5-coder:7b", "gemini-3.5-flash-lite"),
+        trussium_url="https://runtime.example.invalid",
+        coding_model="auto",
+        vision_model="auto",
+        fallback_model="explicit-default",
+        mcp_sandbox_url="https://sandbox.example.invalid/v1/mcp",
+        mcp_sandbox_token="",
     )
-    events: list[dict[str, Any]] = []
-    res = AgentHarness(
+    client = _RoleRoutingTrussium()
+    result = AgentHarness(
         cfg,
-        trussium_client=_FailingPrimaryTrussium(),
+        trussium_client=client,
         sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
-        on_event=events.append,
-    ).run("Fix bug")
-    assert res.status == "completed"
-    assert res.final_answer == "recovered with gemini-3.5-flash-lite"
-    assert any(
-        ev["type"] == "model_switched"
-        and ev["from_model"] == "qwen2.5-coder:7b"
-        and ev["model"] == "gemini-3.5-flash-lite"
-        for ev in events
-    )
-
-    cfg_fmt = HarnessConfig(
-        trussium_url="http://127.0.0.1:9000",
-        coding_model="qwen3:0.6b",
-        vision_model="gemini-3.5-flash-lite",
-        fallback_model="gemini-3.5-flash-lite",
-        mcp_sandbox_url="http://127.0.0.1:8080/v1/mcp",
-        mcp_sandbox_token="tok",
-        available_models=("qwen3:0.6b", "gemini-3.5-flash-lite"),
-    )
-    fmt_events: list[dict[str, Any]] = []
-    res_fmt = AgentHarness(
-        cfg_fmt,
-        trussium_client=_InvalidFormatPrimaryTrussium(),
-        sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
-        on_event=fmt_events.append,
-    ).run("Read file")
-    assert res_fmt.status == "completed"
-    assert res_fmt.final_answer == "valid answer from gemini-3.5-flash-lite"
-    assert any(
-        ev["type"] == "model_switched" and ev["model"] == "gemini-3.5-flash-lite"
-        for ev in fmt_events
-    )
+    ).run("Hello")
+    assert result.status == "completed"
+    assert client.models_called == ["explicit-default"]
 
 
 def test_store_persists_fallback_model(tmp_path: Path) -> None:

@@ -1,3 +1,4 @@
+import { modelAttemptLabel } from "./modelAttempt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
@@ -70,6 +71,11 @@ interface RunEvent {
   from_model?: string;
   context_limit?: number | null;
   input_tokens?: number | null;
+  output_tokens?: number | null;
+  attempt?: number;
+  phase?: string;
+  outcome?: string;
+  usage_status?: string;
   reason?: string;
   status?: string;
   tool?: string;
@@ -112,6 +118,9 @@ function workerReportedStop(event: RunEvent): boolean {
 }
 
 function runEventLabel(event: RunEvent | RunStepSummary): string {
+  if (event.type === "model_attempt") {
+    return modelAttemptLabel("usage_status" in event ? event : {});
+  }
   if (event.type !== "cancelled"
     || ("subagent_id" in event && event.subagent_id)
     || ("isSubagent" in event && event.isSubagent)) return event.type;
@@ -737,7 +746,7 @@ export function App() {
         }
       }
       queueDisplayEvent(ev);
-      if (ev.subagent_id) {
+      if (ev.subagent_id && ev.type !== "model_attempt") {
         setSubagents((prev) => {
           const existing = prev[ev.subagent_id as string];
           const nextStatus =
@@ -753,7 +762,7 @@ export function App() {
           };
         });
       }
-      if (ev.agent && !ev.subagent_id) {
+      if (ev.agent && !ev.subagent_id && ev.type !== "model_attempt") {
         setActiveAgent(ev.agent);
         const model = ev.model;
         if (typeof model === "string" && model.trim()) {
@@ -1304,7 +1313,7 @@ export function App() {
             <label style={{ fontSize: 11 }}>
               coding_model
               <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                <option value="auto">auto (role + fallback)</option>
+                <option value="auto">auto (by role)</option>
                 {Array.from(new Set([...availableModels, settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
@@ -1313,7 +1322,7 @@ export function App() {
             <label style={{ fontSize: 11 }}>
               vision_model
               <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                <option value="auto">auto (role + fallback)</option>
+                <option value="auto">auto (by role)</option>
                 {Array.from(new Set([...availableModels, settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
@@ -1623,7 +1632,7 @@ export function App() {
                                   {delta && <span style={{ fontSize: 11, color: "#94a3b8" }}>{delta}</span>}
                                   {"model" in s && s.model && (
                                     <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                                      {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                                      {s.type === "model_attempt" ? "Requested model: " : s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
                                     </span>
                                   )}
                                 </span>
@@ -1692,7 +1701,7 @@ export function App() {
                       </span>
                       {s.model && (
                         <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                          {s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
+                          {s.type === "model_attempt" ? "Requested model: " : s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
                         </span>
                       )}
                     </div>
@@ -1806,7 +1815,7 @@ export function App() {
                 <option value="" style={{ background: "#0f172a" }}>
                   Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
                 </option>
-                <option value="auto" style={{ background: "#0f172a" }}>Auto (role + fallback)</option>
+                <option value="auto" style={{ background: "#0f172a" }}>Auto (by role)</option>
                 {availableModels.map((m) => (
                   <option key={m} value={m} style={{ background: "#0f172a" }}>
                     {m}
@@ -1819,6 +1828,8 @@ export function App() {
                   <dl className="run-detail-list" role="group" aria-label="Context and model">
                     <dt>{visibleRunContext ? "Reported run model:" : "Selected model:"}</dt>{" "}<dd>{modelName}</dd>
                     <dt>Configured fallback:</dt>{" "}<dd>{settings?.fallback_model || (settings ? "None specified" : "Not reported")}</dd>
+                    <dt>Auto backup:</dt>{" "}<dd>Auto may select it for the initial call, not to retry a failed call.</dd>
+                    <dt>Transport retry:</dt>{" "}<dd>Once only if the request did not reach the runtime. An uncertain timeout is not resent by the Harness.</dd>
                     {contextLimit !== undefined && (
                       <><dt>Reported model window:</dt>{" "}<dd>{contextLimit.toLocaleString()} tokens</dd></>
                     )}

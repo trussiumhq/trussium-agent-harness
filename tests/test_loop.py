@@ -395,7 +395,7 @@ def test_harness_emits_agent_roles_and_retries_raw_tool_json() -> None:
                             "index": 0,
                             "message": {
                                 "role": "assistant",
-                                "content": '{"name": "print", "arguments": {"content": "hi"}}',
+                                "content": '{"name": "run_command", "arguments": {}}',
                             },
                             "finish_reason": "stop",
                         }

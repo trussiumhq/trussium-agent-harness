@@ -112,9 +112,7 @@ def test_context_sample_uses_actual_completed_model_not_the_alias_or_fallback_re
         assert request.url.path == "/v1/chat/completions"
         body = json.loads(request.content)
         requested.append(body["model"])
-        if body["model"] == "requested-model":
-            return httpx.Response(400, json={"error": "mock primary unavailable"})
-        assert body["model"] == "fallback-request"
+        assert body["model"] == "requested-model"
         return httpx.Response(
             200,
             json={
@@ -150,7 +148,7 @@ def test_context_sample_uses_actual_completed_model_not_the_alias_or_fallback_re
         finally:
             harness.close()
     assert result.status == "completed"
-    assert requested == ["requested-model", "fallback-request"]
+    assert requested == ["requested-model"]
     assert [e for e in events if e["type"] == "model_context"] == [
         {
             "type": "model_context",
