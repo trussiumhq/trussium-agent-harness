@@ -953,6 +953,30 @@ export function App() {
           --details-border: #cbd5e1;
           --details-surface: #ffffff;
         }
+        .workbench-header-summary { min-width: 0; flex-wrap: wrap; }
+        .workbench-capabilities > summary {
+          cursor: pointer;
+          border: 1px solid;
+          border-radius: 999px;
+          padding: 2px 8px;
+          font-size: 11px;
+          white-space: nowrap;
+        }
+        .workbench-capabilities:not([open]) > .workbench-capability-panel { display: none; }
+        [data-theme="dark"] .workbench-capability-panel { color-scheme: dark; }
+        .workbench-capability-panel {
+          position: absolute;
+          top: calc(100% + 6px);
+          right: 0;
+          width: min(100%, 350px);
+          max-height: min(40vh, 300px);
+          z-index: 30;
+          box-sizing: border-box;
+          overflow: auto;
+          overflow-wrap: anywhere;
+          white-space: normal;
+          box-shadow: 0 8px 24px rgba(0,0,0,.25);
+        }
         .run-scope-summary, .run-details-control > summary {
           color: var(--details-text);
           cursor: pointer;
@@ -1431,6 +1455,7 @@ export function App() {
                   </div>
                 )}
               </div>
+              <CapabilityCatalog isLight={isLight} />
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
               {Object.values(subagents).map((sub) => (
@@ -1765,9 +1790,6 @@ export function App() {
                   <dl className="run-detail-list" role="group" aria-label="Aggregate runtime usage" style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--details-border)" }}>
                     <dt>Runtime total:</dt>{" "}<dd>{runtimeTotals ? `${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}` : "not reported"}</dd>
                   </dl>
-                  <div style={{ marginTop: 8 }}>
-                    <CapabilityCatalog isLight={isLight} />
-                  </div>
                 </div>
               </details>
               {isRunActive && !goal.trim() ? (
