@@ -184,6 +184,32 @@ def _extract_inline_tool_calls(text: str, allowed_names: set[str]) -> list[dict[
     return calls
 
 
+def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
+    """Recognize clear tool-shaped text for correction, not execution."""
+    if not allowed_names:
+        return False
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if (
+            len(lines) < 3
+            or lines[0].strip().lower() not in {"```json", "```"}
+            or lines[-1].strip() != "```"
+        ):
+            return False
+        candidate = "\n".join(lines[1:-1]).strip()
+    if not candidate.startswith("{"):
+        return False
+    try:
+        value = json.loads(candidate)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(value, dict) or value.keys() != {"name", "arguments"}:
+        return False
+    name = value["name"]
+    return isinstance(name, str) and name in allowed_names and isinstance(value["arguments"], dict)
+
+
 def _is_compact_model(model: str) -> bool:
     low = model.strip().lower()
     if not low or low == "auto":
@@ -714,9 +740,8 @@ class AgentHarness:
             if not tool_calls:
                 answer = str(assistant_msg.get("content") or "")
                 stripped = answer.strip()
-                looks_like_raw_tool_json = (
-                    bool(tools) and stripped.startswith(("{", "```json")) and '"name"' in stripped
-                )
+                tool_names = {name for tool in tools if isinstance(name := tool.get("name"), str)}
+                looks_like_raw_tool_json = _is_raw_advertised_tool_request(stripped, tool_names)
                 if not stripped or looks_like_raw_tool_json:
                     if (
                         not format_correction_used
@@ -730,7 +755,7 @@ class AgentHarness:
                                 "role": "user",
                                 "content": (
                                     "Use the supplied tool call interface, or return a non-empty "
-                                    "plain-text answer. Do not return raw tool JSON."
+                                    "answer in the requested format. Do not return raw tool JSON."
                                     if tools
                                     else "Return a concise, non-empty plain-text answer."
                                 ),

@@ -239,12 +239,41 @@ def test_retry_keeps_confirmed_tool_output_and_never_replays_the_tool() -> None:
     assert "Confirmed fixture result" in messages[-1]["content"]
 
 
-def test_completed_bad_format_gets_one_explicit_correction_on_the_same_model() -> None:
-    with _harness(
-        [_response('{"name":"read_file"}'), _response("Corrected plain answer.")]
-    ) as fixture:
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"name":"Example","version":1}',
+        '{"name":"read_file","version":1}',
+        '{"name":"unadvertised_tool","arguments":{"path":"fixture"}}',
+        '{"name":"read_file","arguments":"ordinary data, not a tool argument object"}',
+        '{"name":"read_file","arguments":{"path":"fixture"',
+        'An example: {"name":"read_file","arguments":{"path":"fixture"}}',
+        '```json\n{"name":"Example","version":1}\n```',
+    ],
+)
+def test_ordinary_or_ambiguous_json_remains_an_answer_with_tools_present(answer: str) -> None:
+    with _harness([_response(answer)]) as fixture:
+        result = fixture.harness.run("Inspect the file and return JSON")
+    assert result.final_answer == answer
+    assert len(fixture.requests) == 1
+    assert [tool["name"] for tool in fixture.requests[0]["tools"]] == ["read_file"]
+    assert [event["phase"] for event in fixture.attempts] == ["initial"]
+    assert not fixture.sandbox.calls
+
+
+@pytest.mark.parametrize(
+    "raw_tool_json",
+    [
+        '{"name":"read_file","arguments":{"path":"fixture"}}',
+        '```json\n{"name":"read_file","arguments":{"path":"fixture"}}\n```',
+    ],
+)
+def test_completed_tool_shaped_text_gets_one_correction_without_dispatch(
+    raw_tool_json: str,
+) -> None:
+    with _harness([_response(raw_tool_json), _response("Corrected answer.")]) as fixture:
         result = fixture.harness.run("Inspect the file")
-    assert result.final_answer == "Corrected plain answer."
+    assert result.final_answer == "Corrected answer."
     assert [r["model"] for r in fixture.requests] == ["primary-model"] * 2
     assert [e["phase"] for e in fixture.attempts] == ["initial", "format_correction"]
     assert [e["attempt"] for e in fixture.attempts] == [1, 2]
@@ -252,9 +281,18 @@ def test_completed_bad_format_gets_one_explicit_correction_on_the_same_model() -
     assert [e["step"] for e in fixture.attempts] == [1, 2]
     first_messages, corrected = (r["messages"] for r in fixture.requests)
     assert corrected[: len(first_messages)] == first_messages
-    assert corrected[-2]["content"] == '{"name":"read_file"}'
+    assert corrected[-2]["content"] == raw_tool_json
     assert "Do not return raw tool JSON" in corrected[-1]["content"]
     assert not fixture.sandbox.calls
+
+
+def test_empty_reply_can_be_corrected_once_to_the_requested_json() -> None:
+    desired = '{"name":"Example","version":1}'
+    with _harness([_response(" "), _response(desired)]) as fixture:
+        result = fixture.harness.run("Inspect the file and return JSON")
+    assert result.final_answer == desired
+    assert [event["phase"] for event in fixture.attempts] == ["initial", "format_correction"]
+    assert len(fixture.requests) == 2 and not fixture.sandbox.calls
 
 
 @pytest.mark.parametrize(
