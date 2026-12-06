@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.30.5 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Retain observed Steps across conversation runs
+  ([#116](https://github.com/trussiumhq/trussium-agent-harness/pull/116),
+  [`76c0a25`](https://github.com/trussiumhq/trussium-agent-harness/commit/76c0a2596ed1b882abd587a78c14a2a57307ddb0))
+
+
 ## v0.30.4 (2026-12-06)
 
 ### Bug Fixes
