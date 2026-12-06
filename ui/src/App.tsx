@@ -1,4 +1,4 @@
-import { modelAttemptLabel } from "./modelAttempt";
+import { RunStepRows } from "./RunSteps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
@@ -10,7 +10,6 @@ import {
   snapshotForAssistantMessage,
   updateRunStepHistory,
   type RunStepSnapshot,
-  type RunStepSummary,
 } from "./RunStepSnapshot";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -80,6 +79,8 @@ interface SubagentCard {
 interface RunEvent {
   type: string;
   step?: number;
+  _ts?: number;
+  steps?: number;
   subagent_id?: string;
   agent?: string;
   model?: string | null;
@@ -160,16 +161,6 @@ function workerReportedStop(event: RunEvent): boolean {
   // The endpoint emits an immediate acknowledgement without a step;
   // the worker reports the step where it exits because of cancellation.
   return event.type === "cancelled" && !event.subagent_id && tokenCount(event.step, 0) !== undefined;
-}
-
-function runEventLabel(event: RunEvent | RunStepSummary): string {
-  if (event.type === "model_attempt") {
-    return modelAttemptLabel("usage_status" in event ? event : {});
-  }
-  if (event.type !== "cancelled"
-    || ("subagent_id" in event && event.subagent_id)
-    || ("isSubagent" in event && event.isSubagent)) return event.type;
-  return tokenCount(event.step, 0) !== undefined ? "Worker reported cancellation" : "Stop request acknowledged";
 }
 
 function approvalModeLabel(mode: string | undefined): string {
@@ -1925,55 +1916,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       <details style={{ marginBottom: 8, fontSize: 12, opacity: 0.85 }}>
                         <summary style={{ cursor: "pointer", fontWeight: 600 }}>
                           Steps ({runSteps.length})
-                          {(() => {
-                            const firstTs = (runSteps[0] as { _ts?: number })?._ts;
-                            const lastTs = (runSteps[runSteps.length - 1] as { _ts?: number })?._ts;
-                            if (firstTs && lastTs && lastTs >= firstTs) {
-                              return ` · ${((lastTs - firstTs) / 1000).toFixed(1)}s`;
-                            }
-                            return "";
-                          })()}
                         </summary>
                         {!liveSteps && <p>Steps observed in this browser only.</p>}
                         {updatesInterrupted && <p role="note">Step updates were interrupted. Some steps may be missing.</p>}
                         {!liveSteps && cachedSteps?.truncated && <p>Earlier steps were not retained in this browser.</p>}
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                          {runSteps.map((s, i) => {
-                            const ts = (s as { _ts?: number })._ts;
-                            const prevTs = i > 0 ? (runSteps[i - 1] as { _ts?: number })._ts : ts;
-                            const delta = ts && prevTs && ts >= prevTs ? `+${((ts - prevTs) / 1000).toFixed(1)}s` : "";
-                            return (
-                              <div
-                                key={i}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 8,
-                                  padding: "6px 10px",
-                                  borderRadius: 8,
-                                  background: isLight ? "#e2e8f0" : "#0f172a",
-                                  border: isLight ? "1px solid #cbd5e1" : "1px solid #1e293b",
-                                  fontSize: 12,
-                                }}
-                              >
-                                <span>
-                                  <strong>{runEventLabel(s)}</strong>
-                                  {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
-                                  {"tool" in s && s.tool ? ` · ${String(s.tool)}` : ""}
-                                </span>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                  {delta && <span style={{ fontSize: 11, color: "#94a3b8" }}>{delta}</span>}
-                                  {"model" in s && s.model && (
-                                    <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                                      {s.type === "model_attempt" ? "Requested model: " : s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
-                                    </span>
-                                  )}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        <RunStepRows events={runSteps} isLight={isLight} />
                       </details>
                     )}
                     {m.content}
@@ -2013,33 +1960,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         : currentStop?.phase === "sending" ? "Waiting for stop confirmation…" : "Waiting for model response..."}
                     </div>
                   )}
-                  {events.map((s, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        padding: "6px 10px",
-                        borderRadius: 8,
-                        background: isLight ? "#e2e8f0" : "#0f172a",
-                        border: isLight ? "1px solid #cbd5e1" : "1px solid #1e293b",
-                        fontSize: 12,
-                      }}
-                    >
-                      <span>
-                        <strong>{runEventLabel(s)}</strong>
-                        {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
-                        {s.tool ? ` · ${String(s.tool)}` : ""}
-                      </span>
-                      {s.model && (
-                        <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid #334155", color: isLight ? "#334155" : "#93c5fd" }}>
-                          {s.type === "model_attempt" ? "Requested model: " : s.agent ? `${String(s.agent)} · ` : ""}{String(s.model)}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                  <RunStepRows events={events} isLight={isLight} />
                 </div>
               </details>
             </div>

@@ -70,3 +70,19 @@ tmp=$(mktemp -d)
 ./node_modules/.bin/esbuild tests/provider-telemetry.test.ts --bundle --platform=node --format=cjs --outfile="$tmp/provider-telemetry.test.cjs"
 node --test "$tmp/provider-telemetry.test.cjs"
 ```
+
+The shared Steps view gives live and restored updates the same human-readable
+labels. Live updates can show known action categories, a validated model
+label, and supported subagent outcomes; raw arguments, output, and failure
+messages are not part of Steps. Browser storage retains the same structural
+fields as before, and the displayed time is relative to the first update
+shown, not the worker's runtime.
+
+```sh
+tmp=$(mktemp -d)
+./node_modules/.bin/esbuild tests/run-steps.test.tsx --bundle --platform=node --format=cjs --jsx=automatic --outfile="$tmp/run-steps.test.cjs"
+node --test "$tmp/run-steps.test.cjs"
+```
+
+The one-off result, stream display batch, interruption, and run-stop browser
+fixtures exercise the same compiled Steps component without live calls.

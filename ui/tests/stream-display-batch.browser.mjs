@@ -113,6 +113,10 @@ function installFixture() {
       "persistent summary included live-only event text");
     await waitFor(() => summary(aCurrent.content)?.textContent.includes("Steps (3)"), "live run did not attach to its matching assistant");
     check(!summary(aPrevious.content) && !summary(aUnrelated.content), "live steps attached to an unrelated answer");
+    const liveRows = bubble(aCurrent.content).querySelector('ol[aria-label="Observed step updates"]');
+    check(liveRows?.querySelectorAll(".run-step-row").length === 3
+      && liveRows.textContent.includes("Tool returned") && liveRows.textContent.includes("Approval needed")
+      && !liveRows.textContent.includes("MOCK A action"), "assistant Steps did not use the scoped readable rows");
     step(first, 999);
     check(cachedSteps("A") === "[1,2,3]", "closed stream accepted a late event");
 
@@ -122,7 +126,7 @@ function installFixture() {
     await waitFor(() => summary(bCurrent.content)?.textContent.includes("Steps (1)") && bubble(bUnrelated.content),
       "current session did not restore the exact matching cached steps");
     check(!summary(bUnrelated.content), "cached steps attached to the newest but unrelated answer");
-    check(summary(bCurrent.content).parentElement.textContent.includes("step 9"), "cached step label was lost");
+    check(summary(bCurrent.content).parentElement.textContent.includes("Step 9"), "cached step label was lost");
     check(!document.body.textContent.includes("APPROVAL REQUIRED"), "hydrated display invoked approval UI");
     check(!document.body.textContent.includes("MOCK A action"), "originating session's active events leaked into the selected session");
     check(JSON.stringify(cache("B")) === JSON.stringify(cachedB), "switching sessions rewrote the selected session cache");
