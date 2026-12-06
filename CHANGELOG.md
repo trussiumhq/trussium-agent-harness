@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.27.2 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Disclose unavailable one-off change evidence
+  ([#91](https://github.com/trussiumhq/trussium-agent-harness/pull/91),
+  [`bd2e4c5`](https://github.com/trussiumhq/trussium-agent-harness/commit/bd2e4c5599065cd467dd2517ac1f8debdeaf6b92))
+
+### Build System
+
+- **ui**: Refresh bundled change evidence label
+  ([#91](https://github.com/trussiumhq/trussium-agent-harness/pull/91),
+  [`bd2e4c5`](https://github.com/trussiumhq/trussium-agent-harness/commit/bd2e4c5599065cd467dd2517ac1f8debdeaf6b92))
+
+
 ## v0.27.1 (2026-12-06)
 
 ### Bug Fixes
