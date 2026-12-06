@@ -1828,7 +1828,7 @@ export function App() {
                   <dl className="run-detail-list" role="group" aria-label="Context and model">
                     <dt>{visibleRunContext ? "Reported run model:" : "Selected model:"}</dt>{" "}<dd>{modelName}</dd>
                     <dt>Configured fallback:</dt>{" "}<dd>{settings?.fallback_model || (settings ? "None specified" : "Not reported")}</dd>
-                    <dt>Auto backup:</dt>{" "}<dd>Used only if Auto cannot select an initial model, not after a failed call.</dd>
+                    <dt>Auto backup:</dt>{" "}<dd>Auto may select it for the initial call, not to retry a failed call.</dd>
                     <dt>Transport retry:</dt>{" "}<dd>Once only if the request did not reach the runtime. An uncertain timeout is not resent by the Harness.</dd>
                     {contextLimit !== undefined && (
                       <><dt>Reported model window:</dt>{" "}<dd>{contextLimit.toLocaleString()} tokens</dd></>

@@ -42,11 +42,10 @@ On the legacy runtime endpoint, the Harness makes one original model request
 per logical model call. It may retry the same model once, after the original
 one-second backoff, when the SDK confirms a connection or pool timeout before
 dispatch. It does not retry an ambiguous timeout or sweep the discovered model
-list. Catalog names do not establish tool
-or media compatibility, so the configured fallback is not dispatched after a
-failure (it can still be the initial default when Auto has no discovered
-candidate). One unusable reply may receive a deliberate same-model format
-correction when there is room in both the call and step budgets. Failed or
+list. Catalog names do not establish tool or media compatibility. Auto can
+still select the configured fallback as an initial model, but the Harness
+does not dispatch it to retry a failed call. One unusable reply may receive a deliberate
+same-model format correction when there is room in both the call and step budgets. Failed or
 unconfirmed calls do not get guessed usage; runtime/provider-internal attempts
 are outside the Harness limit and may be unknown.
 
