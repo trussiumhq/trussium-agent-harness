@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.27.3 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Keep Stop pending until the run finishes
+  ([#93](https://github.com/trussiumhq/trussium-agent-harness/pull/93),
+  [`e810fc9`](https://github.com/trussiumhq/trussium-agent-harness/commit/e810fc9aeeb9943b29ad9720515fc4213080972b))
+
+
 ## v0.27.2 (2026-12-06)
 
 ### Bug Fixes
