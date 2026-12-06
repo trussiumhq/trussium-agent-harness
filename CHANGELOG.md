@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.30.1 (2026-12-06)
+
+### Bug Fixes
+
+- **ui**: Reduce duplicate composer scope and clarify actions
+  ([#107](https://github.com/trussiumhq/trussium-agent-harness/pull/107),
+  [`a71a016`](https://github.com/trussiumhq/trussium-agent-harness/commit/a71a0169e07e9d8470d828c87ef6ac2fdb3ddb72))
+
+- **ui**: Simplify composer scope and improve change controls
+  ([#107](https://github.com/trussiumhq/trussium-agent-harness/pull/107),
+  [`a71a016`](https://github.com/trussiumhq/trussium-agent-harness/commit/a71a0169e07e9d8470d828c87ef6ac2fdb3ddb72))
+
+### Testing
+
+- **ui**: Verify compact run scope and readable actions
+  ([#107](https://github.com/trussiumhq/trussium-agent-harness/pull/107),
+  [`a71a016`](https://github.com/trussiumhq/trussium-agent-harness/commit/a71a0169e07e9d8470d828c87ef6ac2fdb3ddb72))
+
+
 ## v0.30.0 (2026-12-06)
 
 ### Bug Fixes
