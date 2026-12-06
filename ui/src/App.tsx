@@ -4,6 +4,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
+import { decodeProviderTelemetry, type ProviderTelemetry } from "./ProviderTelemetry";
 import {
   decodeRunStepHistory,
   snapshotForAssistantMessage,
@@ -380,11 +381,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, []);
 
   const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
-  const [telemetry, setTelemetry] = useState<{
-    available?: boolean;
-    totals: { requests: number; fallbacks: number; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number };
-    daily_history?: Array<{ date: string; total_tokens: number; cloud_tokens: number; local_tokens: number; estimated_cost_usd: number }>;
-  } | null>(null);
+  const [telemetry, setTelemetry] = useState<ProviderTelemetry | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -392,8 +389,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       try {
         const res = await fetch(`${API_BASE}/api/telemetry/providers`);
         if (res.ok && !cancelled) {
-          const data = await res.json();
-          if (data?.totals) setTelemetry(data);
+          const data: unknown = await res.json();
+          if (!cancelled) setTelemetry(decodeProviderTelemetry(data));
         }
       } catch {
         // ignore transient polling errors
@@ -1072,14 +1069,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const visibleRunContext = isRunActive && runContext?.scope === composerScope ? runContext : null;
   const displayedModel = visibleRunContext?.model ?? selectedModel;
   const contextLimit = visibleRunContext?.contextLimit ?? modelContextLimits.get(displayedModel);
-  // Older harness versions also return all-zero totals when telemetry is
-  // unreachable, so that response is not evidence of zero runtime usage.
-  const runtimeTotals = telemetry && telemetry.available !== false && (
-    telemetry.available === true
-    || telemetry.totals.requests > 0
-    || telemetry.totals.total_tokens > 0
-    || telemetry.totals.estimated_cost_usd > 0
-  ) ? telemetry.totals : null;
+  const runtimeTotals = telemetry?.totals;
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   const workspaceName = activeProject?.name ?? "Default workspace";
   const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
@@ -1829,12 +1819,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         <div>Estimated cost: ${runtimeTotals.estimated_cost_usd.toFixed(4)}</div>
                       </>
                     ) : <div>Usage totals not reported.</div>}
-                    {(telemetry?.daily_history && telemetry.daily_history.length > 0) && (
+                    {telemetry && telemetry.dailyHistory.length > 0 && (
                       <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid #334155" }}>
                         <div style={{ fontWeight: 600, marginBottom: 4 }}>Daily Usage (Time Series)</div>
                         <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 36 }}>
                           {(() => {
-                            const days = telemetry.daily_history.slice(-14);
+                            const days = telemetry.dailyHistory;
                             const maxTok = Math.max(1, ...days.map((d) => d.total_tokens));
                             return days.map((d) => {
                               const h = Math.max(4, Math.round((d.total_tokens / maxTok) * 32));

@@ -16,10 +16,21 @@ const chrome = process.env.CHROME_BIN || "chromium";
 
 function installFixture() {
   const streams = [];
-  const capture = new URLSearchParams(location.search).has("capture");
-  const counts = new URLSearchParams(location.search).has("legacy-zero")
-    ? { requests: 0, total_tokens: 0, estimated_cost_usd: 0 }
-    : { requests: 211, total_tokens: 110007, estimated_cost_usd: 0.0068 };
+  const params = new URLSearchParams(location.search);
+  const capture = params.has("capture");
+  const telemetryCase = params.get("usage");
+  const zero = { requests: 0, total_tokens: 0, estimated_cost_usd: 0, fallbacks: 0, cloud_tokens: 0, local_tokens: 0 };
+  const totals = { requests: 211, total_tokens: 110007, estimated_cost_usd: 0.0068, fallbacks: 0, cloud_tokens: 110007, local_tokens: 0 };
+  const validDay = { date: "2026-12-06", total_tokens: 11, estimated_cost_usd: 0.0002 };
+  const telemetryVariants = {
+    partial: { totals: { requests: 1, total_tokens: 12 } },
+    "invalid-cost": { totals: { ...totals, estimated_cost_usd: "unavailable" } },
+    "invalid-history": { totals, daily_history: { length: 1 } },
+    "mixed-history": { totals, daily_history: [null, { ...validDay, date: "2026-12-05", estimated_cost_usd: null }, validDay] },
+    "reported-zero": { available: true, totals: zero },
+    unavailable: { available: false, totals, daily_history: [validDay] },
+  };
+  const telemetry = telemetryVariants[telemetryCase] ?? { totals: params.has("legacy-zero") ? zero : totals, daily_history: [] };
   const settings = {
     trussium_url: "", mcp_sandbox_url: "", mcp_sandbox_token: "",
     coding_model: "model-alpha", vision_model: "", fallback_model: "model-fallback",
@@ -34,10 +45,7 @@ function installFixture() {
       models: ["model-alpha", "model-beta", "model-fallback", "MODEL-ALPHA"],
       ...(capture ? {} : { model_context_limits: { "model-alpha": 32768, "model-beta": 65536, "model-fallback": -7000 } }),
     }));
-    if (url === "/api/telemetry/providers") return Promise.resolve(Response.json({
-      totals: { fallbacks: 0, cloud_tokens: counts.total_tokens, local_tokens: 0, ...counts },
-      daily_history: [],
-    }));
+    if (url === "/api/telemetry/providers") return Promise.resolve(Response.json(telemetry));
     return Promise.resolve(Response.json([]));
   };
   window.EventSource = class extends EventTarget {
@@ -75,7 +83,28 @@ function installFixture() {
     context().closest("details").open = true;
     await waitFor(() => hasContext("Selected model: model-alpha"), "configured model missing");
     checkNoFakeMeter();
-    if (counts.total_tokens === 0) {
+    if (telemetryCase) {
+      const usageButton = () => document.querySelector('button[title="Aggregate runtime token and cost utilization"]');
+      const reported = ["invalid-history", "mixed-history", "reported-zero"].includes(telemetryCase);
+      const expected = reported
+        ? telemetryCase === "reported-zero" ? "0 tokens · est. $0.0000" : `${(110007).toLocaleString()} tokens · est. $0.0068`
+        : "not reported";
+      await waitFor(() => runtime()?.textContent.includes(expected), "wrong aggregate availability");
+      usageButton().click();
+      await waitFor(() => usageButton()?.getAttribute("aria-expanded") === "true", "usage details failed to render");
+      check(document.body.textContent.includes("Daily Usage (Time Series)") === (telemetryCase === "mixed-history"), "invalid daily history affected the chart");
+      check(document.querySelectorAll('[title^="2026-12-"]').length === (telemetryCase === "mixed-history" ? 1 : 0), "invalid daily rows appeared");
+      const input = document.querySelector('form[aria-label="Run composer"] textarea');
+      check(input && !input.disabled, "composer lost its input");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Synthetic draft");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      selectModel("model-beta");
+      await waitFor(() => hasContext("Selected model: model-beta"), "composer stopped accepting model selection");
+      check(input.value === "Synthetic draft" && !document.querySelector('button[aria-label="Run Agent"]').disabled, "composer stopped accepting input");
+      checkNoFakeMeter();
+      return;
+    }
+    if (params.has("legacy-zero")) {
       check(runtime().textContent.includes("Runtime total: not reported"), "legacy zero fallback presented as measured utilization");
       return;
     }
@@ -168,6 +197,9 @@ try {
   await runChrome("", ["--dump-dom"]);
   await runChrome("?legacy-zero=1", ["--dump-dom"]);
   await runChrome("?capture=1", ["--dump-dom"]);
+  for (const variant of ["partial", "invalid-cost", "invalid-history", "mixed-history", "reported-zero", "unavailable"]) {
+    await runChrome(`?usage=${variant}`, ["--dump-dom", "--window-size=390,844"]);
+  }
   if (process.env.SCREENSHOT_PATH) {
     const image = resolve(process.env.SCREENSHOT_PATH);
     await runChrome("?capture=1", [`--screenshot=${image}`]);
