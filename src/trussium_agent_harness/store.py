@@ -151,6 +151,9 @@ class HarnessStore:
                     coding_model TEXT NOT NULL,
                     vision_model TEXT NOT NULL,
                     fallback_model TEXT NOT NULL DEFAULT '',
+                    gemini_api_key TEXT NOT NULL DEFAULT '',
+                    openai_api_key TEXT NOT NULL DEFAULT '',
+                    anthropic_api_key TEXT NOT NULL DEFAULT '',
                     desktop_backend TEXT NOT NULL,
                     screenshot_max_dim INTEGER NOT NULL,
                     approval_mode TEXT NOT NULL
@@ -200,6 +203,11 @@ class HarnessStore:
                 self._conn.execute(
                     "ALTER TABLE settings ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''"
                 )
+            for col in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
+                if col not in cols:
+                    self._conn.execute(
+                        f"ALTER TABLE settings ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
+                    )
             run_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
             if "session_id" not in run_cols:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN session_id TEXT")
@@ -290,7 +298,8 @@ class HarnessStore:
         with self._lock:
             row = self._conn.execute(
                 "SELECT trussium_url, mcp_sandbox_url, mcp_sandbox_token, coding_model, "
-                "vision_model, fallback_model, desktop_backend, screenshot_max_dim, approval_mode "
+                "vision_model, fallback_model, gemini_api_key, openai_api_key, anthropic_api_key, "
+                "desktop_backend, screenshot_max_dim, approval_mode "
                 "FROM settings WHERE id = 1"
             ).fetchone()
         return HarnessSettings.model_validate(dict(row))
@@ -301,8 +310,9 @@ class HarnessStore:
                 """
                 UPDATE settings
                 SET trussium_url = ?, mcp_sandbox_url = ?, mcp_sandbox_token = ?,
-                    coding_model = ?, vision_model = ?, fallback_model = ?, desktop_backend = ?,
-                    screenshot_max_dim = ?, approval_mode = ?
+                    coding_model = ?, vision_model = ?, fallback_model = ?,
+                    gemini_api_key = ?, openai_api_key = ?, anthropic_api_key = ?,
+                    desktop_backend = ?, screenshot_max_dim = ?, approval_mode = ?
                 WHERE id = 1
                 """,
                 (
@@ -312,6 +322,9 @@ class HarnessStore:
                     settings.coding_model,
                     settings.vision_model,
                     settings.fallback_model,
+                    settings.gemini_api_key,
+                    settings.openai_api_key,
+                    settings.anthropic_api_key,
                     settings.desktop_backend,
                     settings.screenshot_max_dim,
                     settings.approval_mode,
