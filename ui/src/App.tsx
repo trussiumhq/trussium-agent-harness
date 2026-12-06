@@ -75,6 +75,11 @@ interface RunEvent {
   message?: string;
 }
 
+type StopRequest = { runId: string } & (
+  | { phase: "sending" | "acknowledged" }
+  | { phase: "failed"; message: string }
+);
+
 interface RunContextSample {
   scope: string;
   model: string;
@@ -84,6 +89,17 @@ interface RunContextSample {
 
 function tokenCount(value: unknown, minimum = 1): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? value : undefined;
+}
+
+function workerReportedStop(event: RunEvent): boolean {
+  // The endpoint emits an immediate acknowledgement without a step;
+  // the worker reports the step where it exits because of cancellation.
+  return event.type === "cancelled" && !event.subagent_id && tokenCount(event.step, 0) !== undefined;
+}
+
+function runEventLabel(event: RunEvent): string {
+  if (event.type !== "cancelled" || event.subagent_id) return event.type;
+  return workerReportedStop(event) ? "Worker reported cancellation" : "Stop request acknowledged";
 }
 
 function approvalModeLabel(mode: string | undefined): string {
@@ -142,6 +158,8 @@ export function App() {
     outcome: OneOffRunOutcome | null;
   } | null>(null);
   const [runStatus, setRunStatus] = useState("Idle");
+  const [stopRequest, setStopRequest] = useState<StopRequest | null>(null);
+  const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
@@ -627,6 +645,7 @@ export function App() {
     let displayFrame: number | null = null;
     let displayTimer: number | null = null;
     let streamOpen = true;
+    let workerReportedCancellation = false;
     function flushDisplayEvents(publish: boolean) {
       if (displayFrame !== null) window.cancelAnimationFrame(displayFrame);
       if (displayTimer !== null) window.clearTimeout(displayTimer);
@@ -677,7 +696,7 @@ export function App() {
     es.onmessage = (msg) => {
       if (!streamOpen) return;
       const ev = JSON.parse(msg.data) as RunEvent;
-      if (!activeSessionId) {
+      if (!activeSessionId && ev.type !== "cancelled") {
         const outcome = outcomeFromRunEvent(ev);
         if (outcome) {
           setOneOffResult((current) =>
@@ -746,7 +765,9 @@ export function App() {
       } else if (ev.type === "completed" && !ev.subagent_id) {
         setRunStatus("Completed");
       } else if (ev.type === "cancelled" && !ev.subagent_id) {
-        setRunStatus("Cancelled");
+        // Neither acknowledgement nor a worker exit report means the stream is done.
+        workerReportedCancellation ||= workerReportedStop(ev);
+        updateStopRequest({ runId: acceptedRunId, phase: "acknowledged" });
         setPendingApproval(null);
       } else if (ev.type === "max_steps_reached" && !ev.subagent_id) {
         setRunStatus("Step limit reached");
@@ -757,10 +778,12 @@ export function App() {
     es.addEventListener("done", () => {
       if (!streamOpen) return;
       closeDisplayStream(true);
+      const stopWasRequested = latestStopRequest.current?.runId === acceptedRunId;
+      updateStopRequest(null);
       if (!activeSessionId) {
         setOneOffResult((current) =>
           current?.runId === acceptedRunId && !current.outcome
-            ? { ...current, outcome: { kind: "unavailable" } }
+            ? { ...current, outcome: { kind: workerReportedCancellation ? "cancelled" : "unavailable" } }
             : current,
         );
       }
@@ -770,11 +793,47 @@ export function App() {
       setPendingApproval(null);
       setIsPaused(false);
       setActiveAgent(null);
-      setRunStatus((prev) => (prev === "Running..." ? (activeSessionId ? "Finished" : "Result unavailable") : prev));
+      setRunStatus((prev) => {
+        if (prev === "Completed" || prev === "Step limit reached" || prev === "Error") return prev;
+        if (workerReportedCancellation) return "Cancelled";
+        if (stopWasRequested) return "Result unavailable";
+        return prev === "Running..." ? (activeSessionId ? "Finished" : "Result unavailable") : prev;
+      });
       if (activeSessionId && visibleComposerScope.current === scope) {
         void fetchSessionMessages(activeSessionId);
       }
     });
+  }
+
+  function updateStopRequest(request: StopRequest | null) {
+    latestStopRequest.current = request;
+    setStopRequest(request);
+  }
+
+  async function requestStop() {
+    if (!runId || submissionPhase.current !== "active") return;
+    const previous = latestStopRequest.current;
+    if (previous?.runId === runId && previous.phase !== "failed") return;
+    const request: StopRequest = { runId, phase: "sending" };
+    updateStopRequest(request);
+    let failureMessage = "Could not confirm the stop request. The run may still be active.";
+    try {
+      const res = await fetch(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+      if (res.ok && (await res.json())?.cancelled === true) {
+        if (mounted.current && latestStopRequest.current === request) {
+          updateStopRequest({ runId, phase: "acknowledged" });
+        }
+        return;
+      }
+      if (res.status >= 400 && res.status < 500) {
+        failureMessage = `Stop request was rejected (HTTP ${res.status}).`;
+      }
+    } catch {
+      // A lost response is not evidence that the worker did or did not stop.
+    }
+    if (mounted.current && latestStopRequest.current === request) {
+      updateStopRequest({ runId, phase: "failed", message: failureMessage });
+    }
   }
 
   async function resolveApproval(approved: boolean) {
@@ -837,6 +896,10 @@ export function App() {
     }
   }
 
+  const currentStop = stopRequest?.runId === runId ? stopRequest : null;
+  const stopPending = currentStop?.phase === "sending" || currentStop?.phase === "acknowledged";
+  const stopStatusLabel = currentStop?.phase === "sending"
+    ? "Sending stop request…" : currentStop?.phase === "acknowledged" ? "Stopping…" : null;
   const activeProject = projects.find((p) => p.id === activeProjectId);
   const selectedModel = workspaceModel || activeProject?.coding_model || settings?.coding_model || "auto";
   const visibleRunContext = isRunActive && runContext?.scope === composerScope ? runContext : null;
@@ -1316,7 +1379,7 @@ export function App() {
                 </button>
               )}
               <strong>{activeProject ? activeProject.name : "Default Workspace"}</strong>
-              <span style={{ fontSize: 11, color: "#94a3b8" }}>Status: {runStatus}</span>
+              <span role="status" style={{ fontSize: 11, color: "#94a3b8" }}>Status: {stopStatusLabel ?? runStatus}</span>
               <div style={{ position: "relative" }}>
                 <button
                   type="button"
@@ -1490,7 +1553,7 @@ export function App() {
                                 }}
                               >
                                 <span>
-                                  <strong>{String(s.type)}</strong>
+                                  <strong>{runEventLabel(s)}</strong>
                                   {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
                                   {s.tool ? ` · ${String(s.tool)}` : ""}
                                 </span>
@@ -1530,11 +1593,14 @@ export function App() {
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
                 <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                  Steps ({events.length}){isRunActive ? " · Running..." : ""}
+                  Steps ({events.length}){isRunActive ? ` · ${stopStatusLabel ?? "Running..."}` : ""}
                 </summary>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
                   {events.length === 0 && isRunActive && (
-                    <div style={{ fontSize: 12, color: "#94a3b8" }}>Waiting for model response...</div>
+                    <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                      {currentStop?.phase === "acknowledged" ? "Waiting for the run to finish…"
+                        : currentStop?.phase === "sending" ? "Waiting for stop confirmation…" : "Waiting for model response..."}
+                    </div>
                   )}
                   {events.map((s, i) => (
                     <div
@@ -1552,7 +1618,7 @@ export function App() {
                       }}
                     >
                       <span>
-                        <strong>{String(s.type)}</strong>
+                        <strong>{runEventLabel(s)}</strong>
                         {s.step !== undefined ? ` · step ${String(s.step)}` : ""}
                         {s.tool ? ` · ${String(s.tool)}` : ""}
                       </span>
@@ -1704,14 +1770,11 @@ export function App() {
               {isRunActive && !goal.trim() ? (
                 <button
                   type="button"
-                  aria-label="Stop Agent"
-                  title="Stop"
-                  onClick={() => {
-                    if (runId) {
-                      void fetch(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
-                    }
-                  }}
-                  style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid #ef4444", background: "rgba(239, 68, 68, 0.2)", color: "#fca5a5", cursor: "pointer", fontWeight: 700, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                  aria-label={currentStop?.phase === "sending" ? "Sending stop request" : stopPending ? "Stopping" : "Stop Agent"}
+                  aria-disabled={stopPending}
+                  title={stopStatusLabel ?? "Stop"}
+                  onClick={() => void requestStop()}
+                  style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid #ef4444", background: "rgba(239, 68, 68, 0.2)", color: "#fca5a5", cursor: stopPending ? "default" : "pointer", opacity: stopPending ? 0.6 : 1, fontWeight: 700, fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                 >
                   ■
                 </button>
@@ -1729,6 +1792,7 @@ export function App() {
             </div>
           </div>
           {submissionMessage && <p role="alert" style={{ fontSize: 12, color: "#fca5a5" }}>{submissionMessage}</p>}
+          {currentStop?.phase === "failed" && <p role="alert" style={{ fontSize: 12, color: "#fca5a5" }}>{currentStop.message}</p>}
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
