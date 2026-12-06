@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.28.0 (2026-12-06)
+
+### Features
+
+- **ui**: Surface the read-only Workbench capabilities reference
+  ([#97](https://github.com/trussiumhq/trussium-agent-harness/pull/97),
+  [`ef02b0a`](https://github.com/trussiumhq/trussium-agent-harness/commit/ef02b0abd77a8c586f18c058a19e76ab37f373d6))
+
+
 ## v0.27.4 (2026-12-06)
 
 ### Bug Fixes
