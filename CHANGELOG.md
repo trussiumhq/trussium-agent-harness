@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.31.0 (2026-12-06)
+
+### Features
+
+- **ui**: Explain observed run steps
+  ([#119](https://github.com/trussiumhq/trussium-agent-harness/pull/119),
+  [`d370626`](https://github.com/trussiumhq/trussium-agent-harness/commit/d370626b9e50add5029ec408f449f89ddc13eb08))
+
+
 ## v0.30.6 (2026-12-06)
 
 ### Bug Fixes
