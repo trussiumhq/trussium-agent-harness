@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.34.0 (2026-12-06)
+
+### Features
+
+- Add reasoning_effort selector and model-capability gating
+  ([#123](https://github.com/trussiumhq/trussium-agent-harness/pull/123),
+  [`56ff362`](https://github.com/trussiumhq/trussium-agent-harness/commit/56ff36238618c402e66e91a2a6c38e8753472081))
+
+
 ## v0.33.0 (2026-12-06)
 
 ### Features
