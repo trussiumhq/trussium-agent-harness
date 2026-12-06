@@ -63,6 +63,9 @@ class HarnessSettings(BaseModel):
     coding_model: str = "gpt-4.1-mini"
     vision_model: str = "gpt-4.1-mini"
     fallback_model: str = ""
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
     desktop_backend: DesktopBackend = "auto"
     screenshot_max_dim: int = Field(default=1024, ge=64, le=8192)
     approval_mode: ApprovalMode = "prompt"
