@@ -176,7 +176,9 @@ export function App() {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
-  const [sessionMessages, setSessionMessages] = useState<SessionMessage[]>([]);
+  const [sessionTranscript, setSessionTranscript] = useState<{ sessionId: string; messages: SessionMessage[] } | null>(null);
+  const sessionRead = useRef({ sessionId: "", generation: 0 });
+  const sessionMessages = sessionTranscript?.sessionId === activeSessionId ? sessionTranscript.messages : [];
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [showLeftSidebar, setShowLeftSidebar] = useState(
@@ -201,6 +203,11 @@ export function App() {
   useLayoutEffect(() => {
     visibleComposerScope.current = composerScope;
   }, [composerScope]);
+
+  useLayoutEffect(() => {
+    sessionRead.current = { sessionId: activeSessionId, generation: sessionRead.current.generation + 1 };
+    setSessionTranscript((current) => current?.sessionId === activeSessionId ? current : null);
+  }, [activeSessionId]);
 
   function focusScopeTarget(target: "workspace" | "conversation") {
     const control = target === "workspace"
@@ -353,11 +360,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!activeSessionId) {
-      setSessionMessages([]);
-      return;
-    }
-    void fetchSessionMessages(activeSessionId);
+    if (activeSessionId) void fetchSessionMessages(activeSessionId);
   }, [activeSessionId]);
 
   useEffect(() => {
@@ -427,9 +430,20 @@ export function App() {
   }
 
   async function fetchSessionMessages(sessionId: string) {
-    const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/messages`);
-    if (res.ok) {
-      setSessionMessages((await res.json()) as SessionMessage[]);
+    if (sessionRead.current.sessionId !== sessionId) return;
+    const generation = sessionRead.current.generation + 1;
+    sessionRead.current = { sessionId, generation };
+    try {
+      const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/messages`);
+      if (!res.ok) return;
+      const messages: unknown = await res.json();
+      // The same conversation can be selected again while its older read is still pending.
+      if (!mounted.current || sessionRead.current.sessionId !== sessionId || sessionRead.current.generation !== generation) return;
+      if (Array.isArray(messages)) {
+        setSessionTranscript({ sessionId, messages: messages.filter((message) => message?.session_id === sessionId) });
+      }
+    } catch {
+      // A failed refresh must not clear the conversation's most recent transcript.
     }
   }
 
@@ -446,7 +460,6 @@ export function App() {
       const created = (await res.json()) as SessionRecord;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
-      setSessionMessages([]);
     }
   }
 
@@ -491,7 +504,6 @@ export function App() {
     setActiveSessionId(forked.id);
     setEventLog(null);
     setRunStatus("Idle");
-    void fetchSessionMessages(forked.id);
   }
 
   async function browseFolder() {
@@ -616,16 +628,19 @@ export function App() {
     if (visibleComposerScope.current === scope) {
       setEventLog({ scope, events: [] });
       if (latestGoal.current === draft) updateGoal("");
-      setSessionMessages((prev) => [
-        ...prev,
-        {
-          id: Date.now(),
-          session_id: activeSessionId || "",
-          role: "user",
-          content: submittedGoal,
-          created_at: new Date().toISOString(),
-        },
-      ]);
+      setSessionTranscript((current) => ({
+        sessionId: activeSessionId,
+        messages: [
+          ...(current?.sessionId === activeSessionId ? current.messages : []),
+          {
+            id: Date.now(),
+            session_id: activeSessionId,
+            role: "user",
+            content: submittedGoal,
+            created_at: new Date().toISOString(),
+          },
+        ],
+      }));
     }
     setPendingApproval(null);
     setPreviewSrc(null);
