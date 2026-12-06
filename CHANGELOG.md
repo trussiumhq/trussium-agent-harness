@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.27.0 (2026-12-06)
+
+### Build System
+
+- **ui**: Refresh bundled answer copy control
+  ([#87](https://github.com/trussiumhq/trussium-agent-harness/pull/87),
+  [`53caf3c`](https://github.com/trussiumhq/trussium-agent-harness/commit/53caf3c4529360ca6928bb4692a1ce1d8c2b3e86))
+
+### Features
+
+- **ui**: Copy completed one-off answers
+  ([#87](https://github.com/trussiumhq/trussium-agent-harness/pull/87),
+  [`53caf3c`](https://github.com/trussiumhq/trussium-agent-harness/commit/53caf3c4529360ca6928bb4692a1ce1d8c2b3e86))
+
+
 ## v0.26.0 (2026-12-05)
 
 ### Build System
