@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.32.0 (2026-12-06)
+
+### Features
+
+- Add BYO API key fields to HarnessSettings and Settings UI
+  ([#120](https://github.com/trussiumhq/trussium-agent-harness/pull/120),
+  [`207e6c0`](https://github.com/trussiumhq/trussium-agent-harness/commit/207e6c0d02afd6900f1c9004323f320477cd16a0))
+
+
 ## v0.31.0 (2026-12-06)
 
 ### Features
