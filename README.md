@@ -126,6 +126,8 @@ included in the test suite.
 
 ## Sessions & Cross-Session Context
 
+See also: [Self-Hosted Local Setup Guide](docs/SELF_HOSTED_LOCAL_SETUP.md) for running `trussium-mcp-sandbox` and `trussium serve` locally with the OS desktop builds.
+
 Sessions provide multi-turn conversation history, context isolation between tasks, and resumable transcripts:
 
 - **Session isolation**: Each session (`POST /api/sessions`) stores its own messages (`GET /api/sessions/{session_id}/messages`). Starting a new session keeps a new task from inheriting large token histories from earlier tasks.
