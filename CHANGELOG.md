@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.46.0 (2026-12-07)
+
+### Features
+
+- Group sessions by project
+  ([`f34e1b5`](https://github.com/trussiumhq/trussium-agent-harness/commit/f34e1b57aedcc34ab81968bba3b50977c7d1bff3))
+
+
 ## v0.45.0 (2026-12-07)
 
 ### Bug Fixes
