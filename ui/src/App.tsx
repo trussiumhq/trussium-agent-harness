@@ -350,6 +350,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sessionFilter, setSessionFilter] = useState<string>("");
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [newConversationName, setNewConversationName] = useState("");
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [sessionTranscript, setSessionTranscript] = useState<{ sessionId: string; messages: SessionMessage[] } | null>(null);
   // Accepted prompts are not yet in the store and must not be tied to whichever transcript is selected.
   const [acceptedPrompts, setAcceptedPrompts] = useState<AcceptedConversationPrompt[]>([]);
@@ -1822,57 +1823,36 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         {tab === "projects" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 12 }} />
-            <div style={{ display: "flex", gap: 6 }}>
-              <input placeholder="Folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 12 }} />
-              <button
-                type="button"
-                onClick={() => {
-                  const p = newPath.trim();
-                  if (p) {
-                    setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p]));
-                    setNewPath("");
-                  }
-                }}
-                style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}
-              >
-                + Add
-              </button>
-              {isTauri && (
-                <button type="button" onClick={() => void browseFolder()} style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
-                  Browse…
-                </button>
-              )}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div><div style={{ fontSize: 16, fontWeight: 700, color: isLight ? "#0f172a" : "#f8fafc" }}>Projects</div><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>Workspaces and linked runtimes</div></div>
+              <button type="button" onClick={() => setNewProjectOpen(true)} style={{ padding: "7px 9px", borderRadius: 7, border: 0, background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>+ New project</button>
             </div>
-            <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 12 }}>
-              <option value="local">Local Host</option>
-              <option value="kubernetes">Kubernetes</option>
-            </select>
-            <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-              <option value="">Coding: Inherit Settings</option>
-              <option value="auto">Coding: auto</option>
-              {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                <option key={m} value={m}>{m}</option>
+            <div style={{ display: "grid", gap: 7, marginTop: 4 }}>
+              {projects.length === 0 && <div style={{ padding: 12, borderRadius: 9, border: "1px dashed #64748b", color: "#94a3b8", fontSize: 11 }}>No projects yet. Create one to link a folder and runtime.</div>}
+              {projects.map((p) => (
+                <article key={p.id} style={{ padding: 10, borderRadius: 9, border: `1px solid ${activeProjectId === p.id ? "#60a5fa" : "#334155"}`, background: activeProjectId === p.id ? "#172a46" : "#0f172a", color: "#e2e8f0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "start" }}><strong style={{ fontSize: 12 }}>{p.name}</strong><span style={{ fontSize: 10, color: "#93c5fd" }}>{activeProjectId === p.id ? "Active" : "Ready"}</span></div>
+                  <div style={{ marginTop: 5, fontSize: 10, color: "#94a3b8" }}>{p.target} · {p.folder_path ? "1 linked folder" : "No linked folder"}</div>
+                  <div style={{ display: "flex", gap: 5, marginTop: 8 }}><button type="button" onClick={() => { setActiveProjectId(p.id); setTab("workspace"); }} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #3b82f6", background: "#1d4ed8", color: "#fff", cursor: "pointer", fontSize: 10 }}>Open</button><button type="button" onClick={() => void deleteProject(p.id)} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #ef4444", background: "transparent", color: "#fca5a5", cursor: "pointer", fontSize: 10 }}>Remove</button></div>
+                </article>
               ))}
-            </select>
-            <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-              <option value="">Vision: Inherit Settings</option>
-              <option value="auto">Vision: auto</option>
-              {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                <option key={m} value={m}>{m}</option>
-              ))}
-            </select>
-            <button onClick={() => void createProject()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-              Create &amp; Link
-            </button>
-            {projects.map((p) => (
-              <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 6, borderRadius: 6, background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}>
-                <span>{p.name}</span>
-                <button onClick={() => void deleteProject(p.id)} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: 10 }}>
-                  Delete
-                </button>
+            </div>
+          </div>
+        )}
+
+        {newProjectOpen && (
+          <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewProjectOpen(false); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="new-project-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
+              <h2 id="new-project-heading" style={{ margin: 0, fontSize: 21 }}>New project</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Link a workspace folder and runtime settings.</p>
+              <div style={{ display: "grid", gap: 10 }}>
+                <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Project name<input autoFocus placeholder="e.g. Cloud API" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 14 }} /></label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Folder path<div style={{ display: "flex", gap: 6 }}><input placeholder="/workspace/project" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 13 }} /><button type="button" onClick={() => { const p = newPath.trim(); if (p) { setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p])); setNewPath(""); } }} style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}>+ Add</button></div></label>
+                <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 13 }}><option value="local">Local Host</option><option value="kubernetes">Kubernetes</option></select>
+                <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Coding: Inherit Settings</option><option value="auto">Coding: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
+                <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Vision: Inherit Settings</option><option value="auto">Vision: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
               </div>
-            ))}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewProjectOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newName.trim()} onClick={async () => { await createProject(); setNewProjectOpen(false); }} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newName.trim() ? "pointer" : "default", opacity: newName.trim() ? 1 : .5, fontWeight: 700 }}>Create project</button></div>
+            </section>
           </div>
         )}
 
