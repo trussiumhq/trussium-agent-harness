@@ -2,6 +2,43 @@
 
 <!-- version list -->
 
+## v0.47.0 (2026-12-07)
+
+### Bug Fixes
+
+- Keep mobile drawers overlaid
+  ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+- Preserve composer width on mobile
+  ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+### Code Style
+
+- Apply ruff formatting ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+- Order cloud config imports ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+### Features
+
+- Refine project-scoped harness sessions
+  ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+### Testing
+
+- Align scope focus with grouped sessions
+  ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+- Update conversation focus assertion
+  ([#163](https://github.com/trussiumhq/trussium-agent-harness/pull/163),
+  [`5bc2f22`](https://github.com/trussiumhq/trussium-agent-harness/commit/5bc2f224c1ed129b414b79b5010960f773f14fca))
+
+
 ## v0.46.1 (2026-12-07)
 
 ### Bug Fixes
