@@ -1206,6 +1206,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const visibleSessions = sessions
     .filter((session) => session.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
     .slice(0, 12);
+  const sessionGroups = Array.from(visibleSessions.reduce((groups, session) => {
+    const key = session.project_id || "__default__";
+    const label = session.project_id ? (projects.find((project) => project.id === session.project_id)?.name || "Unlinked project") : "Default workspace";
+    const current = groups.get(key) || { key, label, sessions: [] as SessionRecord[] };
+    current.sessions.push(session);
+    groups.set(key, current);
+    return groups;
+  }, new Map<string, { key: string; label: string; sessions: SessionRecord[] }>()).values());
   const workspaceName = activeProject?.name ?? "Default workspace";
   const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
   const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : "Local";
@@ -1767,16 +1775,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             placeholder="Search conversations..."
             style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
           />
-          {visibleSessions.length > 0 ? (
-            <div className="session-preview-list" aria-label="Recent sessions" style={{ display: "grid", gap: 4, marginTop: 8 }}>
-              {visibleSessions.map((session) => (
-                <div key={session.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <button type="button" onClick={() => setActiveSessionId(session.id)} style={{ display: "flex", justifyContent: "space-between", gap: 8, flex: 1, minWidth: 0, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
-                  <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none", fontSize: 10 }}>{new Date(session.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
-                </button>
-                <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
-                </div>
+          {sessionGroups.length > 0 ? (
+            <div className="session-preview-list" aria-label="Sessions grouped by project" style={{ display: "grid", gap: 10, marginTop: 8 }}>
+              {sessionGroups.map((group) => (
+                <section key={group.key} aria-label={`${group.label} sessions`} style={{ display: "grid", gap: 4 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: isLight ? "#64748b" : "#94a3b8", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" }}><span>{group.label}</span><span>{group.sessions.length}</span></div>
+                  {group.sessions.map((session) => (
+                    <div key={session.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <button type="button" onClick={() => { setActiveSessionId(session.id); if (session.project_id) setActiveProjectId(session.project_id); }} style={{ display: "flex", justifyContent: "space-between", gap: 8, flex: 1, minWidth: 0, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
+                        <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none", fontSize: 10 }}>{new Date(session.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+                      </button>
+                      <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
+                    </div>
+                  ))}
+                </section>
               ))}
             </div>
           ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>{sessionFilter.trim() ? "No conversations match this search." : "No conversations yet. Start a new one above."}</div>}
