@@ -2082,7 +2082,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </p>
               <div className="empty-workbench-cards" aria-label="Suggested workflows" style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, marginTop: 28, textAlign: "left" }}>
                 {[['Analyze a project', 'Review files, dependencies, and risks'], ['Build a browser workflow', 'Navigate, inspect, and capture evidence'], ['Plan a change', 'Turn an outcome into an actionable plan']].map(([title, description]) => (
-                  <button key={title} type="button" onClick={() => updateGoal(`${title}: `)} style={{ minHeight: 96, padding: "14px", borderRadius: 12, border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, background: isLight ? "#ffffff" : "#172033", color: isLight ? "#0f172a" : "#e2e8f0", textAlign: "left", cursor: "pointer" }}>
+                  <button key={title} type="button" onClick={() => updateGoal(`${title}: `)} style={{ minHeight: 96, padding: "14px", borderRadius: 12, border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, background: isLight ? "#f4f8ff" : "#172a46", color: isLight ? "#0f172a" : "#e2e8f0", textAlign: "left", cursor: "pointer", boxShadow: isLight ? "0 5px 14px rgba(37,99,235,.06)" : "0 5px 14px rgba(2,6,23,.22)" }}>
                     <strong style={{ display: "block", color: isLight ? "#1d4ed8" : "#93c5fd", marginBottom: 6 }}>{title}</strong>
                     <span style={{ fontSize: 12, lineHeight: 1.4, color: isLight ? "#475569" : "#94a3b8" }}>{description}</span>
                   </button>
@@ -2668,11 +2668,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
         ) : (
           <div style={{ display: "grid", gap: 10 }}>
-            <div style={{ padding: 14, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#ffffff" : "#172033" }}>
+            <div style={{ padding: 14, borderRadius: 10, border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, background: isLight ? "#f4f8ff" : "#172a46" }}>
               <strong style={{ display: "block", marginBottom: 4, color: isLight ? "#0f172a" : "#e2e8f0" }}>Browser workspace</strong>
               <span style={{ fontSize: 12, color: isLight ? "#64748b" : "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</span>
             </div>
-            <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#ffffff" : "#172033", fontSize: 11 }}>
+            <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#fbfdff" : "#172033", fontSize: 11 }}>
               <strong style={{ display: "block", marginBottom: 6 }}>Page info</strong>
               <div style={{ display: "grid", gridTemplateColumns: "70px 1fr", gap: 5, color: isLight ? "#64748b" : "#94a3b8" }}><span>Status</span><span>Ready</span><span>URL</span><span>Not loaded</span></div>
             </div>
