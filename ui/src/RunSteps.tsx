@@ -1,7 +1,7 @@
 import { modelAttemptLabel } from "./modelAttempt";
 
 /** The display projection accepts both live events and redacted browser history. */
-interface StepObservation {
+export interface StepObservation {
   type: unknown;
   step?: unknown;
   _ts?: unknown;

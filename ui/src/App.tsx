@@ -1,4 +1,5 @@
 import { RunStepRows } from "./RunSteps";
+import { TaskProgress } from "./TaskProgress";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
@@ -13,7 +14,8 @@ import {
 } from "./RunStepSnapshot";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-const API_BASE = isTauri ? "http://127.0.0.1:8787" : "";
+const savedRuntimeUrl = typeof window !== "undefined" ? window.localStorage.getItem("trussium_runtime_url") : null;
+const API_BASE = savedRuntimeUrl ?? (isTauri ? "http://127.0.0.1:8787" : "");
 
 type Tab = "workspace" | "projects" | "settings";
 type Target = "local" | "kubernetes";
@@ -202,7 +204,102 @@ const inputStyle: React.CSSProperties = {
 };
 
 export function App({ uiBuild }: { uiBuild: UiBuild }) {
+  if (isTauri && !savedRuntimeUrl) {
+    const selectRuntime = (url: string) => {
+      window.localStorage.setItem("trussium_runtime_url", url);
+      window.location.reload();
+    };
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#090d16", color: "#f8fafc", padding: 24, fontFamily: "Inter, system-ui, sans-serif" }}>
+        <div style={{ maxWidth: 520, width: "100%", background: "#0d1526", border: "1px solid #1e293b", borderRadius: 12, padding: 28 }}>
+          <p style={{ fontSize: 11, letterSpacing: 1.2, color: "#60a5fa", fontWeight: 700, margin: "0 0 8px" }}>TRUSSIUM AGENT HARNESS</p>
+          <h1 style={{ fontSize: 22, margin: "0 0 8px" }}>Choose your runtime</h1>
+          <p style={{ fontSize: 13, color: "#94a3b8", margin: "0 0 20px" }}>
+            Select how you want to run Trussium. You can change this anytime in Settings.
+          </p>
+          <div style={{ display: "grid", gap: 12 }}>
+            <button type="button" onClick={() => selectRuntime("https://trussiumhq.com")} style={{ textAlign: "left", padding: 16, borderRadius: 10, border: "1px solid #3b82f6", background: "rgba(59,130,246,0.12)", color: "#f8fafc", cursor: "pointer" }}>
+              <strong style={{ display: "block", fontSize: 14, marginBottom: 4 }}>Trussium Cloud (Hosted)</strong>
+              <span style={{ fontSize: 12, color: "#94a3b8" }}>Works out of the box with https://trussiumhq.com</span>
+            </button>
+            <button type="button" onClick={() => selectRuntime("http://127.0.0.1:8787")} style={{ textAlign: "left", padding: 16, borderRadius: 10, border: "1px solid #1e293b", background: "#090d16", color: "#f8fafc", cursor: "pointer" }}>
+              <strong style={{ display: "block", fontSize: 14, marginBottom: 4 }}>Local Runtime</strong>
+              <span style={{ fontSize: 12, color: "#94a3b8" }}>Connect to your local runtime (http://127.0.0.1:8787)</span>
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+  const savedCloudToken = typeof window !== "undefined" ? window.localStorage.getItem("trussium_cloud_token") : null;
+  if (isTauri && API_BASE === "https://trussiumhq.com" && !savedCloudToken) {
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#090d16", color: "#f8fafc", padding: 24, fontFamily: "Inter, system-ui, sans-serif" }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const input = (e.currentTarget.elements.namedItem("token") as HTMLInputElement)?.value.trim();
+            if (!input) return;
+            window.localStorage.setItem("trussium_cloud_token", input);
+            window.location.reload();
+          }}
+          style={{ maxWidth: 460, width: "100%", background: "#0d1526", border: "1px solid #1e293b", borderRadius: 12, padding: 28, display: "grid", gap: 12 }}
+        >
+          <p style={{ fontSize: 11, letterSpacing: 1.2, color: "#60a5fa", fontWeight: 700, margin: 0 }}>TRUSSIUM CLOUD AUTH</p>
+          <h1 style={{ fontSize: 22, margin: 0 }}>Connect your account</h1>
+          <p style={{ fontSize: 13, color: "#94a3b8", margin: 0 }}>
+            Sign in at{" "}
+            <a href="https://trussiumhq.com" target="_blank" rel="noreferrer" style={{ color: "#60a5fa", textDecoration: "underline" }}>
+              https://trussiumhq.com
+            </a>{" "}
+            and paste your session token below to access the hosted runtime.
+          </p>
+          <input name="token" type="password" required placeholder="Paste Trussium Cloud token…" style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #1e293b", background: "#090d16", color: "#f8fafc", fontSize: 13 }} />
+          <div style={{ display: "flex", gap: 10 }}>
+            <button type="submit" style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: 0, background: "#3b82f6", color: "#f8fafc", fontWeight: 700, cursor: "pointer" }}>
+              Connect
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                window.localStorage.removeItem("trussium_runtime_url");
+                window.location.reload();
+              }}
+              style={{ padding: "10px 14px", borderRadius: 8, border: "1px solid #334155", background: "transparent", color: "#cbd5e1", cursor: "pointer" }}
+            >
+              Switch Runtime
+            </button>
+          </div>
+        </form>
+      </main>
+    );
+  }
   const [tab, setTab] = useState<Tab>("workspace");
+  const [activeGoal, setActiveGoal] = useState<{ text: string; status: "paused" | "running"; elapsedMs: number } | null>(null);
+  const [goalExpanded, setGoalExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!activeGoal || activeGoal.status !== "running") return;
+    const id = window.setInterval(() => {
+      setActiveGoal((g) => (g && g.status === "running" ? { ...g, elapsedMs: g.elapsedMs + 1000 } : g));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeGoal?.status]);
+  const [enabledModels, setEnabledModels] = useState<string[] | null>(() => {
+    try {
+      const raw = localStorage.getItem("trussium_enabled_models");
+      return raw ? (JSON.parse(raw) as string[]) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [routingProfile, setRoutingProfile] = useState<string>(() => {
+    try {
+      return localStorage.getItem("trussium_routing_profile") || "balanced";
+    } catch {
+      return "balanced";
+    }
+  });
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -212,12 +309,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionPhase = useRef<"idle" | "starting" | "active">("idle");
   const [isRunActive, setIsRunActive] = useState(false);
+  const [runTiming, setRunTiming] = useState<{ runId: string; startedAt: number; elapsedMs: number } | null>(null);
   const [liveRunSteps, setLiveRunSteps] = useState<LiveRunSteps | null>(null);
   const [cachedRunSteps, setCachedRunSteps] = useState<{ scope: string; runs: RunStepSnapshot[] } | null>(null);
   const observedRunStepCache = useRef(new Map<string, ObservedRunStepCache>());
   const mounted = useRef(true);
   const disposeRunStream = useRef<(() => void) | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isRunActive || !runTiming) return;
+    const timer = window.setInterval(() => {
+      setRunTiming((current) => current
+        ? { ...current, elapsedMs: Math.max(0, performance.now() - current.startedAt) }
+        : current);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [isRunActive, runTiming?.runId]);
   const [oneOffResult, setOneOffResult] = useState<{
     runId: string;
     scope: string;
@@ -248,6 +355,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionRead = useRef({ sessionId: "", generation: 0 });
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+
+  useEffect(() => {
+    if (enabledModels && enabledModels.length > 0 && workspaceModel && workspaceModel !== "auto" && !enabledModels.includes(workspaceModel)) {
+      setWorkspaceModel("");
+    }
+  }, [enabledModels, workspaceModel]);
   const [reasoningEffort, setReasoningEffort] = useState<"auto" | "low" | "medium" | "high" | "xhigh">("auto");
   const [showLeftSidebar, setShowLeftSidebar] = useState(
     () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
@@ -267,8 +380,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.runs : null;
   const events = visibleLiveSteps?.events ?? [];
   const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
-  const liveStepsHaveAssistant = visibleLiveSteps
-    && sessionMessages.some((message) => snapshotForAssistantMessage(visibleLiveSteps, message));
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
@@ -674,6 +785,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setSubmissionMessage(null);
 
     const submittedGoal = draft.trim();
+    if (submittedGoal.toLowerCase().startsWith("/goal")) {
+      const goalText = submittedGoal.slice(5).trim();
+      if (goalText) {
+        setActiveGoal({ text: goalText, status: "running", elapsedMs: 0 });
+      }
+      updateGoal("");
+      if (!goalText) return;
+    }
     let acceptedRunId: string;
     try {
       const res = await fetch(`${API_BASE}/api/runs`, {
@@ -714,6 +833,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (!mounted.current) return;
     submissionPhase.current = "active";
     setIsRunActive(true);
+    const runStartedAt = performance.now();
+    setRunTiming({ runId: acceptedRunId, startedAt: runStartedAt, elapsedMs: 0 });
     const acceptedOwner = { scope, sessionId: activeSessionId, runId: acceptedRunId };
     setLiveRunSteps({ ...acceptedOwner, events: [] });
     if (activeSessionId) {
@@ -948,6 +1069,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         );
       }
       submissionPhase.current = "idle";
+      setRunTiming((current) => current?.runId === acceptedRunId
+        ? { ...current, elapsedMs: Math.max(0, performance.now() - current.startedAt) }
+        : current);
       setIsRunActive(false);
       setSubmissionMessage(null);
       setPendingApproval(null);
@@ -1096,6 +1220,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       }}
     >
       <style>{`
+        @keyframes working-pulse {
+          0%, 100% { opacity: 1; text-shadow: 0 0 7px rgba(59,130,246,.75), 0 0 18px rgba(59,130,246,.4); }
+          50% { opacity: .72; text-shadow: 0 0 12px rgba(96,165,250,1), 0 0 28px rgba(59,130,246,.7); }
+        }
         [data-theme="dark"] .workbench-composer {
           --details-text: #e2e8f0;
           --details-muted: #cbd5e1;
@@ -1622,14 +1750,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
               <option value="">Coding: Inherit Settings</option>
               <option value="auto">Coding: auto</option>
-              {availableModels.map((m) => (
+              {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
             <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
               <option value="">Vision: Inherit Settings</option>
               <option value="auto">Vision: auto</option>
-              {availableModels.map((m) => (
+              {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
@@ -1660,7 +1788,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               coding_model
               <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
                 <option value="auto">auto (by role)</option>
-                {Array.from(new Set([...availableModels, settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
+                {Array.from(new Set([...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels), settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
               </select>
@@ -1669,7 +1797,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               vision_model
               <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
                 <option value="auto">auto (by role)</option>
-                {Array.from(new Set([...availableModels, settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
+                {Array.from(new Set([...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels), settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
               </select>
@@ -1678,18 +1806,67 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               fallback_model
               <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
                 <option value="">None (auto-pick next available)</option>
-                {Array.from(new Set([...availableModels, settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
+                {Array.from(new Set([...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels), settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
                   <option key={m} value={m}>{m}</option>
                 ))}
               </select>
             </label>
             <label style={{ fontSize: 11 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
             <button onClick={() => void saveSettings()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
+          <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #1e293b" }}>
+            <strong style={{ display: "block", fontSize: 13, marginBottom: 6 }}>Model Selection &amp; Auto-Switch</strong>
+            <label style={{ display: "grid", gap: 4, fontSize: 12, marginBottom: 8 }}>
+              Routing Profile
+              <select
+                value={routingProfile}
+                onChange={(e) => {
+                  setRoutingProfile(e.target.value);
+                  localStorage.setItem("trussium_routing_profile", e.target.value);
+                }}
+              >
+                <option value="local-first">Local-first</option>
+                <option value="balanced">Balanced</option>
+                <option value="quality-first">Quality-first</option>
+                <option value="pinned">Pinned (Single model only)</option>
+              </select>
+            </label>
+            <div style={{ display: "grid", gap: 4, fontSize: 12 }}>
+              <span>Enabled Models (discovered ∩ selected)</span>
+              {availableModels.map((m) => {
+                const checked = enabledModels === null || enabledModels.includes(m);
+                return (
+                  <label key={m} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const base = enabledModels ?? availableModels;
+                        const next = e.target.checked ? Array.from(new Set([...base, m])) : base.filter((x) => x !== m);
+                        setEnabledModels(next);
+                        localStorage.setItem("trussium_enabled_models", JSON.stringify(next));
+                      }}
+                    />
+                    <span>{m}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
               Save Settings
             </button>
             {savedNotice && <span style={{ fontSize: 11, color: "#4ade80" }}>Settings saved</span>}
             <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155", display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>TRUSSIUM CLOUD ACCOUNT</div>
+              <button
+                type="button"
+                onClick={() => {
+                  const cb = `${window.location.origin}/api/auth/callback`;
+                  window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(cb)}`, "_blank");
+                }}
+                style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+              >
+                Sign in with Browser
+              </button>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>RUNTIME ACCOUNT</div>
               {authStatus.signed_in ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
                   <div>
@@ -1720,7 +1897,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   />
                   <input
                     type="password"
-                    placeholder="Paste Trussium Cloud token"
+                    placeholder="Paste session token"
                     value={cloudTokenInput}
                     onChange={(e) => setCloudTokenInput(e.target.value)}
                     style={{ ...inputStyle, fontSize: 11 }}
@@ -1741,7 +1918,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     }}
                     style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#10b981", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 600 }}
                   >
-                    Sign in to Trussium Cloud
+                    Connect
                   </button>
                 </div>
               )}
@@ -1942,12 +2119,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <OneOffRunResult outcome={oneOffResult.outcome} isLight={isLight} />
           )}
 
-          {visibleLiveSteps?.updatesInterrupted && !liveStepsHaveAssistant && (
-            <p role="note" style={{ maxWidth: 960, width: "100%", margin: "0 auto 8px", padding: "0 24px", boxSizing: "border-box", fontSize: 12, color: isLight ? "#475569" : "#cbd5e1" }}>
-              Some steps may be missing because run updates were interrupted.
-            </p>
-          )}
-
           {showEmptyWorkbench ? (
             <section aria-labelledby="workbench-heading" style={{ maxWidth: 530, margin: "clamp(28px, 10vh, 72px) auto 18px", padding: "0 12px", textAlign: "center" }}>
               <h1 id="workbench-heading" style={{ fontSize: "clamp(22px, 5vw, 32px)", lineHeight: 1.2, margin: "0 0 10px" }}>What should the agent do?</h1>
@@ -1955,22 +2126,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 Describe the outcome you want and anything the agent should leave unchanged.
               </p>
             </section>
-          ) : (events.length > 0 || visibleRunActive) && !liveStepsHaveAssistant ? (
+          ) : runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive) ? (
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              <details open style={{ padding: "10px 14px", borderRadius: 16, background: isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)", border: isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)", fontSize: 12 }}>
-                <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                  Steps ({events.length}){visibleRunActive ? ` · ${stopStatusLabel ?? "Running..."}` : ""}
-                </summary>
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                  {events.length === 0 && visibleRunActive && (
-                    <div style={{ fontSize: 12, color: "#94a3b8" }}>
-                      {currentStop?.phase === "acknowledged" ? "Waiting for the run to finish…"
-                        : currentStop?.phase === "sending" ? "Waiting for stop confirmation…" : "Waiting for model response..."}
-                    </div>
-                  )}
-                  <RunStepRows events={events} isLight={isLight} />
-                </div>
-              </details>
+              <TaskProgress
+                events={events}
+                elapsedMs={runTiming.elapsedMs}
+                isActive={visibleRunActive}
+                isLight={isLight}
+                updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
+              />
             </div>
           ) : null}
         </div>
@@ -1992,6 +2156,105 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
         )}
 
+          {activeGoal && (
+            <div
+              style={{
+                padding: "8px 14px",
+                marginBottom: -2,
+                borderTopLeftRadius: 12,
+                borderTopRightRadius: 12,
+                background: "#0f172a",
+                border: `1px solid ${activeGoal.status === "running" ? "#3b82f6" : "#334155"}`,
+                borderBottom: "none",
+                fontSize: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ color: activeGoal.status === "running" ? "#60a5fa" : "#94a3b8" }}>◎</span>
+                <strong style={{ color: activeGoal.status === "running" ? "#60a5fa" : "#94a3b8", animation: activeGoal.status === "running" ? "working-pulse 1.8s ease-in-out infinite" : undefined }}>
+                  {activeGoal.status === "running" ? "Working" : "Paused"}
+                </strong>
+                <span style={{ color: "#94a3b8", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  Goal: {activeGoal.text}
+                </span>
+                <span style={{ color: "#64748b", fontFamily: "monospace", fontSize: 11 }}>
+                  {Math.floor(activeGoal.elapsedMs / 60000)}m {Math.floor((activeGoal.elapsedMs % 60000) / 1000)}s
+                </span>
+                <button
+                  type="button"
+                  aria-label={activeGoal.status === "running" ? "Pause goal" : "Play goal"}
+                  onClick={() => {
+                    if (!activeGoal) return;
+                    if (activeGoal.status === "running") {
+                      setActiveGoal({ ...activeGoal, status: "paused" });
+                      return;
+                    }
+                    setActiveGoal({ ...activeGoal, status: "running" });
+                    void startRun(activeGoal.text, composerScope);
+                  }}
+                  style={{ background: "transparent", border: "1px solid #334155", borderRadius: 6, color: "#f8fafc", padding: "3px 8px", cursor: "pointer", fontSize: 11 }}
+                >
+                  {activeGoal.status === "running" ? "⏸ Pause" : "▶ Play"}
+                </button>
+                <button
+                  type="button"
+                  aria-label={goalExpanded ? "Collapse goal" : "Expand goal"}
+                  onClick={() => setGoalExpanded((v) => !v)}
+                  style={{ background: "transparent", border: "1px solid #334155", borderRadius: 6, color: "#cbd5e1", padding: "3px 8px", cursor: "pointer", fontSize: 11 }}
+                >
+                  {goalExpanded ? "⤡ Collapse" : "⤢ Expand"}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Clear goal"
+                  onClick={() => {
+                    setActiveGoal(null);
+                    setGoalExpanded(false);
+                  }}
+                  style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 12 }}
+                >
+                  🗑
+                </button>
+              </div>
+              {goalExpanded && (
+                <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                  <textarea
+                    aria-label="Edit goal context"
+                    rows={3}
+                    value={activeGoal.text}
+                    onChange={(e) => setActiveGoal((g) => (g ? { ...g, text: e.target.value } : null))}
+                    style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: 8, border: "1px solid #334155", background: "#090d16", color: "#f8fafc", fontSize: 12, resize: "vertical" }}
+                  />
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }} aria-label="Admin and customer dashboard mockups">
+                    {[
+                      { title: "Platform Admin", tag: "ADMIN", nav: ["Platform Overview", "Users", "Tenants & Workspaces", "Global Quotas"], cards: [["Active workspaces", "1,284"], ["Fleet health", "99.98%"], ["Compute", "74.2%"]] },
+                      { title: "Customer Workspace", tag: "CUSTOMER", nav: ["Overview", "Workspaces", "Runtime Telemetry", "Quotas & Limits"], cards: [["Active agents", "14"], ["Monthly tokens", "48.2M"], ["Quota remaining", "51.8%"]] },
+                    ].map((view) => (
+                      <section key={view.tag} aria-label={`${view.title} mockup`} style={{ border: "1px solid #263c5a", borderRadius: 10, overflow: "hidden", background: "linear-gradient(145deg, #0b1424, #101d32)", color: "#dbeafe" }}>
+                        <header style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 11px", borderBottom: "1px solid #233652", color: "#f8fafc", fontWeight: 700 }}>
+                          <span>trussium<span style={{ color: "#60a5fa" }}>.</span></span>
+                          <span style={{ color: "#60a5fa", background: "rgba(59,130,246,.16)", border: "1px solid #315d9b", borderRadius: 5, padding: "2px 6px", fontSize: 9 }}>{view.tag}</span>
+                          <span style={{ marginLeft: "auto", fontSize: 11, color: "#93c5fd" }}>● Live</span>
+                        </header>
+                        <div style={{ display: "grid", gridTemplateColumns: "minmax(100px, .7fr) 2fr", minHeight: 145 }}>
+                          <nav aria-label={`${view.title} navigation`} style={{ display: "grid", alignContent: "start", gap: 5, padding: 9, borderRight: "1px solid #233652", color: "#93a9c7", fontSize: 10 }}>
+                            {view.nav.map((item, i) => <span key={item} style={{ padding: "5px 6px", borderRadius: 5, background: i === 0 ? "rgba(59,130,246,.18)" : "transparent", color: i === 0 ? "#60a5fa" : undefined }}>{item}</span>)}
+                          </nav>
+                          <div style={{ padding: 10 }}>
+                            <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 8 }}>{view.title}</div>
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
+                              {view.cards.map(([label, value]) => <div key={label} style={{ border: "1px solid #263c5a", borderRadius: 6, padding: 7, background: "rgba(15,31,54,.7)" }}><div style={{ color: "#9bb0cc", fontSize: 9, minHeight: 22 }}>{label}</div><strong style={{ color: "#eff6ff", fontSize: 13 }}>{value}</strong></div>)}
+                            </div>
+                            <div style={{ height: 24, marginTop: 8, borderRadius: 5, background: "linear-gradient(90deg, transparent 0 4%, rgba(59,130,246,.16) 4% 96%, transparent 96%), linear-gradient(165deg, transparent 38%, #60a5fa 39% 41%, transparent 42%)" }} aria-hidden="true" />
+                          </div>
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         <form
           className="workbench-composer"
           aria-label="Run composer"
@@ -2025,6 +2288,53 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
             </div>
           </details>
+          {goal.startsWith("/") && !goal.includes(" ") && (
+            <div
+              role="listbox"
+              aria-label="Slash commands"
+              style={{
+                background: "#0f172a",
+                border: "1px solid #334155",
+                borderRadius: 10,
+                padding: 6,
+                marginBottom: 8,
+                display: "grid",
+                gap: 2,
+              }}
+            >
+              {[
+                { name: "goal", desc: "Set a continuous goal to keep pursuing until achieved." },
+                { name: "plan", desc: "Run a planning-only turn without editing files." },
+                { name: "compact", desc: "Summarize conversation history to free context tokens." },
+                { name: "review", desc: "Review current git diff using the reviewer agent." },
+                { name: "help", desc: "List available commands, skills, and agents." },
+              ]
+                .filter((c) => c.name.startsWith(goal.slice(1).toLowerCase()))
+                .map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => updateGoal(`/${c.name} `)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      textAlign: "left",
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "transparent",
+                      color: "#f8fafc",
+                      cursor: "pointer",
+                      fontSize: 12,
+                    }}
+                  >
+                    <strong style={{ color: "#60a5fa", minWidth: 72 }}>/{c.name}</strong>
+                    <span style={{ color: "#94a3b8" }}>{c.desc}</span>
+                  </button>
+                ))}
+            </div>
+          )}
           <textarea
             aria-label="Agent goal"
             aria-describedby={showEmptyWorkbench ? "workbench-goal-guidance" : undefined}
@@ -2092,7 +2402,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
                 </option>
                 <option value="auto" style={{ background: "#0f172a" }}>Auto (by role)</option>
-                {availableModels.map((m) => (
+                {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
                   <option key={m} value={m} style={{ background: "#0f172a" }}>
                     {m}
                   </option>

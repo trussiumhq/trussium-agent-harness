@@ -3,6 +3,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describeStep, RunStepRows, stepObservedOffset } from "../src/RunSteps";
 import { decodeRunStepHistory, updateRunStepHistory } from "../src/RunStepSnapshot";
+import { formatWorkedDuration, TaskProgress } from "../src/TaskProgress";
 
 test("public event metadata is concrete without echoing opaque payloads", () => {
   const live = {
@@ -84,4 +85,27 @@ test("restored history gains descriptions without storing any newly displayed de
   assert.match(html, /Tool returned/);
   assert.match(html, /Subagent finished/);
   assert.doesNotMatch(html, /Write a file|Role: Coding|Outcome:|Steps reported:|fixture/);
+});
+
+test("task progress summary is collapsed, time-bounded, and only uses observed steps", () => {
+  assert.equal(formatWorkedDuration(-5), "0s");
+  assert.equal(formatWorkedDuration(34_999), "34s");
+  assert.equal(formatWorkedDuration(61_000), "1m 1s");
+  assert.equal(formatWorkedDuration(3_600_000), "1h");
+
+  const active = renderToStaticMarkup(<TaskProgress events={[
+    { type: "step_started", step: 1 },
+    { type: "tool_executed", step: 1, tool: "read_file", output: "private output" },
+  ]} elapsedMs={34_999} isActive isLight={false} />);
+  assert.match(active, /<details aria-label="Task progress"/);
+  assert.doesNotMatch(active, /<details[^>]* open/);
+  assert.match(active, /Working for 34s/);
+  assert.match(active, /2 observed updates/);
+  assert.match(active, /Step started/);
+  assert.match(active, /Tool returned/);
+  assert.doesNotMatch(active, /private output/);
+
+  const finished = renderToStaticMarkup(<TaskProgress events={[]} elapsedMs={12_000} isActive={false} isLight />);
+  assert.match(finished, /Worked for 12s/);
+  assert.match(finished, /No progress updates were reported/);
 });
