@@ -945,3 +945,20 @@ class AgentHarness:
                 True,
             )
         return json.dumps(structured), False
+
+
+def filter_switch_candidates(
+    candidates: list[str],
+    routing_profile: str = "balanced",
+    allowed_models: list[str] | None = None,
+) -> list[str]:
+    """Filter model-switch candidates by routing_profile and allowed_models."""
+    if routing_profile not in {"balanced", "pinned"}:
+        raise ValueError(f"Unknown routing profile: {routing_profile}")
+    eligible = list(candidates)
+    if allowed_models is not None:
+        allowed = set(allowed_models)
+        eligible = [model for model in eligible if model in allowed]
+    if routing_profile == "pinned":
+        return eligible[:1]
+    return eligible
