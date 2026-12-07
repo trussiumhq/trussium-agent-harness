@@ -505,7 +505,7 @@ function installFixture() {
     }
     openDisclosure(scope());
     buttonWithLabel(scopeGroup(), "Change conversation").click();
-    await waitFor(() => document.activeElement.matches('select[aria-label="Session"]'), "conversation action did not focus native selector");
+    await waitFor(() => document.activeElement.matches('input[placeholder="Search conversations..."]'), "conversation action did not focus the conversation search");
     assertScopeSummary(true);
     if (narrow) {
       leftSidebar().querySelector('button[title="Minimize left sidebar"]').click();
