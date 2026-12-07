@@ -264,6 +264,16 @@ def create_app(
             "cloud_url": "https://trussium.cloud",
         }
 
+    @app.get("/api/auth/callback")
+    async def auth_callback(token: str = "", email: str = "") -> Any:
+        from fastapi.responses import RedirectResponse
+
+        if token.strip():
+            await post_auth_login(
+                CloudAuthLoginRequest(token=token.strip(), email=email.strip() or None)
+            )
+        return RedirectResponse(url="/")
+
     @app.post("/api/auth/login")
     async def post_auth_login(req: CloudAuthLoginRequest) -> dict[str, Any]:
         """Store Trussium Cloud credentials locally with 0600 permissions."""
@@ -417,6 +427,30 @@ def create_app(
             if configured and configured.lower() != "auto" and configured not in found:
                 found.append(configured)
         return found, dict(catalog.context_limits)
+
+    @app.get("/api/agents")
+    async def list_agents() -> dict[str, Any]:
+        from trussium_agent_harness.capabilities import BUILTIN_AGENTS
+
+        return {"agents": BUILTIN_AGENTS}
+
+    @app.get("/api/skills")
+    async def list_skills(project_id: str | None = None) -> dict[str, Any]:
+        from trussium_agent_harness.capabilities import discover_skills
+
+        project = active_store.get_project(project_id) if project_id else None
+        skills = discover_skills(project_root=Path(project.folder_path) if project else None)
+        return {
+            "skills": [
+                {"name": s.name, "description": s.description, "path": s.path} for s in skills
+            ]
+        }
+
+    @app.get("/api/commands")
+    async def list_commands() -> dict[str, Any]:
+        from trussium_agent_harness.capabilities import BUILTIN_COMMANDS
+
+        return {"commands": [{"name": k, "description": v} for k, v in BUILTIN_COMMANDS.items()]}
 
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
