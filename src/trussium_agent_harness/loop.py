@@ -517,7 +517,9 @@ class AgentHarness:
                     {
                         **observation,
                         "outcome": "failed",
-                        "usage_status": "unauthorized" if unauthorized else ("not_dispatched" if not_dispatched else "unknown"),
+                        "usage_status": "unauthorized"
+                        if unauthorized
+                        else ("not_dispatched" if not_dispatched else "unknown"),
                         "input_tokens": None,
                         "output_tokens": None,
                     }

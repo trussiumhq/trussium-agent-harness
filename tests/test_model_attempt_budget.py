@@ -186,10 +186,20 @@ def test_unknown_or_permanent_error_never_replays_or_exposes_details(
 
 
 def test_cloud_auth_failure_is_actionable_and_not_retried() -> None:
-    response = httpx.Response(401, request=httpx.Request("POST", "https://runtime.example.invalid/v1/chat/completions"))
+    response = httpx.Response(
+        401, request=httpx.Request("POST", "https://runtime.example.invalid/v1/chat/completions")
+    )
     with (
-        _harness([httpx.HTTPStatusError("fixture auth failure", request=response.request, response=response)]) as fixture,
-        pytest.raises(ModelCompletionError, match="Cloud authentication expired or was rejected") as caught,
+        _harness(
+            [
+                httpx.HTTPStatusError(
+                    "fixture auth failure", request=response.request, response=response
+                )
+            ]
+        ) as fixture,
+        pytest.raises(
+            ModelCompletionError, match="Cloud authentication expired or was rejected"
+        ) as caught,
     ):
         fixture.harness.run("Hello")
     assert caught.value.code == "unauthorized"

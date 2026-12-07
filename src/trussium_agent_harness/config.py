@@ -46,8 +46,14 @@ class HarnessConfig:
         approval_mode: ApprovalMode | None = None,
         max_steps: int | None = None,
     ) -> HarnessConfig:
-        default_trussium = {"kubernetes": DEFAULT_K8S_TRUSSIUM_URL, "cloud": DEFAULT_CLOUD_TRUSSIUM_URL}.get(target, DEFAULT_LOCAL_TRUSSIUM_URL)
-        default_sandbox = {"kubernetes": DEFAULT_K8S_SANDBOX_URL, "cloud": DEFAULT_CLOUD_SANDBOX_URL}.get(target, DEFAULT_LOCAL_SANDBOX_URL)
+        default_trussium = {
+            "kubernetes": DEFAULT_K8S_TRUSSIUM_URL,
+            "cloud": DEFAULT_CLOUD_TRUSSIUM_URL,
+        }.get(target, DEFAULT_LOCAL_TRUSSIUM_URL)
+        default_sandbox = {
+            "kubernetes": DEFAULT_K8S_SANDBOX_URL,
+            "cloud": DEFAULT_CLOUD_SANDBOX_URL,
+        }.get(target, DEFAULT_LOCAL_SANDBOX_URL)
         resolved_coding = coding_model or os.environ.get("TRUSSIUM_CODING_MODEL", "gpt-4.1-mini")
         resolved_vision = vision_model or os.environ.get("TRUSSIUM_VISION_MODEL") or resolved_coding
         raw_approval = approval_mode or os.environ.get("TRUSSIUM_APPROVAL_MODE", "prompt")
