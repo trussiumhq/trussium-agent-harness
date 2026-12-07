@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.44.0 (2026-12-07)
+
+### Features
+
+- Support named conversation creation and row rename
+  ([#153](https://github.com/trussiumhq/trussium-agent-harness/pull/153),
+  [`14f2bf7`](https://github.com/trussiumhq/trussium-agent-harness/commit/14f2bf752503c03117d98cc29966bd2147864862))
+
+
 ## v0.43.0 (2026-12-07)
 
 ### Features
