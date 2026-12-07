@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.36.0 (2026-12-07)
+
+### Features
+
+- Redesign responsive harness settings
+  ([#128](https://github.com/trussiumhq/trussium-agent-harness/pull/128),
+  [`1a04044`](https://github.com/trussiumhq/trussium-agent-harness/commit/1a04044206133cbba0c6e623f2f5e00d0b1a3c58))
+
+
 ## v0.35.0 (2026-12-07)
 
 ### Documentation
