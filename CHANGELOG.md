@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.42.2 (2026-12-07)
+
+### Bug Fixes
+
+- Tune blue surface hierarchy for reference parity
+  ([#149](https://github.com/trussiumhq/trussium-agent-harness/pull/149),
+  [`9208343`](https://github.com/trussiumhq/trussium-agent-harness/commit/9208343ad779904a2aa25fac5f11f0a532845b25))
+
+
 ## v0.42.1 (2026-12-07)
 
 ### Bug Fixes
