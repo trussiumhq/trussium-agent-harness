@@ -348,6 +348,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
+  const [newConversationOpen, setNewConversationOpen] = useState(false);
+  const [newConversationName, setNewConversationName] = useState("");
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [sessionTranscript, setSessionTranscript] = useState<{ sessionId: string; messages: SessionMessage[] } | null>(null);
   // Accepted prompts are not yet in the store and must not be tied to whichever transcript is selected.
   const [acceptedPrompts, setAcceptedPrompts] = useState<AcceptedConversationPrompt[]>([]);
@@ -653,9 +656,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }
 
   async function createSession(titleOverride?: string) {
-    const suggestedTitle = `Session ${sessions.length + 1}`;
-    const requestedTitle = titleOverride ?? window.prompt("Name this conversation:", suggestedTitle);
-    const title = requestedTitle?.trim();
+    const title = (titleOverride ?? newConversationName).trim();
     if (!title) return;
     const res = await fetch(`${API_BASE}/api/sessions`, {
       method: "POST",
@@ -669,6 +670,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const created = (await res.json()) as SessionRecord;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
+      setNewConversationName("");
+      setNewConversationOpen(false);
     }
   }
 
@@ -1200,6 +1203,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const contextLimit = visibleRunContext?.contextLimit ?? modelContextLimits.get(displayedModel);
   const runtimeTotals = telemetry?.totals;
   const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const visibleSessions = sessions
+    .filter((session) => session.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
+    .slice(0, 12);
   const workspaceName = activeProject?.name ?? "Default workspace";
   const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
   const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : "Local";
@@ -1288,6 +1294,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         [data-theme="dark"] .workbench-drawer--left { background: #0f172a !important; border-right: 1px solid #263852 !important; }
         .workbench-drawer--left > div:not(.workbench-icon-rail), .workbench-drawer--left > button:not(.workbench-icon-rail-button) { min-width: 0; }
         .workbench-drawer--left input, .workbench-drawer--left select { border-color: #cbd8e8 !important; }
+        [data-theme="dark"] select { color-scheme: light; }
+        [data-theme="dark"] select option, [data-theme="dark"] select optgroup { background: #ffffff; color: #0f172a; }
+        [data-theme="light"] select option, [data-theme="light"] select optgroup { background: #ffffff; color: #0f172a; }
         [data-theme="light"] .workbench-icon-rail { border-right-color: #dbe5f1 !important; background: #f1f6fb; }
         [data-theme="dark"] .workbench-icon-rail { border-right-color: #263852 !important; background: #0b1220; }
         .workbench-icon-rail-button { border-color: transparent !important; }
@@ -1664,7 +1673,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         <nav aria-label="Primary navigation" className="workbench-icon-rail" style={{ position: "absolute", inset: "0 auto 0 0", width: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "14px 0", boxSizing: "border-box", borderRight: "1px solid #27272a" }}>
           {[
             { label: "Conversations", icon: "chat", active: tab === "workspace" && !activeSessionId, action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
-            { label: "Sessions", icon: "clock", active: Boolean(activeSessionId), action: () => { setTab("workspace"); conversationControl.current?.focus(); } },
+            { label: "Sessions", icon: "clock", active: Boolean(activeSessionId), action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
             { label: "Projects", icon: "folder", active: tab === "projects", action: () => setTab("projects") },
             { label: "Run agent", icon: "spark", active: Boolean(goal.trim()) || isRunActive, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
             { label: "Browser tools", icon: "browser", active: showRightBrowser, action: () => transitionBrowserPanel(true) },
@@ -1703,7 +1712,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         <button
           type="button"
-          onClick={() => void createSession()}
+          onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
           style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600, textAlign: "left" }}
         >
           + New Conversation
@@ -1750,7 +1759,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, color: "#94a3b8", margin: "12px 0 4px" }}>
             <span>Sessions</span>
-            <button type="button" aria-label="New conversation" title="New conversation" onClick={() => void createSession()} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
+            <button type="button" aria-label="New conversation" title="New conversation" onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
           </div>
           <input
             value={sessionFilter}
@@ -1758,33 +1767,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             placeholder="Search conversations..."
             style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
           />
-          <select
-            ref={conversationControl}
-            aria-label="Session"
-            value={activeSessionId}
-            onChange={(e) => setActiveSessionId(e.target.value)}
-            style={{ ...inputStyle, fontSize: 12 }}
-          >
-            <option value="">One-off run (no session)</option>
-            {sessions
-              .filter((s) => !sessionFilter.trim() || s.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
-              .map((s) => (
-                <option key={s.id} value={s.id}>{s.title}</option>
-              ))}
-          </select>
-          {sessions.length > 0 ? (
+          {visibleSessions.length > 0 ? (
             <div className="session-preview-list" aria-label="Recent sessions" style={{ display: "grid", gap: 4, marginTop: 8 }}>
-              {sessions.slice(0, 4).map((session) => (
+              {visibleSessions.map((session) => (
                 <div key={session.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button type="button" onClick={() => setActiveSessionId(session.id)} style={{ display: "flex", justifyContent: "space-between", gap: 8, flex: 1, minWidth: 0, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
-                  <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none" }}>Open</span>
+                  <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none", fontSize: 10 }}>{new Date(session.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
                 </button>
                 <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
                 </div>
               ))}
             </div>
-          ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>No conversations yet. Start a new one above.</div>}
+          ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>{sessionFilter.trim() ? "No conversations match this search." : "No conversations yet. Start a new one above."}</div>}
         </div>
 
         {tab === "workspace" && (
@@ -1834,57 +1829,36 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         {tab === "projects" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <input placeholder="Project name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 12 }} />
-            <div style={{ display: "flex", gap: 6 }}>
-              <input placeholder="Folder path" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 12 }} />
-              <button
-                type="button"
-                onClick={() => {
-                  const p = newPath.trim();
-                  if (p) {
-                    setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p]));
-                    setNewPath("");
-                  }
-                }}
-                style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #334155", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}
-              >
-                + Add
-              </button>
-              {isTauri && (
-                <button type="button" onClick={() => void browseFolder()} style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: 11 }}>
-                  Browse…
-                </button>
-              )}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div><div style={{ fontSize: 16, fontWeight: 700, color: isLight ? "#0f172a" : "#f8fafc" }}>Projects</div><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>Workspaces and linked runtimes</div></div>
+              <button type="button" onClick={() => setNewProjectOpen(true)} style={{ padding: "7px 9px", borderRadius: 7, border: 0, background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>+ New project</button>
             </div>
-            <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 12 }}>
-              <option value="local">Local Host</option>
-              <option value="kubernetes">Kubernetes</option>
-            </select>
-            <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-              <option value="">Coding: Inherit Settings</option>
-              <option value="auto">Coding: auto</option>
-              {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                <option key={m} value={m}>{m}</option>
+            <div style={{ display: "grid", gap: 7, marginTop: 4 }}>
+              {projects.length === 0 && <div style={{ padding: 12, borderRadius: 9, border: "1px dashed #64748b", color: "#94a3b8", fontSize: 11 }}>No projects yet. Create one to link a folder and runtime.</div>}
+              {projects.map((p) => (
+                <article key={p.id} style={{ padding: 10, borderRadius: 9, border: `1px solid ${activeProjectId === p.id ? "#60a5fa" : "#334155"}`, background: activeProjectId === p.id ? "#172a46" : "#0f172a", color: "#e2e8f0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "start" }}><strong style={{ fontSize: 12 }}>{p.name}</strong><span style={{ fontSize: 10, color: "#93c5fd" }}>{activeProjectId === p.id ? "Active" : "Ready"}</span></div>
+                  <div style={{ marginTop: 5, fontSize: 10, color: "#94a3b8" }}>{p.target} · {p.folder_path ? "1 linked folder" : "No linked folder"}</div>
+                  <div style={{ display: "flex", gap: 5, marginTop: 8 }}><button type="button" onClick={() => { setActiveProjectId(p.id); setTab("workspace"); }} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #3b82f6", background: "#1d4ed8", color: "#fff", cursor: "pointer", fontSize: 10 }}>Open</button><button type="button" onClick={() => void deleteProject(p.id)} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #ef4444", background: "transparent", color: "#fca5a5", cursor: "pointer", fontSize: 10 }}>Remove</button></div>
+                </article>
               ))}
-            </select>
-            <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-              <option value="">Vision: Inherit Settings</option>
-              <option value="auto">Vision: auto</option>
-              {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                <option key={m} value={m}>{m}</option>
-              ))}
-            </select>
-            <button onClick={() => void createProject()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-              Create &amp; Link
-            </button>
-            {projects.map((p) => (
-              <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: 6, borderRadius: 6, background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}>
-                <span>{p.name}</span>
-                <button onClick={() => void deleteProject(p.id)} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: 10 }}>
-                  Delete
-                </button>
+            </div>
+          </div>
+        )}
+
+        {newProjectOpen && (
+          <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewProjectOpen(false); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="new-project-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
+              <h2 id="new-project-heading" style={{ margin: 0, fontSize: 21 }}>New project</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Link a workspace folder and runtime settings.</p>
+              <div style={{ display: "grid", gap: 10 }}>
+                <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Project name<input autoFocus placeholder="e.g. Cloud API" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 14 }} /></label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Folder path<div style={{ display: "flex", gap: 6 }}><input placeholder="/workspace/project" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 13 }} /><button type="button" onClick={() => { const p = newPath.trim(); if (p) { setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p])); setNewPath(""); } }} style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}>+ Add</button></div></label>
+                <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 13 }}><option value="local">Local Host</option><option value="kubernetes">Kubernetes</option></select>
+                <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Coding: Inherit Settings</option><option value="auto">Coding: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
+                <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Vision: Inherit Settings</option><option value="auto">Vision: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
               </div>
-            ))}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewProjectOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newName.trim()} onClick={async () => { await createProject(); setNewProjectOpen(false); }} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newName.trim() ? "pointer" : "default", opacity: newName.trim() ? 1 : .5, fontWeight: 700 }}>Create project</button></div>
+            </section>
           </div>
         )}
 
@@ -2337,7 +2311,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button
                 type="button"
                 title="New conversation"
-                onClick={() => void createSession()}
+                onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
                 style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
               >
                 +
@@ -2451,6 +2425,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
         </svg>
       </button>
+
+      {newConversationOpen && (
+        <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewConversationOpen(false); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="new-conversation-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 12 }}>
+              <div><h2 id="new-conversation-heading" style={{ margin: 0, fontSize: 22 }}>New conversation</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Choose a name and inherit the current workspace context.</p></div>
+              <button type="button" aria-label="Close new conversation" onClick={() => setNewConversationOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
+            </div>
+            <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>Conversation name<input autoFocus value={newConversationName} onChange={(event) => setNewConversationName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createSession(); }} placeholder="e.g. Investigate API timeouts" style={{ ...inputStyle, fontSize: 14 }} /></label>
+            <div style={{ display: "grid", gap: 8, marginTop: 14, padding: 12, borderRadius: 10, background: isLight ? "#eff6ff" : "#172a46", border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
+              <div><strong>Workspace:</strong> {workspaceName}</div>
+              <div><strong>Project:</strong> {activeProject?.name || "Default workspace"}</div>
+              <div><strong>Execution:</strong> {configuredTarget}</div>
+              <span style={{ color: isLight ? "#475569" : "#94a3b8" }}>The conversation inherits project and runtime settings. You can change them later.</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewConversationOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newConversationName.trim()} onClick={() => void createSession()} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newConversationName.trim() ? "pointer" : "default", opacity: newConversationName.trim() ? 1 : .5, fontWeight: 700 }}>Create conversation</button></div>
+          </section>
+        </div>
+      )}
 
       {settingsOpen && (
         <div className="settings-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
