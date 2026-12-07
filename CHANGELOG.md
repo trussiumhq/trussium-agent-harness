@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.39.0 (2026-12-07)
+
+### Bug Fixes
+
+- Keep light-theme inputs readable
+  ([#133](https://github.com/trussiumhq/trussium-agent-harness/pull/133),
+  [`63d85bb`](https://github.com/trussiumhq/trussium-agent-harness/commit/63d85bb595f323e4988331442f3954e028093d9a))
+
+### Features
+
+- Modernize responsive harness workspace UI
+  ([#135](https://github.com/trussiumhq/trussium-agent-harness/pull/135),
+  [`43326e0`](https://github.com/trussiumhq/trussium-agent-harness/commit/43326e0099ad5c9d9ae768ce2bd6cca1b43be5cd))
+
+
 ## v0.38.1 (2026-12-07)
 
 ### Bug Fixes
