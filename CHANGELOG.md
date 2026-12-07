@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.42.0 (2026-12-07)
+
+### Features
+
+- Enrich sessions and browser inspector surfaces
+  ([#145](https://github.com/trussiumhq/trussium-agent-harness/pull/145),
+  [`5c6d282`](https://github.com/trussiumhq/trussium-agent-harness/commit/5c6d282bbfc5aec81107b07d954aff39410a3555))
+
+
 ## v0.41.2 (2026-12-07)
 
 ### Bug Fixes
