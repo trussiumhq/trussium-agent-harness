@@ -2,6 +2,26 @@
 
 <!-- version list -->
 
+## v0.45.0 (2026-12-07)
+
+### Bug Fixes
+
+- Filter and timestamp session navigation
+  ([`3c211d4`](https://github.com/trussiumhq/trussium-agent-harness/commit/3c211d4884ca08e3a8050da49900ff8417995d0f))
+
+- Keep native select options readable in dark mode
+  ([`3b28815`](https://github.com/trussiumhq/trussium-agent-harness/commit/3b288151aab20bda4f52050e932b2e8058d90231))
+
+### Features
+
+- Align projects view with harness mockup
+  ([`9b7124a`](https://github.com/trussiumhq/trussium-agent-harness/commit/9b7124ab3808d6cbfa031465587ab2d2be67e18b))
+
+- Match mockup conversation and session architecture
+  ([#155](https://github.com/trussiumhq/trussium-agent-harness/pull/155),
+  [`1846d1f`](https://github.com/trussiumhq/trussium-agent-harness/commit/1846d1fca9f48f1aa8cc88e6efcd7a70ed499809))
+
+
 ## v0.44.0 (2026-12-07)
 
 ### Features
