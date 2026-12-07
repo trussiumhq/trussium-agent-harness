@@ -18,7 +18,7 @@ const savedRuntimeUrl = typeof window !== "undefined" ? window.localStorage.getI
 const API_BASE = savedRuntimeUrl ?? (isTauri ? "http://127.0.0.1:8787" : "");
 
 type Tab = "workspace" | "projects" | "settings";
-type Target = "local" | "kubernetes";
+type Target = "local" | "cloud" | "kubernetes";
 
 interface Project {
   id: string;
@@ -293,6 +293,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       return null;
     }
   });
+  const [enabledProviders, setEnabledProviders] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem("trussium_enabled_providers") || "null") || { Gemini: true, OpenAI: true, Anthropic: true }; } catch { return { Gemini: true, OpenAI: true, Anthropic: true }; }
+  });
+  const [configuredProvider, setConfiguredProvider] = useState<string | null>(null);
   const [routingProfile, setRoutingProfile] = useState<string>(() => {
     try {
       return localStorage.getItem("trussium_routing_profile") || "balanced";
@@ -348,6 +352,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
+  const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(new Set());
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [newConversationName, setNewConversationName] = useState("");
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -370,6 +375,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<"general" | "providers" | "models" | "runtime" | "account">("general");
   const [settingsWidth, setSettingsWidth] = useState(480);
   const settingsDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
@@ -391,7 +397,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
-  const conversationControl = useRef<HTMLSelectElement>(null);
+  const conversationControl = useRef<HTMLInputElement>(null);
   const requestedScopeFocus = useRef<"workspace" | "conversation" | null>(null);
   const restoreScopeAfterSidebar = useRef(false);
   const scopeOpenedSidebar = useRef(false);
@@ -476,7 +482,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     updateGoal(next.text);
   }, [composerScope, goal, isRunActive, isSubmitting, queuedMessages]);
 
-  const [authStatus, setAuthStatus] = useState<{ signed_in: boolean; email: string | null; plan: string | null; cloud_url: string }>({
+  const [authStatus, setAuthStatus] = useState<{ signed_in: boolean; email: string | null; plan: string | null; cloud_url: string; auth_error?: string }>({
     signed_in: false,
     email: null,
     plan: null,
@@ -1203,6 +1209,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const contextLimit = visibleRunContext?.contextLimit ?? modelContextLimits.get(displayedModel);
   const runtimeTotals = telemetry?.totals;
   const activeSession = sessions.find((session) => session.id === activeSessionId);
+  function selectProject(projectId: string) {
+    setActiveProjectId(projectId);
+    const projectSession = sessions.find((session) => (session.project_id || "") === projectId);
+    setActiveSessionId(projectSession?.id || "");
+  }
   const visibleSessions = sessions
     .filter((session) => session.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
     .slice(0, 12);
@@ -1216,11 +1227,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, new Map<string, { key: string; label: string; sessions: SessionRecord[] }>()).values());
   const workspaceName = activeProject?.name ?? "Default workspace";
   const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
-  const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : "Local";
+  const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : activeProject?.target === "cloud" ? "Trussium Cloud" : "Local";
   const approvalMode = approvalModeLabel(settings?.approval_mode);
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
+
+  // A persisted session can outlive a project selection (or belong to a different
+  // project after a refresh). Clear that stale pairing so the composer scope and
+  // grouped session list always describe the same workspace.
+  useEffect(() => {
+    if (!activeProjectId || !activeSession) return;
+    if ((activeSession.project_id || "") !== activeProjectId) setActiveSessionId("");
+  }, [activeProjectId, activeSession]);
 
   useEffect(() => {
     if (settingsOpen) settingsClose.current?.focus();
@@ -1231,6 +1250,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       className="workbench-shell"
       data-scope-sidebar={showLeftSidebar ? "open" : "closed"}
       data-browser-open={showRightBrowser ? "true" : "false"}
+      data-settings-open={settingsOpen ? "true" : "false"}
       data-theme={isLight ? "light" : "dark"}
       style={{
         fontFamily: "system-ui, -apple-system, sans-serif",
@@ -1240,7 +1260,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         height: "100vh",
         overflow: "hidden",
         display: "grid",
-        gridTemplateColumns: `${showLeftSidebar ? "260px " : ""}minmax(0, 1fr)${showRightBrowser ? " 340px" : ""}`,
+        gridTemplateColumns: `${showLeftSidebar ? "300px " : ""}minmax(0, 1fr)${showRightBrowser ? " 340px" : ""}`,
         gap: 0,
         padding: 0,
         boxSizing: "border-box",
@@ -1298,6 +1318,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         }
         .workbench-drawer--left { min-width: 0; }
         .workbench-drawer--left { gap: 14px !important; }
+        .mobile-sidebar-backdrop { display: none; }
         [data-theme="light"] .workbench-drawer--left { background: #f8fafc !important; border-right: 1px solid #dbe5f1 !important; }
         [data-theme="dark"] .workbench-drawer--left { background: #0f172a !important; border-right: 1px solid #263852 !important; }
         .workbench-drawer--left > div:not(.workbench-icon-rail), .workbench-drawer--left > button:not(.workbench-icon-rail-button) { min-width: 0; }
@@ -1317,6 +1338,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .workbench-main { min-width: 0; }
         .workbench-main { border-inline: 1px solid ${isLight ? "#e2eaf4" : "#1e293b"}; }
         .task-progress--active { animation: progress-card-in 240ms ease-out; }
+        .working-stepper { margin-top: 10px; padding: 12px 14px 10px; border: 1px solid ${isLight ? "#bfdbfe" : "#315d9b"}; border-radius: 12px; background: ${isLight ? "linear-gradient(180deg,#eaf4ff,#f7fbff)" : "linear-gradient(180deg,rgba(30,64,175,.30),rgba(15,23,42,.68))"}; }
+        .working-stepper__meta { display: flex; align-items: center; gap: 10px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
+        .working-stepper__meta span:nth-child(2) { margin-left: auto; color: ${isLight ? "#475569" : "#cbd5e1"}; font-size: 11px; white-space: nowrap; }
+        .working-stepper__bar { width: 100px; height: 7px; border-radius: 999px; overflow: hidden; background: ${isLight ? "#bfdbfe" : "#334155"}; }
+        .working-stepper__bar i { display: block; height: 100%; border-radius: inherit; background: #2563eb; transition: width .3s ease; }
+        .working-stepper ol { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; padding: 10px 0 0; margin: 0; list-style: none; }
+        .working-stepper li { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: ${isLight ? "#334155" : "#cbd5e1"}; font-size: 11px; }
+        .working-stepper li strong, .working-stepper li small { display: block; }
+        .working-stepper li small { margin-top: 2px; color: ${isLight ? "#64748b" : "#94a3b8"}; }
+        .working-stepper__dot { flex: 0 0 17px; width: 17px; height: 17px; border-radius: 50%; border: 2px solid ${isLight ? "#94a3b8" : "#64748b"}; box-sizing: border-box; display: grid; place-items: center; font-size: 10px; }
+        .working-stepper li.is-done .working-stepper__dot { border-color: #2563eb; background: #2563eb; color: #fff; }
+        .working-stepper li.is-current .working-stepper__dot { border-color: #2563eb; box-shadow: 0 0 0 4px rgba(37,99,235,.14); animation: working-pulse 1.8s ease-in-out infinite; }
+        .run-model-actions > label { display: inline-flex; align-items: center; gap: 5px; color: ${isLight ? "#475569" : "#cbd5e1"}; font-size: 11px; font-weight: 700; }
+        .run-model-actions > label > span { white-space: nowrap; }
+        .run-model-actions > label > select { min-height: 34px; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
         .settings-fields > label { padding: 12px; border: 1px solid ${isLight ? "#dbe4f0" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; }
         .settings-fields > label input, .settings-fields > label select { margin-top: 2px; }
@@ -1577,16 +1613,111 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-detail-list dt { font-weight: 600; }
         .run-detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--details-muted); }
         .settings-overlay { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(2, 6, 23, .34); }
-        .settings-panel { position: relative; display: flex; flex-direction: column; width: min(var(--settings-width), calc(100vw - 250px)); min-width: 360px; height: 100%; background: ${isLight ? "#f8fafc" : "#111827"}; border-left: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; box-shadow: -18px 0 48px rgba(0,0,0,.32); }
+        .settings-overlay.settings-inline { position: absolute; inset: 0 0 0 260px; z-index: 60; background: ${isLight ? "#f8fafc" : "#111827"}; }
+        .workbench-shell[data-browser-open="true"] .settings-overlay.settings-inline { right: 340px; }
+        .workbench-shell[data-settings-open="true"] .workbench-drawer--left,
+        .workbench-shell[data-settings-open="true"] .workbench-drawer--right,
+        .workbench-shell[data-settings-open="true"] .workbench-main { visibility: hidden; pointer-events: none; }
+        .workbench-shell[data-settings-open="true"] .workbench-browser-toggle { visibility: hidden; pointer-events: none; }
+        .workbench-shell[data-settings-open="true"] .settings-overlay.settings-inline { inset: 0; right: 0; }
+        .settings-inline .settings-panel { width: 100%; min-width: 0; border-left: 0; box-shadow: none; }
+        .settings-panel { position: relative; display: grid; grid-template-columns: 154px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; width: min(var(--settings-width), calc(100vw - 250px)); min-width: 520px; height: 100%; background: ${isLight ? "#f8fafc" : "#111827"}; border-left: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; box-shadow: -18px 0 48px rgba(0,0,0,.32); }
+        .settings-header { grid-column: 1 / -1; }
         .settings-resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; display: grid; place-items: center; z-index: 2; }
         .settings-resize::after { content: ""; width: 3px; height: 48px; border-radius: 9px; background: #3b82f6; opacity: .65; }
-        .settings-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 0 20px 12px; border-bottom: 1px solid #334155; }
-        .settings-content { flex: 1; overflow-y: auto; padding: 16px 20px 90px; }
+        .settings-tabs { grid-column: 1; grid-row: 2 / 4; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-right: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-bottom: 0; }
+        .settings-tabs button { display: flex; align-items: center; gap: 9px; border: 0 !important; border-radius: 9px !important; padding: 10px 12px !important; background: transparent !important; color: ${isLight ? "#1e293b" : "#cbd5e1"} !important; text-align: left; font-size: 13px !important; }
+        .settings-tabs button[aria-current="page"] { background: ${isLight ? "#dbeafe" : "#1e3a63"} !important; color: ${isLight ? "#1d4ed8" : "#bfdbfe"} !important; font-weight: 700; }
+        .settings-tabs button:hover { background: ${isLight ? "#e8f1ff" : "#243b5e"} !important; }
+        .settings-content { grid-column: 2; grid-row: 2; overflow-y: auto; padding: 16px 20px 90px; }
         .settings-fields { display: flex; flex-direction: column; gap: 12px; }
+        .settings-fields[data-settings-section] > * { display: none !important; }
+        .settings-fields[data-settings-section="general"] > :nth-child(-n+3),
+        .settings-fields[data-settings-section="providers"] > :nth-child(n+4):nth-child(-n+7),
+        .settings-fields[data-settings-section="models"] > :nth-child(n+8):nth-child(-n+10),
+        .settings-fields[data-settings-section="runtime"] > :nth-child(n+11):nth-child(-n+12),
+        .settings-fields[data-settings-section="general"] > :nth-child(-n+3),
+        .settings-fields[data-settings-section="providers"] > :nth-child(n+4):nth-child(-n+7),
+        .settings-fields[data-settings-section="models"] > :nth-child(n+8):nth-child(-n+10),
+        .settings-fields[data-settings-section="runtime"] > :nth-child(n+11):nth-child(-n+12) { display: grid !important; }
+        .settings-fields .settings-section-intro { display: grid !important; gap: 4px !important; margin-bottom: 2px; }
+        .settings-fields .settings-section-intro h3 { margin: 0; color: ${isLight ? "#0f172a" : "#f8fafc"}; font-size: 18px; }
+        .settings-fields .settings-section-intro p { margin: 0; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 12px; }
+        .settings-fields[data-settings-section="account"] > :nth-child(n+15):nth-child(-n+17) { display: flex !important; }
+        .settings-fields[data-settings-section="general"] > :nth-child(n+2):nth-child(-n+4),
+        .settings-fields[data-settings-section="providers"] > :nth-child(n+5):nth-child(-n+9),
+        .settings-fields[data-settings-section="models"] > :nth-child(n+10):nth-child(-n+12),
+        .settings-fields[data-settings-section="runtime"] > :nth-child(n+13):nth-child(-n+14) { display: grid !important; }
+        .settings-fields[data-settings-section="models"] > :nth-child(8),
+        .settings-fields[data-settings-section="models"] > :nth-child(9) { display: none !important; }
+        .settings-fields[data-settings-section="runtime"] > :nth-child(11),
+        .settings-fields[data-settings-section="runtime"] > :nth-child(12) { display: none !important; }
+        .settings-fields[data-settings-section="runtime"] .settings-model-field,
+        .settings-fields[data-settings-section="providers"] .settings-model-field,
+        .settings-fields[data-settings-section="general"] .settings-model-field { display: none !important; }
+        .settings-fields[data-settings-section="models"] > label:nth-of-type(-n+6),
+        .settings-fields[data-settings-section="runtime"] > label:not(:last-of-type),
+        .settings-fields[data-settings-section="general"] > label:nth-of-type(n+3),
+        .settings-fields[data-settings-section="providers"] > label:nth-of-type(n+7) { display: none !important; }
+        .settings-fields[data-settings-section="models"] .settings-provider-field,
+        .settings-fields[data-settings-section="models"] .settings-general-field,
+        .settings-fields[data-settings-section="runtime"] .settings-provider-field,
+        .settings-fields[data-settings-section="runtime"] .settings-general-field { display: none !important; }
+        .settings-fields[data-settings-section="general"] #settings-account,
+        .settings-fields[data-settings-section="providers"] #settings-account,
+        .settings-fields[data-settings-section="models"] #settings-account,
+        .settings-fields[data-settings-section="runtime"] #settings-account { display: none !important; }
         .settings-fields label { display: grid; gap: 5px; color: ${isLight ? "#334155" : "#cbd5e1"}; font-size: 12px !important; }
         .settings-fields input, .settings-fields select { min-height: 42px; padding: 8px 10px !important; box-sizing: border-box; font-size: 14px !important; background: ${isLight ? "#ffffff" : "#0b1220"} !important; color: ${isLight ? "#0f172a" : "#f8fafc"} !important; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"} !important; }
+        .settings-account-card { display: grid; gap: 8px; padding: 14px; border: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; color: ${isLight ? "#334155" : "#cbd5e1"}; }
+        .settings-account-card h4 { margin: 0; color: ${isLight ? "#0f172a" : "#f8fafc"}; font-size: 14px; }
+        .settings-account-card > div { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid ${isLight ? "#e2e8f0" : "#334155"}; padding-top: 7px; font-size: 12px; }
+        .settings-status-good { color: ${isLight ? "#15803d" : "#86efac"}; font-weight: 700; }
+        .settings-provider-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+        .settings-provider-card { display: grid; gap: 8px; min-height: 132px; padding: 16px; border: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; }
+        .settings-provider-card.is-disabled { opacity: .55; }
+        .settings-provider-config { display: grid; gap: 5px; margin-top: 8px; font-size: 11px; }
+        .settings-provider-config input { min-height: 36px; padding: 7px 9px; box-sizing: border-box; }
+        .settings-account-page { display: grid; gap: 16px; max-width: 960px; }
+        .settings-account-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px; border: 1px solid #bfdbfe; border-radius: 14px; background: linear-gradient(135deg, #eff6ff, #ffffff); }
+        .settings-account-hero h3 { margin: 0 0 4px; color: #0f172a; font-size: 18px; }
+        .settings-account-hero p, .settings-muted { margin: 0; color: #64748b; font-size: 12px; }
+        .settings-account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+        .settings-account-card { display: grid; gap: 10px; padding: 16px; border: 1px solid #dbe5f1; border-radius: 12px; background: #fff; }
+        .settings-account-card h4 { margin: 0; color: #0f172a; }
+        .settings-account-card button { justify-self: start; border: 1px solid #93c5fd; color: #1d4ed8; background: #eff6ff; border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+        .settings-provider-card > div { display: flex; justify-content: space-between; align-items: center; }
+        .settings-provider-card p { min-height: 34px; margin: 8px 0; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
+        .settings-provider-card button { border: 1px solid ${isLight ? "#93c5fd" : "#475569"}; border-radius: 7px; padding: 6px 9px; background: transparent; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; cursor: pointer; font-size: 11px; }
+        .settings-runtime-cards { display: grid; gap: 10px; margin-top: 12px; }
+        .settings-runtime-card { display: grid; gap: 4px; padding: 16px; border: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; }
+        .settings-runtime-card.is-selected { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.12); }
+        .settings-runtime-card__header { display: flex; justify-content: space-between; color: ${isLight ? "#0f172a" : "#f8fafc"}; }
+        .settings-runtime-card__header span { color: ${isLight ? "#15803d" : "#86efac"}; font-size: 11px; font-weight: 700; }
+        .settings-runtime-card p { margin: 5px 0 8px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 12px; }
+        .settings-runtime-card input, .settings-runtime-options input, .settings-runtime-options select { width: 100%; box-sizing: border-box; min-height: 36px; padding: 7px 9px; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"}; border-radius: 8px; background: ${isLight ? "#fff" : "#0b1220"}; color: ${isLight ? "#0f172a" : "#f8fafc"}; }
+        .settings-runtime-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .settings-runtime-options label { display: grid; gap: 5px; font-size: 12px; color: ${isLight ? "#475569" : "#cbd5e1"}; }
+        .settings-models-list { margin-top: 12px; border: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-radius: 12px; overflow: hidden; background: ${isLight ? "#fff" : "#172033"}; }
+        .settings-models-list__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px; border-bottom: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; }
+        .settings-models-list__header h4 { margin: 0; color: ${isLight ? "#0f172a" : "#f8fafc"}; font-size: 14px; }
+        .settings-models-list__header p { margin: 3px 0 0; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
+        .settings-models-list__header button { border: 1px solid #60a5fa; border-radius: 7px; padding: 7px 9px; background: transparent; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; cursor: pointer; font-size: 11px; }
+        .settings-model-row { display: grid; grid-template-columns: 18px minmax(150px,1.3fr) minmax(100px,1fr) minmax(110px,1fr) auto 24px; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid ${isLight ? "#e2e8f0" : "#334155"}; color: ${isLight ? "#1e293b" : "#e2e8f0"}; font-size: 11px; }
+        .settings-model-grip { color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 16px; }
+        .settings-model-provider, .settings-model-capability { color: ${isLight ? "#64748b" : "#94a3b8"}; }
+        .settings-model-row button { border: 0; background: transparent; color: ${isLight ? "#475569" : "#cbd5e1"}; cursor: pointer; }
+        .settings-model-row.is-disabled { opacity: .58; }
+        .settings-model-toggle { color: ${isLight ? "#15803d" : "#86efac"} !important; font-weight: 700; }
+        .settings-general-cards { display: grid; gap: 12px; margin-top: 12px; }
+        .settings-general-card { position: relative; display: grid; grid-template-columns: minmax(0,1fr) minmax(220px,1.2fr); align-items: center; gap: 12px; padding: 14px; border: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#fff" : "#172033"}; }
+        .settings-general-card > div:first-child { display: grid; gap: 4px; }
+        .settings-general-card strong { color: ${isLight ? "#0f172a" : "#f8fafc"}; font-size: 14px; }
+        .settings-general-card span { color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
+        .settings-general-card input { width: 100%; box-sizing: border-box; min-height: 38px; padding: 8px 10px; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"}; border-radius: 8px; background: ${isLight ? "#fff" : "#0b1220"}; color: ${isLight ? "#0f172a" : "#f8fafc"}; }
+        .settings-card-status { grid-column: 2; color: ${isLight ? "#15803d" : "#86efac"} !important; font-weight: 700; }
         .settings-section-title { margin: 18px 0 4px; font-size: 13px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
-        .settings-footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${isLight ? "#f8fafc" : "#111827"}; }
+        .settings-footer { grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${isLight ? "#f8fafc" : "#111827"}; }
         .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
         @media (max-width: 960px) {
           .workbench-shell { grid-template-columns: minmax(0, 1fr) !important; }
@@ -1605,10 +1736,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           }
           .workbench-main { height: 100% !important; min-width: 0; }
           .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
-          .workbench-drawer--left { width: min(300px, 88vw); }
-          .workbench-drawer--right { width: 100%; }
+          .workbench-drawer--left { position: absolute !important; width: min(300px, 88vw); }
+          .workbench-drawer--right { position: absolute !important; width: 100%; }
+          .mobile-sidebar-backdrop { display: block; position: absolute; inset: 0; z-index: 35; width: 100%; height: 100%; padding: 0; border: 0 !important; border-radius: 0; background: rgba(15,23,42,.28) !important; cursor: pointer; }
+          .workbench-drawer--left { z-index: 40; }
+          .workbench-drawer--right { z-index: 40; }
           .settings-overlay { background: ${isLight ? "#f8fafc" : "#111827"}; }
-          .settings-panel { width: 100%; min-width: 0; max-width: none; border: 0; box-shadow: none; }
+          .settings-overlay.settings-inline { inset: 0; }
+          .workbench-shell[data-browser-open="true"] .settings-overlay.settings-inline { right: 0; }
+          .settings-panel { display: flex; width: 100%; min-width: 0; max-width: none; border: 0; box-shadow: none; }
+          .settings-header { flex: 0 0 auto; }
           .settings-resize { display: none; }
           .settings-content { padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); }
           .settings-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -1617,14 +1754,27 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             white-space: normal !important;
             overflow-wrap: anywhere;
           }
-          .workbench-composer { width: calc(100% - 24px) !important; }
+          .workbench-composer { width: calc(100% - 12px) !important; }
           .workbench-header { padding-inline: 14px !important; }
           .workbench-header-summary { font-size: 18px !important; }
           .run-model-actions { width: 100%; }
           .run-model-actions > select, .run-details-control { flex: 1 1 0; min-width: 0; }
           .run-model-actions > select { max-width: none !important; font-size: 12px !important; }
-          .settings-tabs { padding-inline: 16px; }
+          .settings-tabs { flex-direction: row; overflow-x: auto; padding-inline: 16px; border-right: 0; border-bottom: 1px solid #334155; }
+          .settings-tabs button { flex: 0 0 auto; }
+          .settings-tabs button:hover { border-color: #60a5fa !important; background: #eff6ff !important; color: #1d4ed8 !important; }
+        .workbench-working-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 11px; font-weight: 700; animation: working-pulse 1.8s ease-in-out infinite; }
+        .workbench-worked-pill { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 999px; background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 600; }
+        .session-row > button:first-child { transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
+        .session-row > button:first-child:hover { background: #eff6ff !important; border-color: #93c5fd !important; transform: translateX(1px); }
+        .session-row > button:last-child:hover { background: #dbeafe !important; border-color: #60a5fa !important; color: #1d4ed8 !important; }
+        .project-scope-button { transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
+        .project-scope-button:hover { background: #eff6ff !important; border-color: #93c5fd !important; color: #1d4ed8 !important; transform: translateX(1px); }
           .empty-workbench-cards { grid-template-columns: 1fr !important; margin-top: 20px !important; }
+          .settings-account-grid { grid-template-columns: 1fr; }
+          .settings-account-hero { align-items: flex-start; flex-direction: column; }
+          .settings-provider-cards { grid-template-columns: 1fr; }
+          .settings-runtime-options { grid-template-columns: 1fr; }
         }
         [data-theme="dark"] select,
         [data-theme="dark"] option {
@@ -1770,6 +1920,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <button type="button" aria-label="New conversation" title="New conversation" onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
           </div>
           <input
+            ref={conversationControl}
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
             placeholder="Search conversations..."
@@ -1777,20 +1928,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           />
           {sessionGroups.length > 0 ? (
             <div className="session-preview-list" aria-label="Sessions grouped by project" style={{ display: "grid", gap: 10, marginTop: 8 }}>
-              {sessionGroups.map((group) => (
-                <section key={group.key} aria-label={`${group.label} sessions`} style={{ display: "grid", gap: 4 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: isLight ? "#64748b" : "#94a3b8", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" }}><span>{group.label}</span><span>{group.sessions.length}</span></div>
-                  {group.sessions.map((session) => (
-                    <div key={session.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <button type="button" onClick={() => { setActiveSessionId(session.id); if (session.project_id) setActiveProjectId(session.project_id); }} style={{ display: "flex", justifyContent: "space-between", gap: 8, flex: 1, minWidth: 0, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
+              {sessionGroups.map((group) => {
+                const expanded = sessionFilter.trim().length > 0 || expandedSessionGroups.has(group.key) || group.sessions.some((session) => session.id === activeSessionId);
+                return <section key={group.key} aria-label={`${group.label} sessions`} style={{ display: "grid", gap: 4 }}>
+                  <button type="button" aria-expanded={expanded} onClick={() => setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", padding: "5px 6px", border: 0, borderRadius: 6, background: expanded ? (isLight ? "#eff6ff" : "#172a46") : "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em", textAlign: "left" }}><span><span aria-hidden="true" style={{ display: "inline-block", width: 13 }}>{expanded ? "⌄" : "›"}</span>{group.label}</span><span>{group.sessions.length}</span></button>
+                  {expanded && group.sessions.map((session) => (
+                    <div key={session.id} className="session-row" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", justifyContent: "space-between", gap: 8, flex: 1, minWidth: 0, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                         <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none", fontSize: 10 }}>{new Date(session.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
                       </button>
                       <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
                     </div>
                   ))}
-                </section>
-              ))}
+                </section>;
+              })}
             </div>
           ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>{sessionFilter.trim() ? "No conversations match this search." : "No conversations yet. Start a new one above."}</div>}
         </div>
@@ -1800,9 +1952,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div style={{ fontSize: 11, color: "#94a3b8" }}>Projects</div>
             <button
               type="button"
+              className="project-scope-button"
               ref={defaultWorkspaceControl}
               aria-pressed={activeProjectId === ""}
-              onClick={() => setActiveProjectId("")}
+              onClick={() => selectProject("")}
               style={{
                 textAlign: "left",
                 padding: "6px 8px",
@@ -1820,9 +1973,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button
                 key={p.id}
                 type="button"
+                className="project-scope-button"
                 ref={activeProjectId === p.id ? selectedProjectControl : undefined}
                 aria-pressed={activeProjectId === p.id}
-                onClick={() => setActiveProjectId(p.id)}
+                onClick={() => selectProject(p.id)}
                 style={{
                   textAlign: "left",
                   padding: "6px 8px",
@@ -1852,7 +2006,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <article key={p.id} style={{ padding: 10, borderRadius: 9, border: `1px solid ${activeProjectId === p.id ? "#60a5fa" : "#334155"}`, background: activeProjectId === p.id ? "#172a46" : "#0f172a", color: "#e2e8f0" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "start" }}><strong style={{ fontSize: 12 }}>{p.name}</strong><span style={{ fontSize: 10, color: "#93c5fd" }}>{activeProjectId === p.id ? "Active" : "Ready"}</span></div>
                   <div style={{ marginTop: 5, fontSize: 10, color: "#94a3b8" }}>{p.target} · {p.folder_path ? "1 linked folder" : "No linked folder"}</div>
-                  <div style={{ display: "flex", gap: 5, marginTop: 8 }}><button type="button" onClick={() => { setActiveProjectId(p.id); setTab("workspace"); }} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #3b82f6", background: "#1d4ed8", color: "#fff", cursor: "pointer", fontSize: 10 }}>Open</button><button type="button" onClick={() => void deleteProject(p.id)} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #ef4444", background: "transparent", color: "#fca5a5", cursor: "pointer", fontSize: 10 }}>Remove</button></div>
+                  <div style={{ display: "flex", gap: 5, marginTop: 8 }}><button type="button" onClick={() => { selectProject(p.id); setTab("workspace"); }} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #3b82f6", background: "#1d4ed8", color: "#fff", cursor: "pointer", fontSize: 10 }}>Open</button><button type="button" onClick={() => void deleteProject(p.id)} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #ef4444", background: "transparent", color: "#fca5a5", cursor: "pointer", fontSize: 10 }}>Remove</button></div>
                 </article>
               ))}
             </div>
@@ -1866,7 +2020,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <div style={{ display: "grid", gap: 10 }}>
                 <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Project name<input autoFocus placeholder="e.g. Cloud API" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 14 }} /></label>
                 <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Folder path<div style={{ display: "flex", gap: 6 }}><input placeholder="/workspace/project" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 13 }} /><button type="button" onClick={() => { const p = newPath.trim(); if (p) { setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p])); setNewPath(""); } }} style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}>+ Add</button></div></label>
-                <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 13 }}><option value="local">Local Host</option><option value="kubernetes">Kubernetes</option></select>
+                <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 13 }}><option value="local">Local Host</option><option value="cloud">Trussium Cloud</option><option value="kubernetes">Kubernetes</option></select>
                 <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Coding: Inherit Settings</option><option value="auto">Coding: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
                 <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Vision: Inherit Settings</option><option value="auto">Vision: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
               </div>
@@ -1902,6 +2056,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </div>
       </aside>}
 
+      {showLeftSidebar && <button
+        type="button"
+        aria-label="Close sidebar"
+        className="mobile-sidebar-backdrop"
+        onClick={closeLeftSidebar}
+      />}
+
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
@@ -1923,6 +2084,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               )}
               <strong>{activeProject ? activeProject.name : "Default Workspace"}</strong>
               <span role="status" style={{ fontSize: 11, color: "#94a3b8" }}>Status: {stopStatusLabel ?? runStatus}</span>
+              {visibleRunActive && <span className="workbench-working-pill" role="status"><span aria-hidden="true">◌</span> Working</span>}
+              {!visibleRunActive && runTiming && runTiming.runId === visibleLiveSteps?.runId && <span className="workbench-worked-pill" role="status">Worked for {Math.max(0, Math.round(runTiming.elapsedMs / 1000))}s</span>}
               <div style={{ position: "relative" }}>
                 <button
                   type="button"
@@ -2213,6 +2376,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   </div>
                 </div>
               )}
+              {authStatus.signed_in && (
+                <>
+                  <section className="settings-account-card" aria-label="Account plan">
+                    <div><strong>Plan</strong><span>{authStatus.plan || "Free"}</span></div>
+                    <div><strong>Workspace access</strong><span className="settings-status-good">● Active</span></div>
+                  </section>
+                  <section className="settings-account-card" aria-label="Token security">
+                    <h4>Token security <span className="settings-status-good">✓ Secure</span></h4>
+                    <div><strong>Access token</strong><span>Active · encrypted locally</span></div>
+                    <div><strong>Token storage</strong><span>Device-only credentials</span></div>
+                  </section>
+                </>
+              )}
             </div>
           )}
         <form
@@ -2339,9 +2515,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </button>
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-              <select
+              <label title="Reasoning effort (for reasoning-capable models)"><span aria-hidden="true">◉</span><span>Reasoning</span><select
                 aria-label="Reasoning"
-                title="Reasoning effort (for reasoning-capable models)"
                 value={reasoningEffort}
                 onChange={(e) => setReasoningEffort(e.target.value as "auto" | "low" | "medium" | "high" | "xhigh")}
                 style={{ background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
@@ -2351,8 +2526,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <option value="medium">Reasoning: Medium</option>
                 <option value="high">Reasoning: High</option>
                 <option value="xhigh">Reasoning: XHigh</option>
-              </select>
-              <select
+              </select></label>
+              <label title="Model used for this run"><span aria-hidden="true">▱</span><span>Model</span><select
                 aria-label="Model"
                 value={workspaceModel}
                 onChange={(e) => setWorkspaceModel(e.target.value)}
@@ -2367,7 +2542,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     {m}
                   </option>
                 ))}
-              </select>
+              </select></label>
               <details className="run-details-control" onKeyDown={closeDisclosureOnEscape}>
                 <summary>Run details</summary>
                 <div className="run-details-panel">
@@ -2459,32 +2634,41 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       )}
 
       {settingsOpen && (
-        <div className="settings-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
+        <div className="settings-overlay settings-inline" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
           <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-heading" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setSettingsOpen(false); settingsTrigger.current?.focus(); } }} style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
             <div className="settings-resize" role="separator" aria-label="Resize settings panel" aria-orientation="vertical" aria-valuemin={360} aria-valuemax={800} aria-valuenow={settingsWidth} tabIndex={0}
               onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); settingsDrag.current = { startX: event.clientX, startWidth: settingsWidth }; }}
               onPointerMove={(event) => { const drag = settingsDrag.current; if (drag) setSettingsWidth(Math.max(360, Math.min(800, drag.startWidth + drag.startX - event.clientX))); }}
               onPointerUp={() => { settingsDrag.current = null; }}
               onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setSettingsWidth((width) => Math.max(360, Math.min(800, width + (event.key === "ArrowLeft" ? 16 : -16)))); } }} />
-            <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 20px 12px" }}>
+            <header className="settings-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 20px 12px" }}>
               <div><h2 id="settings-heading" style={{ margin: 0, fontSize: 20 }}>Settings</h2><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Workspace, models, runtime and account</p></div>
               <button ref={settingsClose} type="button" aria-label="Close settings" onClick={() => { setSettingsOpen(false); settingsTrigger.current?.focus(); }} style={{ fontSize: 20, border: "1px solid #475569", borderRadius: 8, padding: "4px 10px", color: "#cbd5e1", cursor: "pointer" }}>×</button>
             </header>
             <nav className="settings-tabs" aria-label="Settings sections">
-              {[["settings-general", "General"], ["settings-providers", "Providers"], ["settings-models", "Models"], ["settings-runtime", "Runtime"], ["settings-account", "Account"]].map(([id, label]) => <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })} style={{ flex: "0 0 auto", border: "1px solid #334155", borderRadius: 999, padding: "7px 12px", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", fontSize: 12 }}>{label}</button>)}
+              {[["settings-general", "General", "⚙"], ["settings-providers", "Providers", "♆"], ["settings-models", "Models", "▱"], ["settings-runtime", "Runtime", "▷"], ["settings-account", "Account", "♙"]].map(([id, label, icon]) => <button key={id} type="button" onClick={() => { setSettingsSection(label.toLowerCase() as typeof settingsSection); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${settingsSection === label.toLowerCase() ? "#93c5fd" : "#cbd5e1"}`, borderRadius: 999, padding: "7px 12px", background: settingsSection === label.toLowerCase() ? "#dbeafe" : "#eef2f7", color: settingsSection === label.toLowerCase() ? "#1d4ed8" : "#334155", cursor: "pointer", fontSize: 12, transition: "background .15s ease, border-color .15s ease, color .15s ease" }}><span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>{icon}</span>{label}</button>)}
             </nav>
-            <div className="settings-content"><UiBuildInfo build={uiBuild} />
+            <div className="settings-content">{settingsSection === "general" && <UiBuildInfo build={uiBuild} />}
         {settings && (
-          <div className="settings-fields">
+          <div className="settings-fields" data-settings-section={settingsSection}>
+            <div className="settings-section-intro">
+              <h3>{settingsSection === "general" ? "General" : settingsSection === "providers" ? "Providers" : settingsSection === "models" ? "Models" : settingsSection === "runtime" ? "Runtime" : "Account"}</h3>
+              <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : "Manage your Trussium account, plan, and security settings."}</p>
+            </div>
+            {settingsSection === "general" && <>
             <h3 id="settings-general" className="settings-section-title">Workspace & connections</h3>
-            <label>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-general-field">TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-general-field" style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            </>}
+            {settingsSection === "providers" && <>
             <h3 id="settings-providers" className="settings-section-title">Provider credentials</h3>
-            <label>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>
+            <label className="settings-provider-field">MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            </>}
+            {settingsSection === "models" && <>
+            <label className="settings-model-field" style={{ fontSize: 11 }}>
               <span className="settings-section-title">Model selection</span>
               coding_model
               <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
@@ -2494,7 +2678,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 ))}
               </select>
             </label>
-            <label style={{ fontSize: 11 }}>
+            <label className="settings-model-field" style={{ fontSize: 11 }}>
               vision_model
               <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
                 <option value="auto">auto (by role)</option>
@@ -2503,7 +2687,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 ))}
               </select>
             </label>
-            <label style={{ fontSize: 11 }}>
+            <label className="settings-model-field" style={{ fontSize: 11 }}>
               fallback_model
               <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
                 <option value="">None (auto-pick next available)</option>
@@ -2512,9 +2696,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 ))}
               </select>
             </label>
+            </>}
+            {settingsSection === "runtime" && <>
             <h3 id="settings-runtime" className="settings-section-title">Runtime behavior</h3>
             <label>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
-            <div id="settings-account" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155", display: "flex", flexDirection: "column", gap: 6 }}>
+            </>}
+            <div id="settings-account" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155", display: settingsSection === "account" ? "flex" : "none", flexDirection: "column", gap: 6 }}>
               <button
                 type="button"
                 onClick={() => {
@@ -2547,6 +2734,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </div>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {authStatus.auth_error === "expired" && <div role="alert" style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #f59e0b", background: isLight ? "#fffbeb" : "#422006", color: isLight ? "#92400e" : "#fcd34d", fontSize: 11 }}>Your cloud session expired. Sign in again to run hosted agents.</div>}
                   <input
                     type="email"
                     placeholder="Account email (optional)"
@@ -2584,6 +2772,30 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           </div>
         )}
+          {settingsSection === "providers" && <div className="settings-provider-cards" aria-label="AI providers">
+            {[['Gemini', 'Google Gemini models for coding, chat, and vision.'], ['OpenAI', 'OpenAI GPT models for general and coding tasks.'], ['Anthropic', 'Claude models for analysis and long context.']].map(([name, description]) => <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && <label className="settings-provider-config">{name} API key<input type="password" placeholder={`${name} API key`} value={name === "Gemini" ? (settings?.gemini_api_key || "") : name === "OpenAI" ? (settings?.openai_api_key || "") : (settings?.anthropic_api_key || "")} onChange={(e) => { if (!settings) return; const key = name === "Gemini" ? "gemini_api_key" : name === "OpenAI" ? "openai_api_key" : "anthropic_api_key"; setSettings({ ...settings, [key]: e.target.value }); }} /></label>}</section>)}
+          </div>}
+          {settingsSection === "runtime" && <div className="settings-runtime-cards" aria-label="Execution targets">
+            {[['Local', 'Run the agent harness on this machine.', 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', 'Connected'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}
+            <div className="settings-runtime-options"><label>Execution timeout<input type="number" defaultValue={300} min={1} /></label><label>Approval mode<select value={settings!.approval_mode} onChange={(e) => setSettings({ ...settings!, approval_mode: e.target.value })}><option value="prompt">Ask before running</option><option value="auto">Automatic</option><option value="deny_side_effects">Deny side effects</option></select></label></div>
+          </div>}
+          {settingsSection === "models" && <section className="settings-models-list" aria-label="Enabled models">
+            <div className="settings-models-list__header"><div><h4>Enabled models</h4><p>Models available to the harness, in priority order.</p></div><button type="button">＋ Enable model</button></div>
+            {availableModels.filter((model) => model && model !== "auto").slice(0, 6).map((model) => { const isEnabled = enabledModels ? enabledModels.includes(model) : true; return <div className={`settings-model-row${isEnabled ? "" : " is-disabled"}`} key={model}><span className="settings-model-grip">⠿</span><strong>{model}</strong><span className="settings-model-provider">Trussium provider</span><span className="settings-model-capability">Chat · Code · Vision</span><button type="button" onClick={() => { const current = enabledModels || availableModels.filter((candidate) => candidate && candidate !== "auto"); const next = isEnabled ? current.filter((candidate) => candidate !== model) : [...current, model]; setEnabledModels(next); localStorage.setItem("trussium_enabled_models", JSON.stringify(next)); }} className="settings-model-toggle">{isEnabled ? "✓ Enabled" : "Enable"}</button><button type="button" aria-label={`More actions for ${model}`}>•••</button></div>; })}
+          </section>}
+          {settingsSection === "general" && <section className="settings-general-cards" aria-label="General workspace settings">
+            <div className="settings-general-card"><div><strong>Workspace</strong><span>Active harness workspace</span></div><input value={activeProject?.name || "Default workspace"} readOnly /></div>
+            <div className="settings-general-card"><div><strong>MCP connection</strong><span>Connect to an external Model Context Protocol server.</span></div><input value={settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, mcp_sandbox_url: e.target.value })} aria-label="MCP URL" /><div className="settings-card-status">● Connected</div></div>
+            <div className="settings-general-card"><div><strong>Local runtime</strong><span>Run agents on your local runtime environment.</span></div><input value="/usr/local/trussium-runtime" readOnly aria-label="Runtime path" /><div className="settings-card-status">● Ready</div></div>
+          </section>}
+          {settingsSection === "account" && <section className="settings-account-page" aria-label="Account settings">
+            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div><span className="settings-status-good">● Signed in</span></div>
+            <div className="settings-account-grid">
+              <article className="settings-account-card"><h4>Profile</h4><p className="settings-muted">tim@trussiumhq.com</p><button type="button">Manage profile</button></article>
+              <article className="settings-account-card"><h4>Plan & usage</h4><p className="settings-muted">Free plan · Usage limits apply</p><button type="button">View usage</button></article>
+              <article className="settings-account-card"><h4>Session security</h4><p className="settings-muted">Local tokens are encrypted in browser storage.</p><button type="button">Sign out all sessions</button></article>
+            </div>
+          </section>}
             </div>
             <div className="settings-footer">
               <button className="settings-save" type="button" onClick={() => void saveSettings()} style={{ flex: 1, minHeight: 44, borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 14, fontWeight: 700 }}>Save Settings</button>

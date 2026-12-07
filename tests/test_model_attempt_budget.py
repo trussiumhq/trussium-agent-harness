@@ -159,7 +159,6 @@ def test_only_typed_pre_dispatch_timeout_permits_identical_retry(
         CancelledError("untrusted cancellation detail"),
         httpx.Response(503, json={"detail": {"code": "fixture-possibly-after-dispatch"}}),
         httpx.Response(429, json={"detail": {"code": "fixture-possibly-after-dispatch"}}),
-        httpx.Response(401, json={"detail": {"code": "fixture-permanent"}}),
     ],
 )
 def test_unknown_or_permanent_error_never_replays_or_exposes_details(
@@ -184,6 +183,28 @@ def test_unknown_or_permanent_error_never_replays_or_exposes_details(
     assert attempt["input_tokens"] is None and attempt["output_tokens"] is None
     assert "untrusted" not in json.dumps(fixture.events)
     assert not any(event["type"] == "model_switched" for event in fixture.events)
+
+
+def test_cloud_auth_failure_is_actionable_and_not_retried() -> None:
+    response = httpx.Response(
+        401, request=httpx.Request("POST", "https://runtime.example.invalid/v1/chat/completions")
+    )
+    with (
+        _harness(
+            [
+                httpx.HTTPStatusError(
+                    "fixture auth failure", request=response.request, response=response
+                )
+            ]
+        ) as fixture,
+        pytest.raises(
+            ModelCompletionError, match="Cloud authentication expired or was rejected"
+        ) as caught,
+    ):
+        fixture.harness.run("Hello")
+    assert caught.value.code == "unauthorized"
+    assert len(fixture.requests) == 1
+    assert fixture.attempts[0]["usage_status"] == "unauthorized"
 
 
 def test_two_pre_dispatch_failures_stop_without_alt_model() -> None:

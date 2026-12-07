@@ -1192,7 +1192,7 @@ wheels = [
 
 [[package]]
 name = "trussium-agent-harness"
-version = "0.32.1"
+version = "0.46.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
