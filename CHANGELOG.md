@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.41.0 (2026-12-07)
+
+### Features
+
+- Add icon navigation rail to sidebar
+  ([#139](https://github.com/trussiumhq/trussium-agent-harness/pull/139),
+  [`cac6929`](https://github.com/trussiumhq/trussium-agent-harness/commit/cac692979812507b4ab86c544c6e4e99cdeebe71))
+
+
 ## v0.40.0 (2026-12-07)
 
 ### Features
