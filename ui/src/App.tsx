@@ -1736,8 +1736,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           }
           .workbench-main { height: 100% !important; min-width: 0; }
           .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
-          .workbench-drawer--left { width: min(300px, 88vw); }
-          .workbench-drawer--right { width: 100%; }
+          .workbench-drawer--left { position: absolute !important; width: min(300px, 88vw); }
+          .workbench-drawer--right { position: absolute !important; width: 100%; }
           .mobile-sidebar-backdrop { display: block; position: absolute; inset: 0; z-index: 35; width: 100%; height: 100%; padding: 0; border: 0 !important; border-radius: 0; background: rgba(15,23,42,.28) !important; cursor: pointer; }
           .workbench-drawer--left { z-index: 40; }
           .workbench-drawer--right { z-index: 40; }
