@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.41.2 (2026-12-07)
+
+### Bug Fixes
+
+- Make sidebar rail links actionable
+  ([#143](https://github.com/trussiumhq/trussium-agent-harness/pull/143),
+  [`7bc72ae`](https://github.com/trussiumhq/trussium-agent-harness/commit/7bc72ae26f5642bd383cc620cc32b8ce9c6ce072))
+
+
 ## v0.41.1 (2026-12-07)
 
 ### Bug Fixes
