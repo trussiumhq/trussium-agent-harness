@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.42.1 (2026-12-07)
+
+### Bug Fixes
+
+- Rebalance three-pane workspace density
+  ([#147](https://github.com/trussiumhq/trussium-agent-harness/pull/147),
+  [`9917723`](https://github.com/trussiumhq/trussium-agent-harness/commit/9917723b77770654a16e2f1101458904b2a84f69))
+
+
 ## v0.42.0 (2026-12-07)
 
 ### Features
