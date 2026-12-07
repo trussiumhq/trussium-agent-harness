@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.38.1 (2026-12-07)
+
+### Bug Fixes
+
+- Keep light-theme inputs readable (#133)
+  ([#134](https://github.com/trussiumhq/trussium-agent-harness/pull/134),
+  [`03759f8`](https://github.com/trussiumhq/trussium-agent-harness/commit/03759f863a500dad9409bf5f2ddb3d556ee6f603))
+
+
 ## v0.38.0 (2026-12-07)
 
 ### Bug Fixes
