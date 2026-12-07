@@ -397,7 +397,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
-  const conversationControl = useRef<HTMLSelectElement>(null);
+  const conversationControl = useRef<HTMLInputElement>(null);
   const requestedScopeFocus = useRef<"workspace" | "conversation" | null>(null);
   const restoreScopeAfterSidebar = useRef(false);
   const scopeOpenedSidebar = useRef(false);
@@ -1920,6 +1920,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <button type="button" aria-label="New conversation" title="New conversation" onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
           </div>
           <input
+            ref={conversationControl}
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
             placeholder="Search conversations..."

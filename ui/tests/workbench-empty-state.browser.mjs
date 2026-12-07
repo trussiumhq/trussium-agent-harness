@@ -372,7 +372,7 @@ function installFixture() {
     escapeDisclosure(scope(), buttonWithLabel(scopeGroup(), "Change workspace"));
     openDisclosure(scope());
     buttonWithLabel(scopeGroup(), "Change conversation").click();
-    await waitFor(() => document.activeElement.matches('select[aria-label="Session"]'), "long scope did not focus the conversation drawer");
+    await waitFor(() => document.activeElement.matches('input[placeholder="Search conversations..."]'), "long scope did not focus the conversation search");
     assertScopeSummary(true);
     leftSidebar().querySelector('button[title="Minimize left sidebar"]').click();
     await waitFor(() => !leftSidebar(), "long scope drawer did not close");
