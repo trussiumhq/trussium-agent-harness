@@ -1744,7 +1744,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </div>
             )}
           </div>
-          <div style={{ fontSize: 11, color: "#94a3b8", margin: "12px 0 4px" }}>Sessions</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, color: "#94a3b8", margin: "12px 0 4px" }}>
+            <span>Sessions</span>
+            <button type="button" aria-label="New conversation" title="New conversation" onClick={() => void createSession()} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
+          </div>
           <input
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
@@ -1765,7 +1768,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <option key={s.id} value={s.id}>{s.title}</option>
               ))}
           </select>
-          {sessions.length > 0 && (
+          {sessions.length > 0 ? (
             <div className="session-preview-list" aria-label="Recent sessions" style={{ display: "grid", gap: 4, marginTop: 8 }}>
               {sessions.slice(0, 4).map((session) => (
                 <button key={session.id} type="button" onClick={() => setActiveSessionId(session.id)} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
@@ -1774,7 +1777,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </button>
               ))}
             </div>
-          )}
+          ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>No conversations yet. Start a new one above.</div>}
         </div>
 
         {tab === "workspace" && (
