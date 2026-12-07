@@ -1761,6 +1761,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <option key={s.id} value={s.id}>{s.title}</option>
               ))}
           </select>
+          {sessions.length > 0 && (
+            <div className="session-preview-list" aria-label="Recent sessions" style={{ display: "grid", gap: 4, marginTop: 8 }}>
+              {sessions.slice(0, 4).map((session) => (
+                <button key={session.id} type="button" onClick={() => setActiveSessionId(session.id)} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
+                  <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none" }}>Open</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {tab === "workspace" && (
@@ -2624,6 +2634,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             Go
           </button>
         </div>
+        <nav aria-label="Browser inspector sections" style={{ display: "flex", gap: 4, borderBottom: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, marginBottom: 10 }}>
+          {["Current", "History", "Artifacts"].map((section, index) => <button key={section} type="button" aria-current={index === 0 ? "page" : undefined} style={{ flex: 1, padding: "7px 4px", border: 0, borderBottom: index === 0 ? "2px solid #2563eb" : "2px solid transparent", background: "transparent", color: index === 0 ? (isLight ? "#1d4ed8" : "#93c5fd") : (isLight ? "#64748b" : "#94a3b8"), fontSize: 11, cursor: "pointer" }}>{section}</button>)}
+        </nav>
         {browserError && <div style={{ fontSize: 11, color: "#f87171", marginBottom: 6 }}>{browserError}</div>}
         {previewSrc ? (
           <div>
@@ -2650,7 +2663,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 12, color: "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</div>
+          <div style={{ display: "grid", gap: 10 }}>
+            <div style={{ padding: 14, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#ffffff" : "#172033" }}>
+              <strong style={{ display: "block", marginBottom: 4, color: isLight ? "#0f172a" : "#e2e8f0" }}>Browser workspace</strong>
+              <span style={{ fontSize: 12, color: isLight ? "#64748b" : "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</span>
+            </div>
+            <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#ffffff" : "#172033", fontSize: 11 }}>
+              <strong style={{ display: "block", marginBottom: 6 }}>Page info</strong>
+              <div style={{ display: "grid", gridTemplateColumns: "70px 1fr", gap: 5, color: isLight ? "#64748b" : "#94a3b8" }}><span>Status</span><span>Ready</span><span>URL</span><span>Not loaded</span></div>
+            </div>
+          </div>
         )}
       </aside>}
     </div>
