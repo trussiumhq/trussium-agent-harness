@@ -1754,7 +1754,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             white-space: normal !important;
             overflow-wrap: anywhere;
           }
-          .workbench-composer { width: calc(100% - 24px) !important; }
+          .workbench-composer { width: calc(100% - 12px) !important; }
           .workbench-header { padding-inline: 14px !important; }
           .workbench-header-summary { font-size: 18px !important; }
           .run-model-actions { width: 100%; }
