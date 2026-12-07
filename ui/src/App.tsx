@@ -1294,6 +1294,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         [data-theme="dark"] .workbench-drawer--left { background: #0f172a !important; border-right: 1px solid #263852 !important; }
         .workbench-drawer--left > div:not(.workbench-icon-rail), .workbench-drawer--left > button:not(.workbench-icon-rail-button) { min-width: 0; }
         .workbench-drawer--left input, .workbench-drawer--left select { border-color: #cbd8e8 !important; }
+        [data-theme="dark"] select { color-scheme: light; }
+        [data-theme="dark"] select option, [data-theme="dark"] select optgroup { background: #ffffff; color: #0f172a; }
+        [data-theme="light"] select option, [data-theme="light"] select optgroup { background: #ffffff; color: #0f172a; }
         [data-theme="light"] .workbench-icon-rail { border-right-color: #dbe5f1 !important; background: #f1f6fb; }
         [data-theme="dark"] .workbench-icon-rail { border-right-color: #263852 !important; background: #0b1220; }
         .workbench-icon-rail-button { border-color: transparent !important; }
