@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.37.0 (2026-12-07)
+
+### Features
+
+- Integrate capability discovery and routing
+  ([#130](https://github.com/trussiumhq/trussium-agent-harness/pull/130),
+  [`6561817`](https://github.com/trussiumhq/trussium-agent-harness/commit/6561817063c65ef4418afd7ffc58f2bbca0e08ac))
+
+
 ## v0.36.0 (2026-12-07)
 
 ### Features
