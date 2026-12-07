@@ -348,6 +348,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
+  const [newConversationOpen, setNewConversationOpen] = useState(false);
+  const [newConversationName, setNewConversationName] = useState("");
   const [sessionTranscript, setSessionTranscript] = useState<{ sessionId: string; messages: SessionMessage[] } | null>(null);
   // Accepted prompts are not yet in the store and must not be tied to whichever transcript is selected.
   const [acceptedPrompts, setAcceptedPrompts] = useState<AcceptedConversationPrompt[]>([]);
@@ -653,9 +655,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }
 
   async function createSession(titleOverride?: string) {
-    const suggestedTitle = `Session ${sessions.length + 1}`;
-    const requestedTitle = titleOverride ?? window.prompt("Name this conversation:", suggestedTitle);
-    const title = requestedTitle?.trim();
+    const title = (titleOverride ?? newConversationName).trim();
     if (!title) return;
     const res = await fetch(`${API_BASE}/api/sessions`, {
       method: "POST",
@@ -669,6 +669,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const created = (await res.json()) as SessionRecord;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
+      setNewConversationName("");
+      setNewConversationOpen(false);
     }
   }
 
@@ -1664,7 +1666,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         <nav aria-label="Primary navigation" className="workbench-icon-rail" style={{ position: "absolute", inset: "0 auto 0 0", width: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "14px 0", boxSizing: "border-box", borderRight: "1px solid #27272a" }}>
           {[
             { label: "Conversations", icon: "chat", active: tab === "workspace" && !activeSessionId, action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
-            { label: "Sessions", icon: "clock", active: Boolean(activeSessionId), action: () => { setTab("workspace"); conversationControl.current?.focus(); } },
+            { label: "Sessions", icon: "clock", active: Boolean(activeSessionId), action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
             { label: "Projects", icon: "folder", active: tab === "projects", action: () => setTab("projects") },
             { label: "Run agent", icon: "spark", active: Boolean(goal.trim()) || isRunActive, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
             { label: "Browser tools", icon: "browser", active: showRightBrowser, action: () => transitionBrowserPanel(true) },
@@ -1703,7 +1705,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         <button
           type="button"
-          onClick={() => void createSession()}
+          onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
           style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600, textAlign: "left" }}
         >
           + New Conversation
@@ -1750,7 +1752,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, color: "#94a3b8", margin: "12px 0 4px" }}>
             <span>Sessions</span>
-            <button type="button" aria-label="New conversation" title="New conversation" onClick={() => void createSession()} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
+            <button type="button" aria-label="New conversation" title="New conversation" onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
           </div>
           <input
             value={sessionFilter}
@@ -1758,20 +1760,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             placeholder="Search conversations..."
             style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
           />
-          <select
-            ref={conversationControl}
-            aria-label="Session"
-            value={activeSessionId}
-            onChange={(e) => setActiveSessionId(e.target.value)}
-            style={{ ...inputStyle, fontSize: 12 }}
-          >
-            <option value="">One-off run (no session)</option>
-            {sessions
-              .filter((s) => !sessionFilter.trim() || s.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
-              .map((s) => (
-                <option key={s.id} value={s.id}>{s.title}</option>
-              ))}
-          </select>
           {sessions.length > 0 ? (
             <div className="session-preview-list" aria-label="Recent sessions" style={{ display: "grid", gap: 4, marginTop: 8 }}>
               {sessions.slice(0, 4).map((session) => (
@@ -2337,7 +2325,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button
                 type="button"
                 title="New conversation"
-                onClick={() => void createSession()}
+                onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
                 style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
               >
                 +
@@ -2451,6 +2439,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
         </svg>
       </button>
+
+      {newConversationOpen && (
+        <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewConversationOpen(false); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="new-conversation-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 12 }}>
+              <div><h2 id="new-conversation-heading" style={{ margin: 0, fontSize: 22 }}>New conversation</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Choose a name and inherit the current workspace context.</p></div>
+              <button type="button" aria-label="Close new conversation" onClick={() => setNewConversationOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
+            </div>
+            <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>Conversation name<input autoFocus value={newConversationName} onChange={(event) => setNewConversationName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createSession(); }} placeholder="e.g. Investigate API timeouts" style={{ ...inputStyle, fontSize: 14 }} /></label>
+            <div style={{ display: "grid", gap: 8, marginTop: 14, padding: 12, borderRadius: 10, background: isLight ? "#eff6ff" : "#172a46", border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
+              <div><strong>Workspace:</strong> {workspaceName}</div>
+              <div><strong>Project:</strong> {activeProject?.name || "Default workspace"}</div>
+              <div><strong>Execution:</strong> {configuredTarget}</div>
+              <span style={{ color: isLight ? "#475569" : "#94a3b8" }}>The conversation inherits project and runtime settings. You can change them later.</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewConversationOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newConversationName.trim()} onClick={() => void createSession()} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newConversationName.trim() ? "pointer" : "default", opacity: newConversationName.trim() ? 1 : .5, fontWeight: 700 }}>Create conversation</button></div>
+          </section>
+        </div>
+      )}
 
       {settingsOpen && (
         <div className="settings-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
