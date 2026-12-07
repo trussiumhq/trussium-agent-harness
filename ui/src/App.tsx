@@ -366,6 +366,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsWidth, setSettingsWidth] = useState(480);
+  const settingsDrag = useRef<{ startX: number; startWidth: number } | null>(null);
+  const settingsTrigger = useRef<HTMLButtonElement>(null);
+  const settingsClose = useRef<HTMLButtonElement>(null);
   const browserToggle = useRef<HTMLButtonElement>(null);
   const moveBrowserFocus = useRef(false);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ scope: string; text: string }>>([]);
@@ -1199,6 +1204,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
 
+  useEffect(() => {
+    if (settingsOpen) settingsClose.current?.focus();
+  }, [settingsOpen]);
+
   return (
     <div
       className="workbench-shell"
@@ -1516,6 +1525,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-detail-list { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
         .run-detail-list dt { font-weight: 600; }
         .run-detail-list dd { margin: 0; overflow-wrap: anywhere; color: var(--details-muted); }
+        .settings-overlay { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(2, 6, 23, .34); }
+        .settings-panel { position: relative; display: flex; flex-direction: column; width: min(var(--settings-width), calc(100vw - 250px)); min-width: 360px; height: 100%; background: ${isLight ? "#f8fafc" : "#111827"}; border-left: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; box-shadow: -18px 0 48px rgba(0,0,0,.32); }
+        .settings-resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; display: grid; place-items: center; z-index: 2; }
+        .settings-resize::after { content: ""; width: 3px; height: 48px; border-radius: 9px; background: #3b82f6; opacity: .65; }
+        .settings-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 0 20px 12px; border-bottom: 1px solid #334155; }
+        .settings-content { flex: 1; overflow-y: auto; padding: 16px 20px 90px; }
+        .settings-fields { display: flex; flex-direction: column; gap: 12px; }
+        .settings-fields label { display: grid; gap: 5px; color: ${isLight ? "#334155" : "#cbd5e1"}; font-size: 12px !important; }
+        .settings-fields input, .settings-fields select { min-height: 42px; padding: 8px 10px !important; box-sizing: border-box; font-size: 14px !important; background: ${isLight ? "#ffffff" : "#0b1220"} !important; color: ${isLight ? "#0f172a" : "#f8fafc"} !important; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"} !important; }
+        .settings-section-title { margin: 18px 0 4px; font-size: 13px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
+        .settings-footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${isLight ? "#f8fafc" : "#111827"}; }
+        .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
         @media (max-width: 700px) {
           .run-scope-summary { gap: 4px; }
           .run-model-actions { column-gap: 6px !important; }
@@ -1529,6 +1550,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
           .workbench-drawer--left { left: 0; width: min(250px, 100%); }
           .workbench-drawer--right { right: 0; width: min(420px, 100%); }
+          .settings-overlay { background: ${isLight ? "#f8fafc" : "#111827"}; }
+          .settings-panel { width: 100%; min-width: 0; max-width: none; border: 0; box-shadow: none; }
+          .settings-resize { display: none; }
+          .settings-content { padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); }
+          .settings-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
           .workbench-header, .workbench-header-summary {
             flex-wrap: wrap;
             white-space: normal !important;
@@ -1775,162 +1801,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
         )}
 
-        {tab === "settings" && <UiBuildInfo build={uiBuild} />}
-        {tab === "settings" && settings && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <label style={{ fontSize: 11 }}>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label style={{ fontSize: 11 }}>
-              coding_model
-              <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                <option value="auto">auto (by role)</option>
-                {Array.from(new Set([...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels), settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            </label>
-            <label style={{ fontSize: 11 }}>
-              vision_model
-              <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                <option value="auto">auto (by role)</option>
-                {Array.from(new Set([...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels), settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            </label>
-            <label style={{ fontSize: 11 }}>
-              fallback_model
-              <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
-                <option value="">None (auto-pick next available)</option>
-                {Array.from(new Set([...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels), settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            </label>
-            <label style={{ fontSize: 11 }}>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
-            <button onClick={() => void saveSettings()} style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>
-          <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #1e293b" }}>
-            <strong style={{ display: "block", fontSize: 13, marginBottom: 6 }}>Model Selection &amp; Auto-Switch</strong>
-            <label style={{ display: "grid", gap: 4, fontSize: 12, marginBottom: 8 }}>
-              Routing Profile
-              <select
-                value={routingProfile}
-                onChange={(e) => {
-                  setRoutingProfile(e.target.value);
-                  localStorage.setItem("trussium_routing_profile", e.target.value);
-                }}
-              >
-                <option value="local-first">Local-first</option>
-                <option value="balanced">Balanced</option>
-                <option value="quality-first">Quality-first</option>
-                <option value="pinned">Pinned (Single model only)</option>
-              </select>
-            </label>
-            <div style={{ display: "grid", gap: 4, fontSize: 12 }}>
-              <span>Enabled Models (discovered ∩ selected)</span>
-              {availableModels.map((m) => {
-                const checked = enabledModels === null || enabledModels.includes(m);
-                return (
-                  <label key={m} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) => {
-                        const base = enabledModels ?? availableModels;
-                        const next = e.target.checked ? Array.from(new Set([...base, m])) : base.filter((x) => x !== m);
-                        setEnabledModels(next);
-                        localStorage.setItem("trussium_enabled_models", JSON.stringify(next));
-                      }}
-                    />
-                    <span>{m}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-              Save Settings
-            </button>
-            {savedNotice && <span style={{ fontSize: 11, color: "#4ade80" }}>Settings saved</span>}
-            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155", display: "flex", flexDirection: "column", gap: 6 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  const cb = `${window.location.origin}/api/auth/callback`;
-                  window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(cb)}`, "_blank");
-                }}
-                style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
-              >
-                Sign in with Browser
-              </button>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>RUNTIME ACCOUNT</div>
-              {authStatus.signed_in ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
-                  <div>
-                    <strong>{authStatus.email}</strong>{" "}
-                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, border: "1px solid #10b981", color: "#10b981", textTransform: "uppercase" }}>
-                      {authStatus.plan || "free"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await fetch(`${API_BASE}/api/auth/logout`, { method: "POST" });
-                      if (res.ok) setAuthStatus(await res.json());
-                    }}
-                    style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #475569", color: "#fca5a5", cursor: "pointer", fontSize: 11 }}
-                  >
-                    Sign out
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <input
-                    type="email"
-                    placeholder="Account email (optional)"
-                    value={cloudEmailInput}
-                    onChange={(e) => setCloudEmailInput(e.target.value)}
-                    style={{ ...inputStyle, fontSize: 11 }}
-                  />
-                  <input
-                    type="password"
-                    placeholder="Paste session token"
-                    value={cloudTokenInput}
-                    onChange={(e) => setCloudTokenInput(e.target.value)}
-                    style={{ ...inputStyle, fontSize: 11 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!cloudTokenInput.trim()) return;
-                      const res = await fetch(`${API_BASE}/api/auth/login`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ token: cloudTokenInput.trim(), email: cloudEmailInput.trim() || undefined }),
-                      });
-                      if (res.ok) {
-                        setAuthStatus(await res.json());
-                        setCloudTokenInput("");
-                      }
-                    }}
-                    style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#10b981", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 600 }}
-                  >
-                    Connect
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+
         <div style={{ marginTop: "auto", paddingTop: 10, borderTop: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "flex-start" }}>
           <button
             type="button"
             title="Settings"
             aria-label="Settings"
-            onClick={() => setTab(tab === "settings" ? "workspace" : "settings")}
+            ref={settingsTrigger}
+            onClick={() => setSettingsOpen((open) => !open)}
             style={{
               width: 32,
               height: 32,
@@ -1939,8 +1817,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               justifyContent: "center",
               borderRadius: 8,
               border: "none",
-              background: tab === "settings" ? (isLight ? "rgba(37, 99, 235, 0.15)" : "rgba(59, 130, 246, 0.25)") : "transparent",
-              color: tab === "settings" ? "#3b82f6" : (isLight ? "#475569" : "#94a3b8"),
+              background: settingsOpen ? (isLight ? "rgba(37, 99, 235, 0.15)" : "rgba(59, 130, 246, 0.25)") : "transparent",
+              color: settingsOpen ? "#3b82f6" : (isLight ? "#475569" : "#94a3b8"),
               cursor: "pointer",
               fontSize: 16,
             }}
@@ -2478,6 +2356,141 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
         </svg>
       </button>
+
+      {settingsOpen && (
+        <div className="settings-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
+          <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-heading" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setSettingsOpen(false); settingsTrigger.current?.focus(); } }} style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
+            <div className="settings-resize" role="separator" aria-label="Resize settings panel" aria-orientation="vertical" aria-valuemin={360} aria-valuemax={800} aria-valuenow={settingsWidth} tabIndex={0}
+              onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); settingsDrag.current = { startX: event.clientX, startWidth: settingsWidth }; }}
+              onPointerMove={(event) => { const drag = settingsDrag.current; if (drag) setSettingsWidth(Math.max(360, Math.min(800, drag.startWidth + drag.startX - event.clientX))); }}
+              onPointerUp={() => { settingsDrag.current = null; }}
+              onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setSettingsWidth((width) => Math.max(360, Math.min(800, width + (event.key === "ArrowLeft" ? 16 : -16)))); } }} />
+            <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 20px 12px" }}>
+              <div><h2 id="settings-heading" style={{ margin: 0, fontSize: 20 }}>Settings</h2><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Workspace, models, runtime and account</p></div>
+              <button ref={settingsClose} type="button" aria-label="Close settings" onClick={() => { setSettingsOpen(false); settingsTrigger.current?.focus(); }} style={{ fontSize: 20, border: "1px solid #475569", borderRadius: 8, padding: "4px 10px", color: "#cbd5e1", cursor: "pointer" }}>×</button>
+            </header>
+            <nav className="settings-tabs" aria-label="Settings sections">
+              {[["settings-general", "General"], ["settings-providers", "Providers"], ["settings-models", "Models"], ["settings-runtime", "Runtime"], ["settings-account", "Account"]].map(([id, label]) => <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })} style={{ flex: "0 0 auto", border: "1px solid #334155", borderRadius: 999, padding: "7px 12px", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", fontSize: 12 }}>{label}</button>)}
+            </nav>
+            <div className="settings-content"><UiBuildInfo build={uiBuild} />
+        {settings && (
+          <div className="settings-fields">
+            <h3 id="settings-general" className="settings-section-title">Workspace & connections</h3>
+            <label>TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <h3 id="settings-providers" className="settings-section-title">Provider credentials</h3>
+            <label>MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label style={{ fontSize: 11 }}>
+              <span className="settings-section-title">Model selection</span>
+              coding_model
+              <select value={settings.coding_model} onChange={(e) => setSettings({ ...settings, coding_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
+                <option value="auto">auto (by role)</option>
+                {Array.from(new Set([...availableModels, settings.coding_model].filter((m) => m && m !== "auto"))).map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: 11 }}>
+              vision_model
+              <select value={settings.vision_model} onChange={(e) => setSettings({ ...settings, vision_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
+                <option value="auto">auto (by role)</option>
+                {Array.from(new Set([...availableModels, settings.vision_model].filter((m) => m && m !== "auto"))).map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: 11 }}>
+              fallback_model
+              <select value={settings.fallback_model} onChange={(e) => setSettings({ ...settings, fallback_model: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}>
+                <option value="">None (auto-pick next available)</option>
+                {Array.from(new Set([...availableModels, settings.fallback_model].filter((m) => m && m !== "auto"))).map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <h3 id="settings-runtime" className="settings-section-title">Runtime behavior</h3>
+            <label>approval_mode<select value={settings.approval_mode} onChange={(e) => setSettings({ ...settings, approval_mode: e.target.value })} style={{ ...inputStyle, fontSize: 12 }}><option value="prompt">prompt</option><option value="auto">auto</option><option value="deny_side_effects">deny_side_effects</option></select></label>
+            <div id="settings-account" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #334155", display: "flex", flexDirection: "column", gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const cb = `${window.location.origin}/api/auth/callback`;
+                  window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(cb)}`, "_blank");
+                }}
+                style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #3b82f6", background: "#1d4ed8", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600 }}
+              >
+                Sign in with Browser
+              </button>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>TRUSSIUM CLOUD ACCOUNT</div>
+              {authStatus.signed_in ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+                  <div>
+                    <strong>{authStatus.email}</strong>{" "}
+                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, border: "1px solid #10b981", color: "#10b981", textTransform: "uppercase" }}>
+                      {authStatus.plan || "free"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`${API_BASE}/api/auth/logout`, { method: "POST" });
+                      if (res.ok) setAuthStatus(await res.json());
+                    }}
+                    style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #475569", color: "#fca5a5", cursor: "pointer", fontSize: 11 }}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <input
+                    type="email"
+                    placeholder="Account email (optional)"
+                    value={cloudEmailInput}
+                    onChange={(e) => setCloudEmailInput(e.target.value)}
+                    style={{ ...inputStyle, fontSize: 11 }}
+                  />
+                  <input
+                    type="password"
+                    placeholder="Paste Trussium Cloud token"
+                    value={cloudTokenInput}
+                    onChange={(e) => setCloudTokenInput(e.target.value)}
+                    style={{ ...inputStyle, fontSize: 11 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!cloudTokenInput.trim()) return;
+                      const res = await fetch(`${API_BASE}/api/auth/login`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ token: cloudTokenInput.trim(), email: cloudEmailInput.trim() || undefined }),
+                      });
+                      if (res.ok) {
+                        setAuthStatus(await res.json());
+                        setCloudTokenInput("");
+                      }
+                    }}
+                    style={{ padding: "6px 10px", borderRadius: 6, border: "none", background: "#10b981", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 600 }}
+                  >
+                    Sign in to Trussium Cloud
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+            </div>
+            <div className="settings-footer">
+              <button className="settings-save" type="button" onClick={() => void saveSettings()} style={{ flex: 1, minHeight: 44, borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 14, fontWeight: 700 }}>Save Settings</button>
+              {savedNotice && <span role="status" style={{ fontSize: 12, color: isLight ? "#166534" : "#86efac" }}>Settings saved</span>}
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* RIGHT PANE: Internal Browser */}
       {showRightBrowser && <aside
