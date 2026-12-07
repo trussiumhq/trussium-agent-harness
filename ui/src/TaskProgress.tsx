@@ -30,17 +30,20 @@ export function TaskProgress({
 
   return (
     <details
+      className={isActive ? "task-progress task-progress--active" : "task-progress"}
       aria-label="Task progress"
       style={{
         padding: "9px 14px",
         borderRadius: 14,
         background: isLight ? "#eff6ff" : "rgba(30, 58, 138, 0.16)",
-        border: isLight ? "1px solid #bfdbfe" : "1px solid rgba(96, 165, 250, 0.24)",
+        border: isLight ? "1px solid #93c5fd" : "1px solid rgba(96, 165, 250, 0.36)",
+        boxShadow: isActive ? (isLight ? "0 0 0 3px rgba(59,130,246,.10), 0 10px 28px rgba(37,99,235,.12)" : "0 0 0 3px rgba(59,130,246,.10), 0 10px 28px rgba(37,99,235,.24)") : undefined,
         fontSize: 12,
       }}
     >
       <summary style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 10, listStylePosition: "inside" }}>
-        <strong style={{ color: blue }}>{isActive ? "Working" : "Worked"} for {duration}</strong>
+        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", background: blue, boxShadow: isActive ? `0 0 0 4px ${isLight ? "rgba(37,99,235,.14)" : "rgba(96,165,250,.18)"}, 0 0 14px ${blue}` : undefined }} />
+        <strong style={{ color: blue, animation: isActive ? "working-pulse 1.8s ease-in-out infinite" : undefined }}>{isActive ? "Working" : "Worked"} for {duration}</strong>
         <span style={{ color: muted }}>{events.length} observed {events.length === 1 ? "update" : "updates"}</span>
       </summary>
       <div style={{ marginTop: 8, paddingLeft: 20 }}>
