@@ -2262,26 +2262,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 title="Reasoning effort (for reasoning-capable models)"
                 value={reasoningEffort}
                 onChange={(e) => setReasoningEffort(e.target.value as "auto" | "low" | "medium" | "high" | "xhigh")}
-                style={{ background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
+                style={{ background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
               >
-                <option value="auto" style={{ background: "#0f172a" }}>Reasoning: Auto</option>
-                <option value="low" style={{ background: "#0f172a" }}>Reasoning: Low</option>
-                <option value="medium" style={{ background: "#0f172a" }}>Reasoning: Medium</option>
-                <option value="high" style={{ background: "#0f172a" }}>Reasoning: High</option>
-                <option value="xhigh" style={{ background: "#0f172a" }}>Reasoning: XHigh</option>
+                <option value="auto">Reasoning: Auto</option>
+                <option value="low">Reasoning: Low</option>
+                <option value="medium">Reasoning: Medium</option>
+                <option value="high">Reasoning: High</option>
+                <option value="xhigh">Reasoning: XHigh</option>
               </select>
               <select
                 aria-label="Model"
                 value={workspaceModel}
                 onChange={(e) => setWorkspaceModel(e.target.value)}
-                style={{ maxWidth: "100%", background: "transparent", color: "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
+                style={{ maxWidth: "100%", background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
               >
-                <option value="" style={{ background: "#0f172a" }}>
+                <option value="">
                   Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
                 </option>
-                <option value="auto" style={{ background: "#0f172a" }}>Auto (by role)</option>
+                <option value="auto">Auto (by role)</option>
                 {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                  <option key={m} value={m} style={{ background: "#0f172a" }}>
+                  <option key={m} value={m}>
                     {m}
                   </option>
                 ))}
