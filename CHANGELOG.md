@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.43.0 (2026-12-07)
+
+### Features
+
+- Complete sessions and new conversation sidebar flow
+  ([#151](https://github.com/trussiumhq/trussium-agent-harness/pull/151),
+  [`7cfeb03`](https://github.com/trussiumhq/trussium-agent-harness/commit/7cfeb03f6dd999ff8725007a19772f45a04ed40f))
+
+
 ## v0.42.2 (2026-12-07)
 
 ### Bug Fixes
