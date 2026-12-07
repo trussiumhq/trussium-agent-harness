@@ -1598,7 +1598,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         [data-theme="light"] textarea,
         [data-theme="light"] input,
         [data-theme="light"] select {
+          background-color: #ffffff !important;
           color: #0f172a !important;
+          border-color: #cbd5e1 !important;
         }
       `}</style>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
