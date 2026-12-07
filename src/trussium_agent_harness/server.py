@@ -26,10 +26,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from trussium_agent_harness.config import (
-    DEFAULT_K8S_SANDBOX_URL,
-    DEFAULT_K8S_TRUSSIUM_URL,
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
+    DEFAULT_K8S_SANDBOX_URL,
+    DEFAULT_K8S_TRUSSIUM_URL,
     HarnessConfig,
 )
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
