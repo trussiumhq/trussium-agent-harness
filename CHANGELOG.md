@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.40.0 (2026-12-07)
+
+### Features
+
+- Add guided empty workspace surface
+  ([#137](https://github.com/trussiumhq/trussium-agent-harness/pull/137),
+  [`be73d60`](https://github.com/trussiumhq/trussium-agent-harness/commit/be73d60ac7ec2a2d417f4c1e39752c32d287e35b))
+
+
 ## v0.39.0 (2026-12-07)
 
 ### Bug Fixes
