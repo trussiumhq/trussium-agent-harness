@@ -1279,6 +1279,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           --browser-toggle-focus: #1d4ed8;
         }
         .workbench-drawer--left { min-width: 0; }
+        .workbench-icon-rail-button:hover { color: #2563eb !important; background: rgba(37,99,235,.10) !important; border-color: rgba(37,99,235,.22) !important; }
+        [data-theme="dark"] .workbench-icon-rail-button { color: #94a3b8 !important; }
+        [data-theme="dark"] .workbench-icon-rail-button--active { color: #60a5fa !important; background: rgba(37,99,235,.22) !important; }
         .workbench-drawer--right { min-width: 0; }
         .workbench-main { min-width: 0; }
         .task-progress--active { animation: progress-card-in 240ms ease-out; }
@@ -1636,8 +1639,27 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           if (scopeOpenedSidebar.current) closeLeftSidebar();
           else restoreScopeFocus();
         }}
-        style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
+        style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px 12px 12px 60px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto", position: "relative" }}
       >
+        <nav aria-label="Primary navigation" className="workbench-icon-rail" style={{ position: "absolute", inset: "0 auto 0 0", width: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "14px 0", boxSizing: "border-box", borderRight: "1px solid #27272a" }}>
+          {[
+            { label: "Conversations", icon: "chat", active: true, action: () => setTab("workspace") },
+            { label: "Projects", icon: "layers", active: false, action: () => setTab("projects") },
+            { label: "Run agent", icon: "play", active: false, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
+            { label: "Browser tools", icon: "grid", active: false, action: () => transitionBrowserPanel(true) },
+            { label: "Settings", icon: "gear", active: false, action: () => setSettingsOpen(true) },
+          ].map((item) => (
+            <button key={item.label} type="button" aria-label={item.label} title={item.label} onClick={item.action} className={item.active ? "workbench-icon-rail-button workbench-icon-rail-button--active" : "workbench-icon-rail-button"} style={{ width: 34, height: 34, padding: 0, borderRadius: 9, border: "1px solid transparent", display: "grid", placeItems: "center", cursor: "pointer", color: item.active ? "#2563eb" : "#64748b", background: item.active ? "#dbeafe" : "transparent" }}>
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                {item.icon === "chat" && <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.7 8.7 0 0 1-3.2-.6L4 20l1.5-3.4A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11h.01M12 11h.01M16 11h.01" /></>}
+                {item.icon === "layers" && <><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></>}
+                {item.icon === "play" && <path d="m8 5 11 7-11 7V5Z" />}
+                {item.icon === "grid" && <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>}
+                {item.icon === "gear" && <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.1h-2.6v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H6.4v-2.6h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5V5.3H15v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.1v2.6h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>}
+              </svg>
+            </button>
+          ))}
+        </nav>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
