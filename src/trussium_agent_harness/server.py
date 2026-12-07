@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import queue
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -26,6 +28,8 @@ from pydantic import BaseModel, Field
 from trussium_agent_harness.config import (
     DEFAULT_K8S_SANDBOX_URL,
     DEFAULT_K8S_TRUSSIUM_URL,
+    DEFAULT_CLOUD_SANDBOX_URL,
+    DEFAULT_CLOUD_TRUSSIUM_URL,
     HarnessConfig,
 )
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
@@ -241,6 +245,37 @@ def create_app(
         override = os.environ.get("TRUSSIUM_CREDENTIALS_PATH", "").strip()
         return Path(override) if override else Path.home() / ".trussium" / "credentials.json"
 
+    def _stored_cloud_token() -> str:
+        """Return a non-expired Firebase ID token, without logging or exposing it."""
+        try:
+            data = json.loads(_credentials_path().read_text(encoding="utf-8"))
+            token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
+            parts = token.split(".")
+            if len(parts) == 3:
+                padded = parts[1] + ("=" * ((4 - len(parts[1]) % 4) % 4))
+                claims = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                exp = claims.get("exp")
+                if isinstance(exp, (int, float)) and exp <= time.time():
+                    return ""
+            return token
+        except (OSError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            return ""
+
+    def _stored_cloud_token_expired() -> bool:
+        """Report whether credentials contain a Firebase token whose expiry has passed."""
+        try:
+            data = json.loads(_credentials_path().read_text(encoding="utf-8"))
+            token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
+            parts = token.split(".")
+            if len(parts) != 3:
+                return False
+            padded = parts[1] + ("=" * ((4 - len(parts[1]) % 4) % 4))
+            claims = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+            exp = claims.get("exp")
+            return isinstance(exp, (int, float)) and exp <= time.time()
+        except (OSError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
+
     @app.get("/api/auth/status")
     async def get_auth_status() -> dict[str, Any]:
         """Return Trussium Cloud sign-in status without exposing the raw token."""
@@ -248,7 +283,7 @@ def create_app(
         if cred_path.exists():
             try:
                 data = json.loads(cred_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("token"):
+                if isinstance(data, dict) and _stored_cloud_token():
                     return {
                         "signed_in": True,
                         "email": data.get("email") or "Connected",
@@ -257,12 +292,15 @@ def create_app(
                     }
             except (OSError, ValueError):
                 pass
-        return {
+        result = {
             "signed_in": False,
             "email": None,
             "plan": None,
             "cloud_url": "https://trussium.cloud",
         }
+        if _stored_cloud_token_expired():
+            result["auth_error"] = "expired"
+        return result
 
     @app.get("/api/auth/callback")
     async def auth_callback(token: str = "", email: str = "") -> Any:
@@ -566,13 +604,7 @@ def create_app(
         # Browser sign-in stores the cloud bearer token in the credentials file.
         # Pass it to the runtime client for every run; previously login succeeded
         # but model requests were sent without Authorization.
-        cloud_token = ""
-        try:
-            credentials = json.loads(_credentials_path().read_text(encoding="utf-8"))
-            if isinstance(credentials, dict):
-                cloud_token = str(credentials.get("token") or "").strip()
-        except (OSError, ValueError):
-            cloud_token = ""
+        cloud_token = _stored_cloud_token()
         project = active_store.get_project(payload.project_id) if payload.project_id else None
         if payload.project_id and project is None:
             raise HTTPException(status_code=404, detail="project_not_found")
@@ -592,6 +624,11 @@ def create_app(
                 trussium_url = DEFAULT_K8S_TRUSSIUM_URL
             if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
                 sandbox_url = DEFAULT_K8S_SANDBOX_URL
+        elif project is not None and project.target == "cloud":
+            if trussium_url == "http://127.0.0.1:9000":
+                trussium_url = DEFAULT_CLOUD_TRUSSIUM_URL
+            if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
+                sandbox_url = DEFAULT_CLOUD_SANDBOX_URL
 
         coding_model = (
             payload.coding_model

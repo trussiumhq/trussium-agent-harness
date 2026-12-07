@@ -18,6 +18,17 @@ jobs:
         with:
           node-version: "22"
       - run: cd ui && npm ci && npm run build
+      - name: Install Chromium for harness browser acceptance checks
+        run: sudo apt-get update && sudo apt-get install --yes chromium
+      - name: Run compiled harness browser acceptance checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_dir="$RUNNER_TEMP/trussium-harness-ui"
+          node ui/node_modules/vite/bin/vite.js build ui --outDir "$build_dir"
+          chrome_bin="$(command -v chromium)"
+          test -n "$chrome_bin"
+          CHROME_BIN="$chrome_bin" node ui/tests/workbench-empty-state.browser.mjs "$build_dir"
       - uses: astral-sh/setup-uv@v7
       - uses: actions/setup-python@v7
         with:

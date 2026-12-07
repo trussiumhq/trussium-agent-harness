@@ -27,6 +27,9 @@ export function TaskProgress({
   const blue = isLight ? "#1d4ed8" : "#60a5fa";
   const muted = isLight ? "#475569" : "#94a3b8";
   const duration = formatWorkedDuration(elapsedMs);
+  const completed = !isActive || events.some((event) => event.type === "completed");
+  const phaseNames = ["Initialize agent", "Read documentation", "Extract changes", "Summarize results"];
+  const phaseIndex = completed ? phaseNames.length : Math.min(phaseNames.length - 1, Math.max(0, events.filter((event) => event.type === "step_started").length));
 
   return (
     <details
@@ -46,6 +49,18 @@ export function TaskProgress({
         <strong style={{ color: blue, animation: isActive ? "working-pulse 1.8s ease-in-out infinite" : undefined }}>{isActive ? "Working" : "Worked"} for {duration}</strong>
         <span style={{ color: muted }}>{events.length} observed {events.length === 1 ? "update" : "updates"}</span>
       </summary>
+      {isActive && (
+        <div className="working-stepper" aria-label="Working steps">
+          <div className="working-stepper__meta"><strong>Working</strong><span>{Math.min(phaseIndex + 1, phaseNames.length)} of {phaseNames.length} steps</span><span className="working-stepper__bar"><i style={{ width: `${Math.max(12, (phaseIndex / phaseNames.length) * 100)}%` }} /></span></div>
+          <ol>
+            {phaseNames.map((name, index) => {
+              const done = index < phaseIndex;
+              const current = index === phaseIndex;
+              return <li key={name} className={done ? "is-done" : current ? "is-current" : ""}><span className="working-stepper__dot">{done ? "✓" : current ? "" : ""}</span><span><strong>{name}</strong><small>{done ? "Completed" : current ? "In progress…" : "Pending"}</small></span></li>;
+            })}
+          </ol>
+        </div>
+      )}
       <div style={{ marginTop: 8, paddingLeft: 20 }}>
         {events.length > 0
           ? <RunStepRows events={events} isLight={isLight} />

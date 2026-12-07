@@ -125,6 +125,12 @@ def _request_not_dispatched(error: Exception) -> bool:
     return isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout))
 
 
+def _request_unauthorized(error: Exception) -> bool:
+    """Identify an expired or invalid bearer token without exposing response data."""
+    cause = error.__cause__ if type(error) is RuntimeError else error
+    return isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (401, 403)
+
+
 class ModelCompletionError(RuntimeError):
     """Safe to display through the run error event; do not include remote details."""
 
@@ -132,6 +138,7 @@ class ModelCompletionError(RuntimeError):
         self.code = code
         messages = {
             "not_dispatched": "The Harness could not send the model request.",
+            "unauthorized": "Cloud authentication expired or was rejected. Sign in again in Settings → Account.",
             "unconfirmed": "The model request could not be confirmed. Usage is unknown.",
             "invalid_response": "The model returned an unusable response.",
         }
@@ -505,15 +512,18 @@ class AgentHarness:
                 completion = self._trussium.complete(payload)
             except Exception as error:
                 not_dispatched = _request_not_dispatched(error)
+                unauthorized = _request_unauthorized(error)
                 self._emit(
                     {
                         **observation,
                         "outcome": "failed",
-                        "usage_status": "not_dispatched" if not_dispatched else "unknown",
+                        "usage_status": "unauthorized" if unauthorized else ("not_dispatched" if not_dispatched else "unknown"),
                         "input_tokens": None,
                         "output_tokens": None,
                     }
                 )
+                if unauthorized:
+                    raise ModelCompletionError("unauthorized") from error
                 if not not_dispatched or attempt == 2:
                     raise ModelCompletionError(
                         "not_dispatched" if not_dispatched else "unconfirmed"

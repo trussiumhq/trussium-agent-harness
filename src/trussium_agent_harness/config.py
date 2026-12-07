@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 ApprovalMode = Literal["prompt", "auto", "deny_side_effects"]
-RuntimeTarget = Literal["local", "kubernetes"]
+RuntimeTarget = Literal["local", "cloud", "kubernetes"]
 
 DEFAULT_LOCAL_TRUSSIUM_URL = "http://127.0.0.1:9000"
+DEFAULT_CLOUD_TRUSSIUM_URL = "https://trussiumhq.com"
 DEFAULT_K8S_TRUSSIUM_URL = "http://trussium.trussium-system.svc.cluster.local:9000"
 DEFAULT_LOCAL_SANDBOX_URL = "http://127.0.0.1:8080/v1/mcp"
+DEFAULT_CLOUD_SANDBOX_URL = "https://trussiumhq.com/v1/mcp"
 DEFAULT_K8S_SANDBOX_URL = (
     "http://trussium-mcp-sandbox.trussium-system.svc.cluster.local:8080/v1/mcp"
 )
@@ -44,12 +46,8 @@ class HarnessConfig:
         approval_mode: ApprovalMode | None = None,
         max_steps: int | None = None,
     ) -> HarnessConfig:
-        default_trussium = (
-            DEFAULT_K8S_TRUSSIUM_URL if target == "kubernetes" else DEFAULT_LOCAL_TRUSSIUM_URL
-        )
-        default_sandbox = (
-            DEFAULT_K8S_SANDBOX_URL if target == "kubernetes" else DEFAULT_LOCAL_SANDBOX_URL
-        )
+        default_trussium = {"kubernetes": DEFAULT_K8S_TRUSSIUM_URL, "cloud": DEFAULT_CLOUD_TRUSSIUM_URL}.get(target, DEFAULT_LOCAL_TRUSSIUM_URL)
+        default_sandbox = {"kubernetes": DEFAULT_K8S_SANDBOX_URL, "cloud": DEFAULT_CLOUD_SANDBOX_URL}.get(target, DEFAULT_LOCAL_SANDBOX_URL)
         resolved_coding = coding_model or os.environ.get("TRUSSIUM_CODING_MODEL", "gpt-4.1-mini")
         resolved_vision = vision_model or os.environ.get("TRUSSIUM_VISION_MODEL") or resolved_coding
         raw_approval = approval_mode or os.environ.get("TRUSSIUM_APPROVAL_MODE", "prompt")

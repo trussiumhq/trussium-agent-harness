@@ -38,6 +38,12 @@ Control / Resume Agent** takeover) backed by `trussium-mcp-sandbox`, with
 per-agent model attribution (`Coding Agent`, `Vision Agent`, `Browser Agent`)
 and automatic model discovery (`GET /api/models`).
 
+Sessions are shown in collapsible groups keyed by project. Selecting a project
+clears any session belonging to another project, while selecting a session also
+switches the active project to that session's owner. This keeps the run scope
+and conversation history aligned after refreshes and when projects contain many
+sessions.
+
 On the legacy runtime endpoint, the Harness makes one original model request
 per logical model call. It may retry the same model once, after the original
 one-second backoff, when the SDK confirms a connection or pool timeout before
@@ -123,6 +129,18 @@ to `trussium.trussium-system.svc.cluster.local:9000` and `trussium-mcp-sandbox`.
 
 An automated localhost HTTP smoke test (`tests/test_e2e_smoke.py`) is also
 included in the test suite.
+
+The compiled UI has a browser acceptance fixture covering the workbench empty
+state, responsive/narrow layout, sidebar visibility, scope controls, and
+contrast. Locally it can be run with a Chromium binary:
+
+```bash
+build_dir="$(mktemp -d)"
+node ui/node_modules/vite/bin/vite.js build ui --outDir "$build_dir"
+CHROME_BIN="/path/to/chromium" node ui/tests/workbench-empty-state.browser.mjs "$build_dir"
+```
+
+The same check runs in CI after installing Chromium.
 
 ## Sessions & Cross-Session Context
 
