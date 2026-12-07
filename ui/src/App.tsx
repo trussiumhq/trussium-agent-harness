@@ -652,13 +652,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   }
 
-  async function createSession() {
+  async function createSession(titleOverride?: string) {
+    const suggestedTitle = `Session ${sessions.length + 1}`;
+    const requestedTitle = titleOverride ?? window.prompt("Name this conversation:", suggestedTitle);
+    const title = requestedTitle?.trim();
+    if (!title) return;
     const res = await fetch(`${API_BASE}/api/sessions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         project_id: activeProjectId || null,
-        title: `Session ${sessions.length + 1}`,
+        title,
       }),
     });
     if (res.ok) {
@@ -668,12 +672,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   }
 
-  async function renameActiveSession() {
-    if (!activeSessionId) return;
-    const current = sessions.find((s) => s.id === activeSessionId);
+  async function renameActiveSession(sessionId = activeSessionId) {
+    if (!sessionId) return;
+    const current = sessions.find((s) => s.id === sessionId);
     const nextTitle = window.prompt("Rename conversation:", current?.title || "");
     if (!nextTitle || !nextTitle.trim()) return;
-    const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}`, {
+    const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: nextTitle.trim() }),
@@ -1771,10 +1775,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           {sessions.length > 0 ? (
             <div className="session-preview-list" aria-label="Recent sessions" style={{ display: "grid", gap: 4, marginTop: 8 }}>
               {sessions.slice(0, 4).map((session) => (
-                <button key={session.id} type="button" onClick={() => setActiveSessionId(session.id)} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
+                <div key={session.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <button type="button" onClick={() => setActiveSessionId(session.id)} style={{ display: "flex", justifyContent: "space-between", gap: 8, flex: 1, minWidth: 0, padding: "7px 8px", borderRadius: 7, border: `1px solid ${activeSessionId === session.id ? "#93c5fd" : "#dbe5f1"}`, background: activeSessionId === session.id ? "#e8f1ff" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 11, cursor: "pointer" }}>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                   <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none" }}>Open</span>
                 </button>
+                <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
+                </div>
               ))}
             </div>
           ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>No conversations yet. Start a new one above.</div>}
