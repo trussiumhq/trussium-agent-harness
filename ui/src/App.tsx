@@ -1569,8 +1569,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         }
         [data-theme="light"] select,
         [data-theme="light"] option {
-          background-color: #ffffff;
-          color: #0f172a;
+          background-color: #ffffff !important;
+          color: #0f172a !important;
         }
         [data-theme="dark"] button {
           background-color: rgba(255, 255, 255, 0.08) !important;
