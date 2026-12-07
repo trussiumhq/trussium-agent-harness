@@ -1278,6 +1278,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           --browser-toggle-border: #7288a7;
           --browser-toggle-focus: #1d4ed8;
         }
+        .workbench-drawer--left { min-width: 0; }
+        .workbench-drawer--right { min-width: 0; }
+        .workbench-main { min-width: 0; }
+        .task-progress--active { animation: progress-card-in 240ms ease-out; }
+        @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
+        .settings-fields > label { padding: 12px; border: 1px solid ${isLight ? "#dbe4f0" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; }
+        .settings-fields > label input, .settings-fields > label select { margin-top: 2px; }
+        .settings-section-title { letter-spacing: .01em; }
+        .run-model-actions > select { min-height: 34px; }
+        .workbench-composer textarea::placeholder { color: ${isLight ? "#64748b" : "#94a3b8"}; opacity: 1; }
+        .workbench-composer:focus-within { border-color: ${isLight ? "#60a5fa" : "#3b82f6"} !important; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.12)" : "rgba(59,130,246,.16)"}; }
         .workbench-header {
           padding: 12px 0 10px;
           box-sizing: border-box;
@@ -1537,6 +1548,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-section-title { margin: 18px 0 4px; font-size: 13px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
         .settings-footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${isLight ? "#f8fafc" : "#111827"}; }
         .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
+        @media (max-width: 960px) {
+          .workbench-shell { grid-template-columns: minmax(0, 1fr) !important; }
+          .workbench-drawer--left, .workbench-drawer--right { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
+          .workbench-drawer--left { left: 0; width: min(300px, 88vw); }
+          .workbench-drawer--right { right: 0; width: min(560px, 94vw); }
+        }
         @media (max-width: 700px) {
           .run-scope-summary { gap: 4px; }
           .run-model-actions { column-gap: 6px !important; }
@@ -1548,8 +1565,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           }
           .workbench-main { height: 100% !important; min-width: 0; }
           .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
-          .workbench-drawer--left { left: 0; width: min(250px, 100%); }
-          .workbench-drawer--right { right: 0; width: min(420px, 100%); }
+          .workbench-drawer--left { width: min(300px, 88vw); }
+          .workbench-drawer--right { width: 100%; }
           .settings-overlay { background: ${isLight ? "#f8fafc" : "#111827"}; }
           .settings-panel { width: 100%; min-width: 0; max-width: none; border: 0; box-shadow: none; }
           .settings-resize { display: none; }
@@ -1561,6 +1578,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             overflow-wrap: anywhere;
           }
           .workbench-composer { width: calc(100% - 24px) !important; }
+          .workbench-header { padding-inline: 14px !important; }
+          .workbench-header-summary { font-size: 18px !important; }
+          .run-model-actions { width: 100%; }
+          .run-model-actions > select, .run-details-control { flex: 1 1 0; min-width: 0; }
+          .run-model-actions > select { max-width: none !important; font-size: 12px !important; }
+          .settings-tabs { padding-inline: 16px; }
         }
         [data-theme="dark"] select,
         [data-theme="dark"] option {
