@@ -1584,6 +1584,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .run-model-actions > select, .run-details-control { flex: 1 1 0; min-width: 0; }
           .run-model-actions > select { max-width: none !important; font-size: 12px !important; }
           .settings-tabs { padding-inline: 16px; }
+          .empty-workbench-cards { grid-template-columns: 1fr !important; margin-top: 20px !important; }
         }
         [data-theme="dark"] select,
         [data-theme="dark"] option {
@@ -2023,11 +2024,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           )}
 
           {showEmptyWorkbench ? (
-            <section aria-labelledby="workbench-heading" style={{ maxWidth: 530, margin: "clamp(28px, 10vh, 72px) auto 18px", padding: "0 12px", textAlign: "center" }}>
+            <section aria-labelledby="workbench-heading" style={{ maxWidth: 760, margin: "clamp(28px, 10vh, 72px) auto 18px", padding: "0 12px", textAlign: "center" }}>
               <h1 id="workbench-heading" style={{ fontSize: "clamp(22px, 5vw, 32px)", lineHeight: 1.2, margin: "0 0 10px" }}>What should the agent do?</h1>
               <p id="workbench-goal-guidance" style={{ fontSize: 14, lineHeight: 1.5, color: isLight ? "#475569" : "#cbd5e1", margin: 0 }}>
                 Describe the outcome you want and anything the agent should leave unchanged.
               </p>
+              <div className="empty-workbench-cards" aria-label="Suggested workflows" style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, marginTop: 28, textAlign: "left" }}>
+                {[['Analyze a project', 'Review files, dependencies, and risks'], ['Build a browser workflow', 'Navigate, inspect, and capture evidence'], ['Plan a change', 'Turn an outcome into an actionable plan']].map(([title, description]) => (
+                  <button key={title} type="button" onClick={() => updateGoal(`${title}: `)} style={{ minHeight: 96, padding: "14px", borderRadius: 12, border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, background: isLight ? "#ffffff" : "#172033", color: isLight ? "#0f172a" : "#e2e8f0", textAlign: "left", cursor: "pointer" }}>
+                    <strong style={{ display: "block", color: isLight ? "#1d4ed8" : "#93c5fd", marginBottom: 6 }}>{title}</strong>
+                    <span style={{ fontSize: 12, lineHeight: 1.4, color: isLight ? "#475569" : "#94a3b8" }}>{description}</span>
+                  </button>
+                ))}
+              </div>
             </section>
           ) : runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive) ? (
             <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
