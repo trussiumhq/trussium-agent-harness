@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.41.1 (2026-12-07)
+
+### Bug Fixes
+
+- Align sidebar visuals and navigation sections
+  ([#141](https://github.com/trussiumhq/trussium-agent-harness/pull/141),
+  [`d63004f`](https://github.com/trussiumhq/trussium-agent-harness/commit/d63004f97bb887b8f807221493120af9eacc7463))
+
+
 ## v0.41.0 (2026-12-07)
 
 ### Features
