@@ -1655,14 +1655,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       >
         <nav aria-label="Primary navigation" className="workbench-icon-rail" style={{ position: "absolute", inset: "0 auto 0 0", width: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "14px 0", boxSizing: "border-box", borderRight: "1px solid #27272a" }}>
           {[
-            { label: "Conversations", icon: "chat", active: true, action: () => setTab("workspace") },
-            { label: "Sessions", icon: "clock", active: false, action: () => conversationControl.current?.focus() },
-            { label: "Projects", icon: "folder", active: false, action: () => setTab("projects") },
-            { label: "Run agent", icon: "spark", active: false, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
-            { label: "Browser tools", icon: "browser", active: false, action: () => transitionBrowserPanel(true) },
-            { label: "Settings", icon: "gear", active: false, action: () => setSettingsOpen(true) },
+            { label: "Conversations", icon: "chat", active: tab === "workspace" && !activeSessionId, action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
+            { label: "Sessions", icon: "clock", active: Boolean(activeSessionId), action: () => { setTab("workspace"); conversationControl.current?.focus(); } },
+            { label: "Projects", icon: "folder", active: tab === "projects", action: () => setTab("projects") },
+            { label: "Run agent", icon: "spark", active: Boolean(goal.trim()) || isRunActive, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
+            { label: "Browser tools", icon: "browser", active: showRightBrowser, action: () => transitionBrowserPanel(true) },
+            { label: "Settings", icon: "gear", active: settingsOpen, action: () => setSettingsOpen(true) },
           ].map((item) => (
-            <button key={item.label} type="button" aria-label={item.label} title={item.label} onClick={item.action} className={item.active ? "workbench-icon-rail-button workbench-icon-rail-button--active" : "workbench-icon-rail-button"} style={{ width: 34, height: 34, padding: 0, borderRadius: 9, border: "1px solid transparent", display: "grid", placeItems: "center", cursor: "pointer", color: item.active ? "#2563eb" : "#64748b", background: item.active ? "#dbeafe" : "transparent" }}>
+            <button key={item.label} type="button" aria-label={item.label} aria-current={item.active ? "page" : undefined} title={item.label} onClick={item.action} className={item.active ? "workbench-icon-rail-button workbench-icon-rail-button--active" : "workbench-icon-rail-button"} style={{ width: 34, height: 34, padding: 0, borderRadius: 9, border: "1px solid transparent", display: "grid", placeItems: "center", cursor: "pointer", color: item.active ? "#2563eb" : "#64748b", background: item.active ? "#dbeafe" : "transparent" }}>
               <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 {item.icon === "chat" && <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.7 8.7 0 0 1-3.2-.6L4 20l1.5-3.4A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11h.01M12 11h.01M16 11h.01" /></>}
                 {item.icon === "clock" && <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>}
