@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.46.1 (2026-12-07)
+
+### Bug Fixes
+
+- Pass signed-in cloud token to runtime
+  ([`152445f`](https://github.com/trussiumhq/trussium-agent-harness/commit/152445fd1cd9933342e22b4affb931b9eaff1e17))
+
+
 ## v0.46.0 (2026-12-07)
 
 ### Features
