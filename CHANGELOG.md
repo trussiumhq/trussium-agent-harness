@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.35.0 (2026-12-07)
+
+### Documentation
+
+- Add self-hosted local setup guide for OS desktop builds
+  ([#124](https://github.com/trussiumhq/trussium-agent-harness/pull/124),
+  [`bf810e5`](https://github.com/trussiumhq/trussium-agent-harness/commit/bf810e5ce1ead955074ee59485287500f606682d))
+
+### Features
+
+- Show collapsible task progress
+  ([#126](https://github.com/trussiumhq/trussium-agent-harness/pull/126),
+  [`fcb8d78`](https://github.com/trussiumhq/trussium-agent-harness/commit/fcb8d78c1d93df7d7961b55b1fc8ab96df0f89b2))
+
+
 ## v0.34.0 (2026-12-06)
 
 ### Features
