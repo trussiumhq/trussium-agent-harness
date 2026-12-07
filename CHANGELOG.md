@@ -2,6 +2,29 @@
 
 <!-- version list -->
 
+## v0.38.0 (2026-12-07)
+
+### Bug Fixes
+
+- Force light select surfaces readable
+  ([#132](https://github.com/trussiumhq/trussium-agent-harness/pull/132),
+  [`bb42123`](https://github.com/trussiumhq/trussium-agent-harness/commit/bb42123d2511bafb38a928eaca9826c2d69c1aa1))
+
+- Keep light dropdown options readable
+  ([#132](https://github.com/trussiumhq/trussium-agent-harness/pull/132),
+  [`bb42123`](https://github.com/trussiumhq/trussium-agent-harness/commit/bb42123d2511bafb38a928eaca9826c2d69c1aa1))
+
+- Keep light dropdown options readable (#131)
+  ([#132](https://github.com/trussiumhq/trussium-agent-harness/pull/132),
+  [`bb42123`](https://github.com/trussiumhq/trussium-agent-harness/commit/bb42123d2511bafb38a928eaca9826c2d69c1aa1))
+
+### Features
+
+- Integrate capability discovery and routing
+  ([#132](https://github.com/trussiumhq/trussium-agent-harness/pull/132),
+  [`bb42123`](https://github.com/trussiumhq/trussium-agent-harness/commit/bb42123d2511bafb38a928eaca9826c2d69c1aa1))
+
+
 ## v0.37.0 (2026-12-07)
 
 ### Features
