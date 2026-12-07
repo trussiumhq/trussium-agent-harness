@@ -1222,7 +1222,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         height: "100vh",
         overflow: "hidden",
         display: "grid",
-        gridTemplateColumns: `${showLeftSidebar ? "250px " : ""}minmax(0, 1fr)${showRightBrowser ? " 420px" : ""}`,
+        gridTemplateColumns: `${showLeftSidebar ? "260px " : ""}minmax(0, 1fr)${showRightBrowser ? " 340px" : ""}`,
         gap: 0,
         padding: 0,
         boxSizing: "border-box",
@@ -1304,6 +1304,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .workbench-composer textarea::placeholder { color: ${isLight ? "#64748b" : "#94a3b8"}; opacity: 1; }
         .workbench-composer:focus-within { border-color: ${isLight ? "#60a5fa" : "#3b82f6"} !important; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.12)" : "rgba(59,130,246,.16)"}; }
         .workbench-composer { box-shadow: 0 8px 24px ${isLight ? "rgba(30,64,175,.06)" : "rgba(2,6,23,.28)"}; }
+        @media (min-width: 961px) and (max-width: 1200px) {
+          .workbench-shell[data-browser-open="true"] .empty-workbench-cards { grid-template-columns: 1fr !important; max-width: 360px; margin-inline: auto; }
+          .workbench-shell[data-browser-open="true"] .workbench-composer { width: calc(100% - 28px) !important; }
+        }
         .workbench-header {
           padding: 12px 0 10px;
           box-sizing: border-box;
