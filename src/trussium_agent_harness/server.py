@@ -563,6 +563,16 @@ def create_app(
     @app.post("/api/runs", status_code=201)
     async def start_run(payload: RunStartRequest) -> RunRecord:
         settings = active_store.get_settings()
+        # Browser sign-in stores the cloud bearer token in the credentials file.
+        # Pass it to the runtime client for every run; previously login succeeded
+        # but model requests were sent without Authorization.
+        cloud_token = ""
+        try:
+            credentials = json.loads(_credentials_path().read_text(encoding="utf-8"))
+            if isinstance(credentials, dict):
+                cloud_token = str(credentials.get("token") or "").strip()
+        except (OSError, ValueError):
+            cloud_token = ""
         project = active_store.get_project(payload.project_id) if payload.project_id else None
         if payload.project_id and project is None:
             raise HTTPException(status_code=404, detail="project_not_found")
@@ -606,6 +616,7 @@ def create_app(
             vision_model=vision_model,
             mcp_sandbox_url=sandbox_url,
             mcp_sandbox_token=settings.mcp_sandbox_token,
+            trussium_api_key=cloud_token or None,
             fallback_model=settings.fallback_model,
             reasoning_effort=payload.reasoning_effort,
             available_models=tuple(discovered),
