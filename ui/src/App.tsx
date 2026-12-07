@@ -1279,11 +1279,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           --browser-toggle-focus: #1d4ed8;
         }
         .workbench-drawer--left { min-width: 0; }
-        .workbench-icon-rail-button:hover { color: #2563eb !important; background: rgba(37,99,235,.10) !important; border-color: rgba(37,99,235,.22) !important; }
+        .workbench-drawer--left { gap: 14px !important; }
+        [data-theme="light"] .workbench-drawer--left { background: #f8fafc !important; border-right: 1px solid #dbe5f1 !important; }
+        [data-theme="dark"] .workbench-drawer--left { background: #0f172a !important; border-right: 1px solid #263852 !important; }
+        .workbench-drawer--left > div:not(.workbench-icon-rail), .workbench-drawer--left > button:not(.workbench-icon-rail-button) { min-width: 0; }
+        .workbench-drawer--left input, .workbench-drawer--left select { border-color: #cbd8e8 !important; }
+        [data-theme="light"] .workbench-icon-rail { border-right-color: #dbe5f1 !important; background: #f1f6fb; }
+        [data-theme="dark"] .workbench-icon-rail { border-right-color: #263852 !important; background: #0b1220; }
+        .workbench-icon-rail-button { border-color: transparent !important; }
+        .workbench-icon-rail-button--active { border-color: #93c5fd !important; box-shadow: 0 2px 8px rgba(37,99,235,.12); }
+        .workbench-icon-rail-button:hover { color: #1d4ed8 !important; background: #e8f1ff !important; border-color: #93c5fd !important; }
         [data-theme="dark"] .workbench-icon-rail-button { color: #94a3b8 !important; }
         [data-theme="dark"] .workbench-icon-rail-button--active { color: #60a5fa !important; background: rgba(37,99,235,.22) !important; }
+        [data-theme="dark"] .workbench-icon-rail-button:hover { color: #bfdbfe !important; background: #1e3a63 !important; border-color: #60a5fa !important; }
         .workbench-drawer--right { min-width: 0; }
         .workbench-main { min-width: 0; }
+        .workbench-main { border-inline: 1px solid ${isLight ? "#e2eaf4" : "#1e293b"}; }
         .task-progress--active { animation: progress-card-in 240ms ease-out; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
         .settings-fields > label { padding: 12px; border: 1px solid ${isLight ? "#dbe4f0" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; }
@@ -1292,6 +1303,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-model-actions > select { min-height: 34px; }
         .workbench-composer textarea::placeholder { color: ${isLight ? "#64748b" : "#94a3b8"}; opacity: 1; }
         .workbench-composer:focus-within { border-color: ${isLight ? "#60a5fa" : "#3b82f6"} !important; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.12)" : "rgba(59,130,246,.16)"}; }
+        .workbench-composer { box-shadow: 0 8px 24px ${isLight ? "rgba(30,64,175,.06)" : "rgba(2,6,23,.28)"}; }
         .workbench-header {
           padding: 12px 0 10px;
           box-sizing: border-box;
@@ -1644,17 +1656,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         <nav aria-label="Primary navigation" className="workbench-icon-rail" style={{ position: "absolute", inset: "0 auto 0 0", width: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "14px 0", boxSizing: "border-box", borderRight: "1px solid #27272a" }}>
           {[
             { label: "Conversations", icon: "chat", active: true, action: () => setTab("workspace") },
-            { label: "Projects", icon: "layers", active: false, action: () => setTab("projects") },
-            { label: "Run agent", icon: "play", active: false, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
-            { label: "Browser tools", icon: "grid", active: false, action: () => transitionBrowserPanel(true) },
+            { label: "Sessions", icon: "clock", active: false, action: () => conversationControl.current?.focus() },
+            { label: "Projects", icon: "folder", active: false, action: () => setTab("projects") },
+            { label: "Run agent", icon: "spark", active: false, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
+            { label: "Browser tools", icon: "browser", active: false, action: () => transitionBrowserPanel(true) },
             { label: "Settings", icon: "gear", active: false, action: () => setSettingsOpen(true) },
           ].map((item) => (
             <button key={item.label} type="button" aria-label={item.label} title={item.label} onClick={item.action} className={item.active ? "workbench-icon-rail-button workbench-icon-rail-button--active" : "workbench-icon-rail-button"} style={{ width: 34, height: 34, padding: 0, borderRadius: 9, border: "1px solid transparent", display: "grid", placeItems: "center", cursor: "pointer", color: item.active ? "#2563eb" : "#64748b", background: item.active ? "#dbeafe" : "transparent" }}>
               <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 {item.icon === "chat" && <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.7 8.7 0 0 1-3.2-.6L4 20l1.5-3.4A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11h.01M12 11h.01M16 11h.01" /></>}
-                {item.icon === "layers" && <><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></>}
-                {item.icon === "play" && <path d="m8 5 11 7-11 7V5Z" />}
-                {item.icon === "grid" && <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>}
+                {item.icon === "clock" && <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>}
+                {item.icon === "folder" && <><path d="M3.5 6.5h6l1.7 2h9.3v8.7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6.5Z" /><path d="M3.5 6.5v-1a2 2 0 0 1 2-2h3l1.7 2" /></>}
+                {item.icon === "spark" && <><path d="m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4L12 3Z" /><path d="m19 16 .6 2.4L22 19l-2.4.6L19 22l-.6-2.4L16 19l2.4-.6L19 16Z" /></>}
+                {item.icon === "browser" && <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M7 6.5h.01M10 6.5h.01" /></>}
                 {item.icon === "gear" && <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.1h-2.6v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H6.4v-2.6h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5V5.3H15v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.1v2.6h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>}
               </svg>
             </button>
@@ -1726,6 +1740,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </div>
             )}
           </div>
+          <div style={{ fontSize: 11, color: "#94a3b8", margin: "12px 0 4px" }}>Sessions</div>
           <input
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
