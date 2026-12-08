@@ -2236,7 +2236,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       style={{
                         alignSelf: isUser ? "flex-end" : "flex-start",
                         maxWidth: isUser ? "75%" : "85%",
-                        padding: "4px 0",
+                        padding: isUser ? "10px 14px" : "4px 0",
+                        borderRadius: isUser ? 16 : 0,
+                        background: isUser
+                          ? (isLight ? "#dbeafe" : "rgba(37, 99, 235, 0.22)")
+                          : "transparent",
+                        border: isUser
+                          ? (isLight ? "1px solid #bfdbfe" : "1px solid rgba(59, 130, 246, 0.35)")
+                          : "none",
                         color: isLight ? "#0f172a" : "#e4e4e7",
                         fontSize: 14,
                         lineHeight: 1.55,
