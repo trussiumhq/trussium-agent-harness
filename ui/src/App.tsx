@@ -1258,6 +1258,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
+  const hideComposerAfterRun = Boolean(runTiming && !visibleRunActive && runTiming.runId === visibleLiveSteps?.runId);
 
   // A persisted session can outlive a project selection (or belong to a different
   // project after a refresh). Clear that stale pairing so the composer scope and
@@ -2214,6 +2215,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           </div>
 
+          {runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive) && (
+            <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
+              <TaskProgress
+                events={events}
+                elapsedMs={runTiming.elapsedMs}
+                isActive={visibleRunActive}
+                isLight={isLight}
+                updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
+              />
+            </div>
+          )}
+
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               {sessionMessages.map((m) => {
@@ -2280,16 +2293,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 ))}
               </div>
             </section>
-          ) : runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive) ? (
-            <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              <TaskProgress
-                events={events}
-                elapsedMs={runTiming.elapsedMs}
-                isActive={visibleRunActive}
-                isLight={isLight}
-                updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
-              />
-            </div>
           ) : null}
         </div>
 
@@ -2422,7 +2425,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               )}
             </div>
           )}
-        <form
+        {!hideComposerAfterRun && <form
           className="workbench-composer"
           aria-label="Run composer"
           onSubmit={submitComposer}
@@ -2624,7 +2627,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
-        </form>
+        </form>}
       </main>
 
       {/* The same control occupies the reserved top-right slot in both layouts. */}
