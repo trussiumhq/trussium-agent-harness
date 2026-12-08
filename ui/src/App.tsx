@@ -390,13 +390,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.runs : null;
   const events = visibleLiveSteps?.events ?? [];
   const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
-  const latestAssistantMessage = [...sessionMessages].reverse().find((message) => message.role === "assistant" && message.run_id);
-  const cachedCompletedRun = latestAssistantMessage?.run_id && visibleCachedSteps
-    ? visibleCachedSteps.find((snapshot) => snapshot.runId === latestAssistantMessage.run_id)
-    : undefined;
-  const cachedCompletedElapsedMs = cachedCompletedRun
-    ? Math.max(0, ((cachedCompletedRun.events.at(-1)?._ts ?? 0) - (cachedCompletedRun.events[0]?._ts ?? 0)))
-    : 0;
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
@@ -1259,9 +1252,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
-  const hideComposerAfterRun = Boolean(
-    (runTiming && !visibleRunActive && runTiming.runId === visibleLiveSteps?.runId) || cachedCompletedRun,
-  );
 
   // A persisted session can outlive a project selection (or belong to a different
   // project after a refresh). Clear that stale pairing so the composer scope and
@@ -2419,7 +2409,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               )}
             </div>
           )}
-        {!hideComposerAfterRun && <form
+        <form
           className="workbench-composer"
           aria-label="Run composer"
           onSubmit={submitComposer}
@@ -2621,7 +2611,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
           </p>}
-        </form>}
+        </form>
       </main>
 
       {/* The same control occupies the reserved top-right slot in both layouts. */}
