@@ -1260,7 +1260,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         height: "100vh",
         overflow: "hidden",
         display: "grid",
-        gridTemplateColumns: `${showLeftSidebar ? "300px " : ""}minmax(0, 1fr)${showRightBrowser ? " 340px" : ""}`,
+        gridTemplateColumns: `${showLeftSidebar ? "300px " : ""}minmax(0, 1fr)${showRightBrowser && !settingsOpen ? " 340px" : ""}`,
         gap: 0,
         padding: 0,
         boxSizing: "border-box",
@@ -2597,7 +2597,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       </main>
 
       {/* The same control occupies the reserved top-right slot in both layouts. */}
-      <button
+      {!settingsOpen && <button
         type="button"
         className="workbench-browser-toggle"
         ref={browserToggle}
@@ -2612,7 +2612,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
           <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
         </svg>
-      </button>
+      </button>}
 
       {newConversationOpen && (
         <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewConversationOpen(false); }}>
@@ -2806,7 +2806,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       )}
 
       {/* RIGHT PANE: Internal Browser */}
-      {showRightBrowser && <aside
+      {showRightBrowser && !settingsOpen && <aside
         id="workbench-browser-panel"
         className="workbench-drawer workbench-drawer--right"
         aria-label="Internal browser"
