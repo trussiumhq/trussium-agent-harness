@@ -396,6 +396,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const visibleCachedSteps = cachedRunSteps?.scope === composerScope ? cachedRunSteps.runs : null;
   const events = visibleLiveSteps?.events ?? [];
   const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
+  const latestAssistantMessage = [...sessionMessages].reverse().find((message) => message.role === "assistant" && message.run_id);
+  const cachedCompletedRun = latestAssistantMessage?.run_id && visibleCachedSteps
+    ? visibleCachedSteps.find((snapshot) => snapshot.runId === latestAssistantMessage.run_id)
+    : undefined;
+  const cachedCompletedElapsedMs = cachedCompletedRun
+    ? Math.max(0, ((cachedCompletedRun.events.at(-1)?._ts ?? 0) - (cachedCompletedRun.events[0]?._ts ?? 0)))
+    : 0;
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
@@ -1258,7 +1265,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
-  const hideComposerAfterRun = Boolean(runTiming && !visibleRunActive && runTiming.runId === visibleLiveSteps?.runId);
+  const hideComposerAfterRun = Boolean(
+    (runTiming && !visibleRunActive && runTiming.runId === visibleLiveSteps?.runId) || cachedCompletedRun,
+  );
 
   // A persisted session can outlive a project selection (or belong to a different
   // project after a refresh). Clear that stale pairing so the composer scope and
@@ -2217,13 +2226,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              {sessionMessages.map((m) => {
+              {sessionMessages.map((m, messageIndex) => {
                 const isUser = m.role === "user";
                 const liveSteps = snapshotForAssistantMessage(visibleLiveSteps, m);
                 const cachedSteps = visibleCachedSteps?.find((snapshot) => snapshotForAssistantMessage(snapshot, m));
                 const runSteps = liveSteps?.events ?? cachedSteps?.events ?? [];
                 const updatesInterrupted = liveSteps?.updatesInterrupted || cachedSteps?.updatesInterrupted;
-                const showProgressAfterMessage = isUser && runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive);
+                const nextMessage = sessionMessages[messageIndex + 1];
+                const cachedProgress = isUser && nextMessage?.run_id && visibleCachedSteps
+                  ? visibleCachedSteps.find((snapshot) => snapshot.runId === nextMessage.run_id)
+                  : undefined;
+                const showProgressAfterMessage = isUser && (
+                  (runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive))
+                  || cachedProgress
+                );
                 return (
                   <Fragment key={m.id}>
                     <div
@@ -2260,8 +2276,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                     {showProgressAfterMessage && (
                       <TaskProgress
-                        events={events}
-                        elapsedMs={runTiming.elapsedMs}
+                        events={cachedProgress?.events ?? events}
+                        elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : runTiming?.elapsedMs ?? 0}
                         isActive={visibleRunActive}
                         isLight={isLight}
                         updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
