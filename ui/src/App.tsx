@@ -1373,6 +1373,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-model-actions > label { display: inline-flex; align-items: center; gap: 5px; color: ${isLight ? "#475569" : "#cbd5e1"}; font-size: 11px; font-weight: 700; }
         .run-model-actions > label > span { white-space: nowrap; }
         .run-model-actions > label > select { min-height: 34px; }
+        .run-option-menu { position: relative; }
+        .run-option-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 10px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 9px; background: ${isLight ? "#fff" : "#111827"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; list-style: none; font-size: 12px; }
+        .run-option-trigger::-webkit-details-marker { display: none; }
+        .run-option-trigger strong { font-weight: 600; }
+        .run-option-popover { position: absolute; z-index: 20; top: calc(100% + 5px); left: 0; min-width: 220px; padding: 6px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#fff" : "#111827"}; box-shadow: 0 14px 34px rgba(15,23,42,.18); }
+        .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 12px; }
+        .run-option-popover button:hover, .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
+        .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
         .settings-fields > label { padding: 12px; border: 1px solid ${isLight ? "#dbe4f0" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; }
         .settings-fields > label input, .settings-fields > label select { margin-top: 2px; }
@@ -2533,34 +2541,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </button>
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-              <label title="Reasoning effort (for reasoning-capable models)"><span aria-hidden="true">◉</span><span>Reasoning</span><select
-                aria-label="Reasoning"
-                value={reasoningEffort}
-                onChange={(e) => setReasoningEffort(e.target.value as "auto" | "low" | "medium" | "high" | "xhigh")}
-                style={{ background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
-              >
-                <option value="auto">Reasoning: Auto</option>
-                <option value="low">Reasoning: Low</option>
-                <option value="medium">Reasoning: Medium</option>
-                <option value="high">Reasoning: High</option>
-                <option value="xhigh">Reasoning: XHigh</option>
-              </select></label>
-              <label title="Model used for this run"><span aria-hidden="true">▱</span><span>Model</span><select
-                aria-label="Model"
-                value={workspaceModel}
-                onChange={(e) => setWorkspaceModel(e.target.value)}
-                style={{ maxWidth: "100%", background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
-              >
-                <option value="">
-                  Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
-                </option>
-                <option value="auto">Auto (by role)</option>
-                {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select></label>
+              <details className="run-option-menu" title="Reasoning effort">
+                <summary aria-label="Reasoning" className="run-option-trigger"><span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)}</strong><span aria-hidden="true">⌄</span></summary>
+                <div className="run-option-popover">
+                  {(["auto", "low", "medium", "high", "xhigh"] as const).map((value) => (
+                    <button key={value} type="button" className={reasoningEffort === value ? "is-selected" : ""} onClick={(event) => { setReasoningEffort(value); event.currentTarget.closest("details")?.removeAttribute("open"); }}><span aria-hidden="true">◉</span><span>{value === "auto" ? "Auto" : value[0].toUpperCase() + value.slice(1)}</span>{reasoningEffort === value && <strong aria-label="Selected">✓</strong>}</button>
+                  ))}
+                </div>
+              </details>
+              <details className="run-option-menu" title="Model used for this run">
+                <summary aria-label="Model" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{workspaceModel || activeProject?.coding_model || settings?.coding_model || "Auto"}</strong><span aria-hidden="true">⌄</span></summary>
+                <div className="run-option-popover">
+                  {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})` }, { value: "auto", label: "Auto (by role)" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => ({ value: m, label: m }))].map((option) => (
+                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={(event) => { setWorkspaceModel(option.value); event.currentTarget.closest("details")?.removeAttribute("open"); }}><span aria-hidden="true">▱</span><span>{option.label}</span>{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
+                  ))}
+                </div>
+              </details>
               <details className="run-details-control" onKeyDown={closeDisclosureOnEscape}>
                 <summary>Run details</summary>
                 <div className="run-details-panel">
