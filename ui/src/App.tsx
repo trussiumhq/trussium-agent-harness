@@ -1,4 +1,3 @@
-import { RunStepRows } from "./RunSteps";
 import { TaskProgress } from "./TaskProgress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -6,12 +5,7 @@ import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 import { decodeProviderTelemetry, type ProviderTelemetry } from "./ProviderTelemetry";
-import {
-  decodeRunStepHistory,
-  snapshotForAssistantMessage,
-  updateRunStepHistory,
-  type RunStepSnapshot,
-} from "./RunStepSnapshot";
+import { decodeRunStepHistory, updateRunStepHistory, type RunStepSnapshot } from "./RunStepSnapshot";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const savedRuntimeUrl = typeof window !== "undefined" ? window.localStorage.getItem("trussium_runtime_url") : null;
@@ -2228,10 +2222,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               {sessionMessages.map((m, messageIndex) => {
                 const isUser = m.role === "user";
-                const liveSteps = snapshotForAssistantMessage(visibleLiveSteps, m);
-                const cachedSteps = visibleCachedSteps?.find((snapshot) => snapshotForAssistantMessage(snapshot, m));
-                const runSteps = liveSteps?.events ?? cachedSteps?.events ?? [];
-                const updatesInterrupted = liveSteps?.updatesInterrupted || cachedSteps?.updatesInterrupted;
                 const nextMessage = sessionMessages[messageIndex + 1];
                 const cachedProgress = isUser && nextMessage?.run_id && visibleCachedSteps
                   ? visibleCachedSteps.find((snapshot) => snapshot.runId === nextMessage.run_id)
@@ -2244,34 +2234,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <Fragment key={m.id}>
                     <div
                       style={{
-                      alignSelf: isUser ? "flex-end" : "flex-start",
-                      maxWidth: isUser ? "75%" : "85%",
-                      padding: "10px 14px",
-                      borderRadius: 16,
-                      background: isUser
-                        ? (isLight ? "#dbeafe" : "rgba(37, 99, 235, 0.22)")
-                        : (isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)"),
-                      border: isUser
-                        ? (isLight ? "1px solid #bfdbfe" : "1px solid rgba(59, 130, 246, 0.35)")
-                        : (isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)"),
-                      color: isLight ? "#0f172a" : "#e4e4e7",
-                      fontSize: 14,
-                      lineHeight: 1.55,
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                    }}
-                  >
-                    {(runSteps.length > 0 || updatesInterrupted) && (
-                      <details style={{ marginBottom: 8, fontSize: 12, opacity: 0.85 }}>
-                        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                          Steps ({runSteps.length})
-                        </summary>
-                        {!liveSteps && <p>Steps observed in this browser only.</p>}
-                        {updatesInterrupted && <p role="note">Step updates were interrupted. Some steps may be missing.</p>}
-                        {!liveSteps && cachedSteps?.truncated && <p>Earlier steps were not retained in this browser.</p>}
-                        <RunStepRows events={runSteps} isLight={isLight} />
-                      </details>
-                    )}
+                        alignSelf: isUser ? "flex-end" : "flex-start",
+                        maxWidth: isUser ? "75%" : "85%",
+                        padding: "4px 0",
+                        color: isLight ? "#0f172a" : "#e4e4e7",
+                        fontSize: 14,
+                        lineHeight: 1.55,
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                      }}
+                    >
                       {m.content}
                     </div>
                     {showProgressAfterMessage && (
