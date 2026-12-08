@@ -16,12 +16,16 @@ Updated: 2026-12-08
 - Hosted MCP and runtime respond HTTP 403 without IAM credentials.
 - Production Firebase bundle uses `authDomain: trussiumhq.com`.
 
-## Deployment evidence
+## Cloud Run deployment verification
 
+- `trussium-cloud-api`: ready revision `trussium-cloud-api-00022-tx4`.
+- `trussium-mcp-sandbox`: ready revision `trussium-mcp-sandbox-00001-xgc`.
+- `trussium-runtime`: ready revision `trussium-runtime-00007-454`.
+- MCP and runtime IAM policies grant `roles/run.invoker` only to `637338867233-compute@developer.gserviceaccount.com`; no public invoker binding is present.
 - Cloud API deployment workflow on `main` completed successfully.
 - Cloud UI/Firebase workflow on `main` completed successfully.
 - Harness UI changes are merged to `main` through PR #163 and PR #165.
 
-## Remaining external check
+## Current status
 
-Direct Cloud Run revision inspection requires a refreshed local gcloud credential. The current account reaches Google reauthentication but requires the account password interactively; no password or credential was entered by the agent. This does not change the successful CI, HTTP, or auth-protection evidence above.
+All planned validation gates are complete.
