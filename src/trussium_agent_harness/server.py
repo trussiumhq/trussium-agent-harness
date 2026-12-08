@@ -69,6 +69,11 @@ class RunStartRequest(BaseModel):
     max_cost_usd: float | None = Field(default=None, gt=0.0)
 
 
+# Safe defaults for a shared free-tier harness. Cloud-side quotas remain authoritative.
+FREE_TIER_MAX_STEPS = 12
+FREE_TIER_MAX_OUTPUT_TOKENS = 4096
+
+
 class CloudAuthLoginRequest(BaseModel):
     token: str = Field(min_length=1)
     email: str | None = None
@@ -662,7 +667,8 @@ def create_app(
             reasoning_effort=payload.reasoning_effort,
             available_models=tuple(discovered),
             approval_mode=settings.approval_mode,
-            max_steps=payload.max_steps,
+            max_steps=min(payload.max_steps, FREE_TIER_MAX_STEPS),
+            max_tokens=min(payload.max_tokens or FREE_TIER_MAX_OUTPUT_TOKENS, FREE_TIER_MAX_OUTPUT_TOKENS),
             model_context_limits=(
                 tuple(reported_limits.items()) if trussium_url == settings.trussium_url else ()
             ),
