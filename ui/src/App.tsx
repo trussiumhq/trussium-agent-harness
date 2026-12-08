@@ -1,6 +1,6 @@
 import { RunStepRows } from "./RunSteps";
 import { TaskProgress } from "./TaskProgress";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
@@ -2215,18 +2215,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           </div>
 
-          {runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive) && (
-            <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              <TaskProgress
-                events={events}
-                elapsedMs={runTiming.elapsedMs}
-                isActive={visibleRunActive}
-                isLight={isLight}
-                updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
-              />
-            </div>
-          )}
-
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
               {sessionMessages.map((m) => {
@@ -2235,10 +2223,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 const cachedSteps = visibleCachedSteps?.find((snapshot) => snapshotForAssistantMessage(snapshot, m));
                 const runSteps = liveSteps?.events ?? cachedSteps?.events ?? [];
                 const updatesInterrupted = liveSteps?.updatesInterrupted || cachedSteps?.updatesInterrupted;
+                const showProgressAfterMessage = isUser && runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive);
                 return (
-                  <div
-                    key={m.id}
-                    style={{
+                  <Fragment key={m.id}>
+                    <div
+                      style={{
                       alignSelf: isUser ? "flex-end" : "flex-start",
                       maxWidth: isUser ? "75%" : "85%",
                       padding: "10px 14px",
@@ -2267,8 +2256,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         <RunStepRows events={runSteps} isLight={isLight} />
                       </details>
                     )}
-                    {m.content}
-                  </div>
+                      {m.content}
+                    </div>
+                    {showProgressAfterMessage && (
+                      <TaskProgress
+                        events={events}
+                        elapsedMs={runTiming.elapsedMs}
+                        isActive={visibleRunActive}
+                        isLight={isLight}
+                        updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
+                      />
+                    )}
+                  </Fragment>
                 );
               })}
             </div>
