@@ -841,7 +841,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
-          reasoning_effort: reasoningEffort,
+          reasoning_effort: reasoningSupported ? reasoningEffort : "auto",
         }),
       });
       if (!mounted.current) return;
@@ -1223,6 +1223,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     ? "Sending stop request…" : currentStop?.phase === "acknowledged" ? "Stopping…" : null;
   const activeProject = projects.find((p) => p.id === activeProjectId);
   const selectedModel = workspaceModel || activeProject?.coding_model || settings?.coding_model || "auto";
+  const reasoningSupported = /^(gpt-6|gpt-5|o3|o4|gemini-4-neon|gemini-4-carbon|gemini-3\.5-(flash-lite|pro)|claude-sonnet-5|claude-opus-4)/i.test(selectedModel);
+  useEffect(() => {
+    if (!reasoningSupported && reasoningEffort !== "auto") setReasoningEffort("auto");
+  }, [reasoningSupported, reasoningEffort]);
   const visibleRunContext = isRunActive && runContext?.scope === composerScope ? runContext : null;
   const displayedModel = visibleRunContext?.model ?? selectedModel;
   const contextLimit = visibleRunContext?.contextLimit ?? modelContextLimits.get(displayedModel);
@@ -1384,6 +1388,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 12px; }
         .run-option-popover button:hover, .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
         .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
+        .run-option-popover button:disabled { opacity: .45; cursor: not-allowed; }
+        .run-option-disabled-note { padding: 5px 9px 7px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
         .settings-fields > label { padding: 12px; border: 1px solid ${isLight ? "#dbe4f0" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; }
         .settings-fields > label input, .settings-fields > label select { margin-top: 2px; }
@@ -2545,7 +2551,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
               <details className="run-option-menu run-option-menu--grouped" title="Model and reasoning settings">
-                <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{workspaceModel || activeProject?.coding_model || settings?.coding_model || "Auto"}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)}</strong><span aria-hidden="true">⌄</span></summary>
+                <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">
                   <div className="run-option-section-title">Model</div>
                   {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})` }, { value: "auto", label: "Auto (by role)" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => ({ value: m, label: m }))].map((option) => (
@@ -2553,8 +2559,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   ))}
                   <div className="run-option-separator" />
                   <div className="run-option-section-title">Reasoning</div>
+                  {!reasoningSupported && <div className="run-option-disabled-note">Not supported by {selectedModel}</div>}
                   {(["auto", "low", "medium", "high", "xhigh"] as const).map((value) => (
-                    <button key={value} type="button" className={reasoningEffort === value ? "is-selected" : ""} onClick={(event) => { setReasoningEffort(value); }}><span aria-hidden="true">◉</span><span>{value === "auto" ? "Auto" : value[0].toUpperCase() + value.slice(1)}</span>{reasoningEffort === value && <strong aria-label="Selected">✓</strong>}</button>
+                    <button key={value} type="button" disabled={!reasoningSupported} className={reasoningEffort === value ? "is-selected" : ""} onClick={() => { setReasoningEffort(value); }}><span aria-hidden="true">◉</span><span>{value === "auto" ? "Auto" : value[0].toUpperCase() + value.slice(1)}</span>{reasoningEffort === value && <strong aria-label="Selected">✓</strong>}</button>
                   ))}
                 </div>
               </details>
