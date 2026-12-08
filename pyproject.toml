@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trussium-agent-harness"
-version = "0.47.0"
+version = "0.47.1"
 description = "Cross-platform Python agent harness for coding and computer use on Trussium."
 readme = "README.md"
 requires-python = ">=3.12"

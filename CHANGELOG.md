@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.47.1 (2026-12-08)
+
+### Bug Fixes
+
+- Focus settings layout without browser panel
+  ([#165](https://github.com/trussiumhq/trussium-agent-harness/pull/165),
+  [`79c401d`](https://github.com/trussiumhq/trussium-agent-harness/commit/79c401ddd9761d74d5a07d7d8f0dc937618af97b))
+
+
 ## v0.47.0 (2026-12-07)
 
 ### Bug Fixes
