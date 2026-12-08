@@ -488,6 +488,8 @@ class AgentHarness:
         # Catalog names do not attest modality or tool support, so the legacy
         # contract cannot safely select another model on a failed or invalid reply.
         payload: dict[str, Any] = {"model": model, "messages": messages}
+        if self._config.max_tokens is not None:
+            payload["max_tokens"] = self._config.max_tokens
         if tools:
             payload["tools"] = tools
         if self._config.reasoning_effort != "auto" and _supports_reasoning(model):
