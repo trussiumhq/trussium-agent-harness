@@ -360,6 +360,20 @@ def create_app(
         except (OSError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
             return False
 
+    def _cloud_workspace(token: str, project_id: str | None) -> str:
+        """Resolve the Cloud API workspace from the signed-in token claims."""
+        try:
+            parts = token.split(".")
+            if len(parts) == 3:
+                padded = parts[1] + ("=" * ((4 - len(parts[1]) % 4) % 4))
+                claims = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                workspaces = claims.get("trussium:workspaces")
+                if isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str):
+                    return workspaces[0]
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        return os.getenv("TRUSSIUM_CLOUD_WORKSPACE", "ws-trussium-cloud").strip() or (project_id or "default")
+
     @app.get("/api/auth/status")
     async def get_auth_status() -> dict[str, Any]:
         """Return Trussium Cloud sign-in status without exposing the raw token."""
@@ -742,7 +756,7 @@ def create_app(
         token = _stored_cloud_token()
         if not token:
             raise HTTPException(status_code=401, detail="cloud_auth_required")
-        workspace = payload.project_id or "default"
+        workspace = _cloud_workspace(token, payload.project_id)
         url = f"{settings.trussium_url.rstrip('/')}/v1/workspaces/{quote(workspace, safe='')}/media/image"
         body = {k: v for k, v in payload.model_dump().items() if k not in {"project_id"} and v is not None}
         async with httpx.AsyncClient(timeout=95.0) as client:

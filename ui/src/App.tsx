@@ -887,7 +887,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const image = payload.image;
       const data = image?.image_data || image?.data;
       const mediaType = image?.image_media_type || image?.media_type || "image/png";
-      if (!response.ok || !data) throw new Error(payload.detail || "Image provider returned no image");
+      if (!response.ok || !data) {
+        if (payload.detail === "cloud_auth_required") {
+          throw new Error("Your Trussium Cloud session expired. Open Settings → Account and sign in again.");
+        }
+        if (response.status === 429 || String(payload.detail || "").includes("image_provider_failed") && String(payload.detail || "").includes("429")) {
+          throw new Error("Gemini image generation is temporarily unavailable because the provider quota is exhausted or not enabled for this key.");
+        }
+        throw new Error(payload.detail || "Image provider returned no image");
+      }
       setGeneratedImage({ src: data.startsWith("data:") ? data : `data:${mediaType};base64,${data}`, mediaType });
     } catch (error) { setImageGenerationError(error instanceof Error ? error.message : "Image generation failed"); }
     finally { setImageGenerationActive(false); }
