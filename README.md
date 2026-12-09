@@ -75,6 +75,14 @@ versions to the release tag and build/attach a universal `.dmg` (Intel `x86_64` 
 `.AppImage`, `.deb`, and `SHA256SUMS-*.txt` files (with dot-normalized GitHub Release filenames) to GitHub Releases via
 [release-desktop.yml](.github/workflows/release-desktop.yml).
 
+Stable links that always resolve to the newest published desktop release are:
+
+* macOS: `https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-macos-universal.dmg`
+* Windows installer: `https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-windows-x64.msi`
+* Windows portable: `https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-windows-x64.exe`
+* Linux AppImage: `https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-linux-x64.AppImage`
+* Linux Debian package: `https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-linux-x64.deb`
+
 #### Optional Signing & Installer Verification
 
 * **macOS Notarization Secrets** (optional): `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`.

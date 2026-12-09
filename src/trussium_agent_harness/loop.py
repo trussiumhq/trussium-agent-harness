@@ -122,13 +122,33 @@ def _request_not_dispatched(error: Exception) -> bool:
     cause = error.__cause__ if type(error) is RuntimeError else error
     # The connection is not established or allocated yet. A read/write timeout,
     # generic connection error, HTTP status, and arbitrary codes are not equivalent.
-    return isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout))
+    if isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout)):
+        return True
+    # Gemini and other upstream providers can briefly return gateway/service
+    # failures after a tool call. Retry once before surfacing a run error.
+    return isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (502, 503, 504)
 
 
 def _request_unauthorized(error: Exception) -> bool:
     """Identify an expired or invalid bearer token without exposing response data."""
     cause = error.__cause__ if type(error) is RuntimeError else error
     return isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (401, 403)
+
+
+def _request_quota_exhausted(error: Exception) -> bool:
+    """Identify provider rate/quota responses without exposing provider payloads."""
+    cause = error.__cause__ if type(error) is RuntimeError else error
+    if not isinstance(cause, httpx.HTTPStatusError):
+        return False
+    if cause.response.status_code == 429:
+        return True
+    return any(term in cause.response.text.lower() for term in ("quota", "rate limit", "resource exhausted"))
+
+
+def _request_provider_unavailable(error: Exception) -> bool:
+    """Identify an upstream provider outage without exposing remote payloads."""
+    cause = error.__cause__ if type(error) is RuntimeError else error
+    return isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (502, 503, 504)
 
 
 class ModelCompletionError(RuntimeError):
@@ -139,7 +159,9 @@ class ModelCompletionError(RuntimeError):
         messages = {
             "not_dispatched": "The Harness could not send the model request.",
             "unauthorized": "Cloud authentication expired or was rejected. Sign in again in Settings → Account.",
-            "unconfirmed": "The model request could not be confirmed. Usage is unknown.",
+            "quota": "Provider quota reached. Wait for the provider limit to reset or choose another configured model.",
+            "provider_unavailable": "The model provider is temporarily unavailable. Retry this run or choose another configured model.",
+            "unconfirmed": "The model request failed before a confirmed response. Check the selected model, provider credentials, and runtime connection.",
             "invalid_response": "The model returned an unusable response.",
         }
         super().__init__(messages[code])
@@ -228,6 +250,8 @@ def _supports_reasoning(model: str) -> bool:
             "o4",
             "gemini-4-neon",
             "gemini-4-carbon",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
             "gemini-3.5-pro",
             "claude-sonnet-5",
             "claude-opus-4",
@@ -487,12 +511,20 @@ class AgentHarness:
         # Catalog names do not attest modality or tool support, so the legacy
         # contract cannot safely select another model on a failed or invalid reply.
         payload: dict[str, Any] = {"model": model, "messages": messages}
+        if self._config.max_tokens is not None:
+            # Trussium's provider-neutral contract names this field
+            # max_output_tokens; sending OpenAI's legacy max_tokens causes a
+            # 422 before the provider is reached.
+            payload["max_output_tokens"] = self._config.max_tokens
         if tools:
             payload["tools"] = tools
         if self._config.reasoning_effort != "auto" and _supports_reasoning(model):
             payload["reasoning_effort"] = self._config.reasoning_effort
 
-        for attempt in range(2 if correcting_format else 1, 3):
+        # Normal calls retain the existing two-attempt contract. Upstream
+        # 502/503/504 responses get a third attempt because provider capacity
+        # outages commonly clear within the longer exponential backoff.
+        for attempt in range(2 if correcting_format else 1, 4):
             if self._is_cancelled is not None and self._is_cancelled():
                 raise _CancelledBeforeModelCall
             if correcting_format:
@@ -513,19 +545,28 @@ class AgentHarness:
             except Exception as error:
                 not_dispatched = _request_not_dispatched(error)
                 unauthorized = _request_unauthorized(error)
+                quota = _request_quota_exhausted(error)
+                unavailable = _request_provider_unavailable(error)
                 self._emit(
                     {
                         **observation,
                         "outcome": "failed",
                         "usage_status": "unauthorized"
                         if unauthorized
-                        else ("not_dispatched" if not_dispatched else "unknown"),
+                        else ("quota_exhausted" if quota else ("provider_unavailable" if unavailable else ("not_dispatched" if not_dispatched else "unknown"))),
                         "input_tokens": None,
                         "output_tokens": None,
                     }
                 )
                 if unauthorized:
                     raise ModelCompletionError("unauthorized") from error
+                if quota:
+                    raise ModelCompletionError("quota") from error
+                if unavailable:
+                    if attempt < 3:
+                        self._wait_for_model_retry(attempt - 1)
+                        continue
+                    raise ModelCompletionError("provider_unavailable") from error
                 if not not_dispatched or attempt == 2:
                     raise ModelCompletionError(
                         "not_dispatched" if not_dispatched else "unconfirmed"
@@ -666,10 +707,14 @@ class AgentHarness:
         *,
         system_prompt: str | None = None,
         history: Sequence[Mapping[str, Any]] | None = None,
+        attachments: Sequence[Mapping[str, Any]] | None = None,
     ) -> AgentRunResult:
+        # Keep short conversational prompts on the provider's plain chat path.
+        # Project memory may add a system prompt, but it must not turn a simple
+        # greeting into an agent/tool invocation (local models such as Ollama
+        # qwen3-vl reject that expanded payload).
         chat_only = (
-            system_prompt is None
-            and self._forced_role is None
+            self._forced_role is None
             and self._allowed_tools is None
             and _is_chat_only_goal(goal)
         )
@@ -705,7 +750,32 @@ class AgentHarness:
                 content = str(entry.get("content", ""))
                 if role in {"user", "assistant"} and content:
                     messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": goal})
+        attachment_items = list(attachments or ())
+        if not attachment_items:
+            messages.append({"role": "user", "content": goal})
+        else:
+            content_parts: list[dict[str, Any]] = [{"type": "text", "text": goal}]
+            has_binary_attachment = False
+            for item in attachment_items:
+                name = str(item.get("name") or "attachment")
+                if item.get("kind") == "text":
+                    content_parts[0]["text"] += f"\n\n[Attached text file: {name}]\n{str(item.get('text') or '')[:200_000]}\n[/Attached text file]"
+                else:
+                    has_binary_attachment = True
+                    media_type = str(item.get("media_type") or "application/octet-stream")
+                    data = str(item.get("data") or "")
+                    if media_type == "application/pdf":
+                        content_parts.append({"type": "file", "file": {"filename": name, "file_data": f"data:{media_type};base64,{data}"}})
+                    else:
+                        content_parts.append({"type": "image", "data": data, "media_type": media_type})
+                    content_parts[0]["text"] += f"\n\n[Attached file: {name}]"
+            # Some provider adapters only preserve plain string content for
+            # text-only requests. Keep text attachments in the prompt itself;
+            # retain structured parts when a binary image/PDF is present.
+            messages.append({
+                "role": "user",
+                "content": content_parts if has_binary_attachment else content_parts[0]["text"],
+            })
 
         has_vision_context = self._forced_role == "vision"
         format_correction_used = False

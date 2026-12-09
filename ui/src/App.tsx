@@ -34,6 +34,9 @@ interface Settings {
   gemini_api_key?: string;
   openai_api_key?: string;
   anthropic_api_key?: string;
+  hf_token?: string;
+  cf_account_id?: string;
+  cf_api_token?: string;
   desktop_backend: string;
   screenshot_max_dim: number;
   approval_mode: string;
@@ -297,6 +300,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [tab, setTab] = useState<Tab>("workspace");
   const [activeGoal, setActiveGoal] = useState<{ text: string; status: "paused" | "running"; elapsedMs: number } | null>(null);
   const [goalExpanded, setGoalExpanded] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
   useEffect(() => {
     if (!activeGoal || activeGoal.status !== "running") return;
@@ -363,7 +368,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
-  const [generatedImage, setGeneratedImage] = useState<{ src: string; mediaType: string } | null>(null);
+  const [generatedImage, setGeneratedImage] = useState<{ src: string; mediaType: string; prompt?: string; model?: string } | null>(null);
   const [imageGenerationActive, setImageGenerationActive] = useState(false);
   const [imageGenerationError, setImageGenerationError] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
@@ -601,7 +606,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
-  const [modelCapabilities, setModelCapabilities] = useState<Record<string, { image_generation?: boolean }>>({});
+  const [modelCapabilities, setModelCapabilities] = useState<Record<string, { chat?: boolean; code?: boolean; vision?: boolean; image_generation?: boolean; audio_stt?: boolean; provider?: string }>>({});
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -662,7 +667,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
     if (modRes.ok) {
-      const modData = (await modRes.json()) as { models?: string[]; model_capabilities?: Record<string, { image_generation?: boolean }>; model_context_limits?: Record<string, unknown> };
+      const modData = (await modRes.json()) as { models?: string[]; model_capabilities?: Record<string, { chat?: boolean; code?: boolean; vision?: boolean; image_generation?: boolean; audio_stt?: boolean; provider?: string }>; model_context_limits?: Record<string, unknown> };
       setAvailableModels(modData.models ?? []);
       setModelCapabilities(modData.model_capabilities ?? {});
       const limits = new Map<string, number>();
@@ -850,6 +855,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     });
     if (res.ok) {
       setSettings((await res.json()) as Settings);
+      const [limitsRes, modRes] = await Promise.all([
+        fetch(`${API_BASE}/api/usage/limits?model=${encodeURIComponent(selectedModel)}`).catch(() => null),
+        fetch(`${API_BASE}/api/models`).catch(() => null),
+      ]);
+      if (limitsRes?.ok) setUsageLimits((await limitsRes.json()) as UsageLimits);
+      if (modRes?.ok) {
+        const modData = (await modRes.json()) as { models?: string[]; model_capabilities?: Record<string, { chat?: boolean; code?: boolean; vision?: boolean; image_generation?: boolean; audio_stt?: boolean; provider?: string }> };
+        setAvailableModels(modData.models ?? []);
+        setModelCapabilities(modData.model_capabilities ?? {});
+      }
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 1800);
     }
@@ -877,13 +892,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (next.length) setAttachments((current) => [...current, ...next]);
   }
 
-  async function generateHostedImage() {
-    const prompt = goal.trim();
+  async function generateHostedImage(promptOverride?: string) {
+    const prompt = (promptOverride ?? goal).trim();
     if (!prompt || !usageLimits?.image_generation_supported || imageGenerationActive) return;
     setImageGenerationActive(true); setImageGenerationError(null); setGeneratedImage(null);
     try {
-      const response = await fetch(`${API_BASE}/api/image/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, project_id: activeProjectId || null, model: selectedModel || null }) });
-      const payload = await response.json() as { image?: { image_data?: string; image_media_type?: string; data?: string; media_type?: string }; detail?: string };
+      const response = await fetch(`${API_BASE}/api/image/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, project_id: activeProjectId || null, session_id: activeSessionId || null, model: selectedModel || null }) });
+      const payload = await response.json() as { session_id?: string; model?: string; image?: { image_data?: string; image_media_type?: string; data?: string; media_type?: string }; detail?: string };
       const image = payload.image;
       const data = image?.image_data || image?.data;
       const mediaType = image?.image_media_type || image?.media_type || "image/png";
@@ -891,12 +906,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         if (payload.detail === "cloud_auth_required") {
           throw new Error("Your Trussium Cloud session expired. Open Settings → Account and sign in again.");
         }
+        if (response.status === 402 || String(payload.detail || "").includes("Purchase pre-paid credits")) {
+          throw new Error("Hugging Face Inference credits are exhausted or not enabled on this token. Add Inference credits or subscribe to Hugging Face PRO.");
+        }
         if (response.status === 429 || String(payload.detail || "").includes("image_provider_failed") && String(payload.detail || "").includes("429")) {
           throw new Error("Gemini image generation is temporarily unavailable because the provider quota is exhausted or not enabled for this key.");
         }
         throw new Error(payload.detail || "Image provider returned no image");
       }
-      setGeneratedImage({ src: data.startsWith("data:") ? data : `data:${mediaType};base64,${data}`, mediaType });
+      setGeneratedImage({ src: data.startsWith("data:") ? data : `data:${mediaType};base64,${data}`, mediaType, prompt, model: payload.model || selectedModel || undefined });
+      const targetSessionId = payload.session_id || activeSessionId;
+      if (targetSessionId) {
+        if (!activeSessionId) setActiveSessionId(targetSessionId);
+        const msgRes = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(targetSessionId)}/messages`);
+        if (msgRes.ok) {
+          const msgs: unknown = await msgRes.json();
+          if (Array.isArray(msgs)) {
+            setSessionTranscript({ sessionId: targetSessionId, messages: msgs.filter((m) => m?.session_id === targetSessionId) });
+          }
+        }
+      }
     } catch (error) { setImageGenerationError(error instanceof Error ? error.message : "Image generation failed"); }
     finally { setImageGenerationActive(false); }
   }
@@ -920,7 +949,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setSubmissionMessage(null);
 
     const submittedGoal = draft.trim();
+    const selectedCaps = selectedModel ? modelCapabilities[selectedModel] : undefined;
+    if (selectedCaps?.image_generation && !selectedCaps?.chat && usageLimits?.image_generation_supported) {
+      updateGoal("");
+      submissionPhase.current = "idle";
+      setIsSubmitting(false);
+      await generateHostedImage(submittedGoal);
+      return;
+    }
     const submittedAttachments = [...attachments];
+    const rawGenData = generatedImage?.src.includes(",") ? generatedImage.src.split(",", 2)[1] : (generatedImage?.src || "");
+    if (generatedImage && rawGenData && !submittedAttachments.some((a) => a.data === rawGenData)) {
+      submittedAttachments.push({
+        name: `generated-image.${generatedImage.mediaType.split("/")[1] || "jpg"}`,
+        media_type: generatedImage.mediaType,
+        data: rawGenData,
+      });
+    }
+    const contextualGoal = generatedImage?.prompt
+      ? `[Context: A generated image (${generatedImage.model || "image model"}) from prompt "${generatedImage.prompt}" is attached.]\n${submittedGoal}`
+      : submittedGoal;
     if (submittedGoal.toLowerCase().startsWith("/goal")) {
       const goalText = submittedGoal.slice(5).trim();
       if (goalText) {
@@ -935,7 +983,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          goal: submittedGoal,
+          goal: contextualGoal,
           project_id: activeProjectId || null,
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
@@ -2229,8 +2277,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Project name<input autoFocus placeholder="e.g. Cloud API" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 14 }} /></label>
                 <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Folder path<div style={{ display: "flex", gap: 6 }}><input placeholder="/workspace/project" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 13 }} /><button type="button" onClick={() => { const p = newPath.trim(); if (p) { setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p])); setNewPath(""); } }} style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}>+ Add</button></div></label>
                 <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 13 }}><option value="local">Local Host</option><option value="cloud">Trussium Cloud</option><option value="kubernetes">Kubernetes</option></select>
-                <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Coding: Inherit Settings</option><option value="auto">Coding: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
-                <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Vision: Inherit Settings</option><option value="auto">Vision: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
+                <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Coding: Inherit Settings</option><option value="auto">Coding: auto</option>{availableModels.map((m) => { const c = modelCapabilities[m]; const tag = c?.image_generation && !c?.chat ? "Image" : c?.audio_stt && !c?.chat ? "Audio" : /video|veo|sora|runway/i.test(m) ? "Video" : c?.image_generation ? "Text · Image" : "Text"; return <option key={m} value={m}>{m} ({tag})</option>; })}</select>
+                <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Vision: Inherit Settings</option><option value="auto">Vision: auto</option>{availableModels.map((m) => { const c = modelCapabilities[m]; const tag = c?.image_generation && !c?.chat ? "Image" : c?.audio_stt && !c?.chat ? "Audio" : /video|veo|sora|runway/i.test(m) ? "Video" : c?.image_generation ? "Text · Image" : "Text"; return <option key={m} value={m}>{m} ({tag})</option>; })}</select>
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewProjectOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newName.trim()} onClick={async () => { await createProject(); setNewProjectOpen(false); }} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newName.trim() ? "pointer" : "default", opacity: newName.trim() ? 1 : .5, fontWeight: 700 }}>Create project</button></div>
             </section>
@@ -2306,6 +2354,27 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     ? `Runtime total: ${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}`
                     : "Runtime usage unavailable"}
                 </button>
+                {authStatus.auth_error === "expired" && (
+                  <button
+                    type="button"
+                    role="alert"
+                    onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }}
+                    style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 999, border: "1px solid #f59e0b", background: isLight ? "#fffbeb" : "#422006", color: isLight ? "#92400e" : "#fcd34d", cursor: "pointer" }}
+                    title="Your Trussium Cloud session expired. Click to sign in again."
+                  >
+                    Session expired · Sign in again
+                  </button>
+                )}
+                {authStatus.signed_in && (
+                  <button
+                    type="button"
+                    onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }}
+                    style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 999, border: "1px solid #86efac", background: isLight ? "#f0fdf4" : "#052e16", color: isLight ? "#166534" : "#86efac", cursor: "pointer" }}
+                    title="Signed in to Trussium Cloud. Open account settings."
+                  >
+                    Signed in · {authStatus.email || "Cloud account"} · {authStatus.plan || "free"}
+                  </button>
+                )}
                 {showTelemetryPopover && (
                   <div style={{ position: "absolute", top: "120%", left: 0, zIndex: 30, minWidth: 220, padding: 10, borderRadius: 10, background: isLight ? "#ffffff" : "#18181b", border: "1px solid #334155", boxShadow: "0 8px 24px rgba(0,0,0,0.35)", fontSize: 11, color: isLight ? "#0f172a" : "#e2e8f0" }}>
                     <div style={{ fontWeight: 700, marginBottom: 6 }}>Runtime totals</div>
@@ -2751,15 +2820,23 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               >
                 ⌖
               </button>
-              {usageLimits?.image_generation_supported && <button type="button" title="Generate hosted image from the prompt" aria-label="Generate image" onClick={() => void generateHostedImage()} disabled={!goal.trim() || imageGenerationActive} style={{ minHeight: 28, padding: "4px 9px", borderRadius: 999, border: "1px solid #60a5fa", background: imageGenerationActive ? "#1e3a8a" : "#172a46", color: "#dbeafe", cursor: !goal.trim() || imageGenerationActive ? "default" : "pointer", fontSize: 11, fontWeight: 700 }}>{imageGenerationActive ? "Generating…" : "Generate image"}</button>}
+
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
               <details className="run-option-menu run-option-menu--grouped" title="Model and reasoning settings">
                 <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">
                   <div className="run-option-section-title">Model</div>
-                  {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})` }, { value: "auto", label: "Auto (by role)" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => ({ value: m, label: m }))].map((option) => (
-                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={(event) => { setWorkspaceModel(option.value); }}><span aria-hidden="true">▱</span><span>{option.label}</span>{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
+                  {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})`, tag: "", icon: "▱" }, { value: "auto", label: "Auto (by role)", tag: "", icon: "▱" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => {
+                    const c = modelCapabilities[m];
+                    const isImgOnly = Boolean(c?.image_generation && !c?.chat);
+                    const isAudioOnly = Boolean(c?.audio_stt && !c?.chat);
+                    const isVideo = /video|veo|sora|runway/i.test(m);
+                    const tag = isImgOnly ? "Image" : isAudioOnly ? "Audio" : isVideo ? "Video" : c?.image_generation ? "Text · Image" : c?.vision ? "Text · Vision" : "Text";
+                    const icon = isImgOnly ? "🖼" : isAudioOnly ? "🎙" : isVideo ? "🎬" : "▱";
+                    return { value: m, label: m, tag, icon };
+                  })].map((option) => (
+                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={() => { setWorkspaceModel(option.value); }}><span aria-hidden="true">{option.icon}</span><span style={{ flex: 1, textAlign: "left" }}>{option.label}</span>{option.tag && <span style={{ fontSize: 10, opacity: 0.75, padding: "1px 6px", borderRadius: 999, border: "1px solid currentColor" }}>{option.tag}</span>}{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
                   ))}
                   <div className="run-option-separator" />
                   <div className="run-option-section-title">Reasoning</div>
@@ -2802,6 +2879,55 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   ■
                 </button>
               ) : (
+                <>
+                <button
+                  type="button"
+                  aria-label="Voice input"
+                  onClick={async () => {
+                    if (isListening && mediaRecorderRef.current) {
+                      mediaRecorderRef.current.stop();
+                      setIsListening(false);
+                      return;
+                    }
+                    try {
+                      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                      const recorder = new MediaRecorder(stream);
+                      const chunks: BlobPart[] = [];
+                      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+                      recorder.onstop = async () => {
+                        stream.getTracks().forEach((t) => t.stop());
+                        const form = new FormData();
+                        form.append("file", new Blob(chunks, { type: "audio/webm" }), "recording.webm");
+                        try {
+                          const res = await fetch(`${API_BASE}/api/audio/transcribe`, { method: "POST", body: form });
+                          if (res.ok) {
+                            const data = (await res.json()) as { text?: string };
+                            if (data.text) updateGoal((latestGoal.current ? `${latestGoal.current} ` : "") + data.text);
+                          }
+                        } catch {}
+                      };
+                      mediaRecorderRef.current = recorder;
+                      recorder.start();
+                      setIsListening(true);
+                    } catch {}
+                  }}
+                  style={{
+                    background: isListening ? "rgba(59,130,246,0.2)" : "transparent",
+                    color: isListening ? "#60a5fa" : "#cbd5e1",
+                    border: "1px solid #334155",
+                    borderRadius: 8,
+                    padding: "5px 8px",
+                    fontSize: 12,
+                    cursor: "pointer",
+                  }}
+                  title="Voice input (Mic)"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="9" y="2" width="6" height="11" rx="3" />
+                    <path d="M5 10a7 7 0 0 0 14 0" />
+                    <line x1="12" y1="17" x2="12" y2="21" />
+                  </svg>
+                </button>
                 <button
                   type="submit"
                   aria-label={isSubmitting ? "Starting run" : isRunActive ? "Queue message" : "Run Agent"}
@@ -2811,6 +2937,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 >
                   {isSubmitting ? "Starting…" : isRunActive ? "Queue message" : "Run agent"}
                 </button>
+                </>
               )}
             </div>
           </div>
@@ -2893,6 +3020,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <label className="settings-provider-field" style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>CF_ACCOUNT_ID (Cloudflare Workers AI)<input type="text" placeholder="32-char account ID" value={settings.cf_account_id || ""} onChange={(e) => setSettings({ ...settings, cf_account_id: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>CF_API_TOKEN (Cloudflare Workers AI)<input type="password" placeholder="Cloudflare API token" value={settings.cf_api_token || ""} onChange={(e) => setSettings({ ...settings, cf_api_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>HF_TOKEN (Hugging Face Image Gen)<input type="password" placeholder="hf_..." value={settings.hf_token || ""} onChange={(e) => setSettings({ ...settings, hf_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             </>}
             {settingsSection === "models" && <>
             <label className="settings-model-field" style={{ fontSize: 11 }}>
@@ -3000,7 +3130,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
         )}
           {settingsSection === "providers" && <div className="settings-provider-cards" aria-label="AI providers">
-            {[['Gemini', 'Google Gemini models for coding, chat, and vision.'], ['OpenAI', 'OpenAI GPT models for general and coding tasks.'], ['Anthropic', 'Claude models for analysis and long context.']].map(([name, description]) => <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && <label className="settings-provider-config">{name} API key<input type="password" placeholder={`${name} API key`} value={name === "Gemini" ? (settings?.gemini_api_key || "") : name === "OpenAI" ? (settings?.openai_api_key || "") : (settings?.anthropic_api_key || "")} onChange={(e) => { if (!settings) return; const key = name === "Gemini" ? "gemini_api_key" : name === "OpenAI" ? "openai_api_key" : "anthropic_api_key"; setSettings({ ...settings, [key]: e.target.value }); }} /></label>}</section>)}
+            {[['Gemini', 'Google Gemini models for coding, chat, and vision.'], ['OpenAI', 'OpenAI GPT models for general and coding tasks.'], ['Anthropic', 'Claude models for analysis and long context.'], ['Cloudflare Workers AI', 'Free daily image generation (@cf/black-forest-labs/flux-1-schnell, 10k Neurons/day).'], ['Hugging Face', 'Free serverless image generation via FLUX.1-schnell (HF_TOKEN).']].map(([name, description]) => <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && (name === "Cloudflare Workers AI" ? <><label className="settings-provider-config">CF_ACCOUNT_ID<input type="text" placeholder="32-char account ID" value={settings?.cf_account_id || ""} onChange={(e) => { if (settings) setSettings({ ...settings, cf_account_id: e.target.value }); }} /></label><label className="settings-provider-config">CF_API_TOKEN<input type="password" placeholder="Cloudflare API token" value={settings?.cf_api_token || ""} onChange={(e) => { if (settings) setSettings({ ...settings, cf_api_token: e.target.value }); }} /></label></> : <label className="settings-provider-config">{name === "Hugging Face" ? "HF_TOKEN" : `${name} API key`}<input type="password" placeholder={name === "Hugging Face" ? "hf_..." : `${name} API key`} value={name === "Gemini" ? (settings?.gemini_api_key || "") : name === "OpenAI" ? (settings?.openai_api_key || "") : name === "Anthropic" ? (settings?.anthropic_api_key || "") : (settings?.hf_token || "")} onChange={(e) => { if (!settings) return; const key = name === "Gemini" ? "gemini_api_key" : name === "OpenAI" ? "openai_api_key" : name === "Anthropic" ? "anthropic_api_key" : "hf_token"; setSettings({ ...settings, [key]: e.target.value }); }} /></label>)}</section>)}
           </div>}
           {settingsSection === "runtime" && <div className="settings-runtime-cards" aria-label="Execution targets">
             {[['Local', 'Run the agent harness on this machine.', 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', 'Connected'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}
@@ -3008,7 +3138,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>}
           {settingsSection === "models" && <section className="settings-models-list" aria-label="Enabled models">
             <div className="settings-models-list__header"><div><h4>Enabled models</h4><p>Models available to the harness, in priority order.</p></div><button type="button">＋ Enable model</button></div>
-            {availableModels.filter((model) => model && model !== "auto").slice(0, 6).map((model) => { const isEnabled = enabledModels ? enabledModels.includes(model) : true; const canGenerate = Boolean(modelCapabilities[model]?.image_generation); return <div className={`settings-model-row${isEnabled ? "" : " is-disabled"}`} key={model}><span className="settings-model-grip">⠿</span><strong>{model}</strong><span className="settings-model-provider">Trussium provider</span><span className="settings-model-capability">Chat · Code · Vision{canGenerate ? " · Image generation" : " · Image generation unavailable"}</span><button type="button" onClick={() => { const current = enabledModels || availableModels.filter((candidate) => candidate && candidate !== "auto"); const next = isEnabled ? current.filter((candidate) => candidate !== model) : [...current, model]; setEnabledModels(next); localStorage.setItem("trussium_enabled_models", JSON.stringify(next)); }} className="settings-model-toggle">{isEnabled ? "✓ Enabled" : "Enable"}</button><button type="button" aria-label={`More actions for ${model}`}>•••</button></div>; })}
+            {availableModels.filter((model) => model && model !== "auto").map((model) => { const isEnabled = enabledModels ? enabledModels.includes(model) : true; const caps = modelCapabilities[model] || {}; const canGenerate = Boolean(caps.image_generation); const isStt = Boolean(caps.audio_stt); const isImageOnly = canGenerate && caps.chat === false; const capLabel = isImageOnly ? "Image generation" : isStt ? "Speech-to-Text (STT)" : `Chat · Code · Vision${canGenerate ? " · Image generation" : ""}`; const providerLabel = caps.provider || (model.startsWith("@cf/") ? "Cloudflare Workers AI" : "Trussium provider"); return <div className={`settings-model-row${isEnabled ? "" : " is-disabled"}`} key={model}><span className="settings-model-grip">⠿</span><strong>{model}</strong><span className="settings-model-provider">{providerLabel}</span><span className="settings-model-capability">{capLabel}</span><button type="button" onClick={() => { const current = enabledModels || availableModels.filter((candidate) => candidate && candidate !== "auto"); const next = isEnabled ? current.filter((candidate) => candidate !== model) : [...current, model]; setEnabledModels(next); localStorage.setItem("trussium_enabled_models", JSON.stringify(next)); }} className="settings-model-toggle">{isEnabled ? "✓ Enabled" : "Enable"}</button><button type="button" aria-label={`More actions for ${model}`}>•••</button></div>; })}
           </section>}
           {settingsSection === "general" && <section className="settings-general-cards" aria-label="General workspace settings">
             <div className="settings-general-card"><div><strong>Workspace</strong><span>Active harness workspace</span></div><input value={activeProject?.name || "Default workspace"} readOnly /></div>
@@ -3017,7 +3147,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div className="settings-general-card" aria-label="Desktop downloads"><div><strong>Desktop downloads</strong><span>Always-current installers from the latest published release.</span></div><div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}><a href="https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-macos-universal.dmg" target="_blank" rel="noreferrer">macOS</a><a href="https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-windows-x64.msi" target="_blank" rel="noreferrer">Windows</a><a href="https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-linux-x64.AppImage" target="_blank" rel="noreferrer">Linux</a></div></div>
           </section>}
           {settingsSection === "account" && <section className="settings-account-page" aria-label="Account settings">
-            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div><span className="settings-status-good">● Signed in</span></div>
+            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div>{authStatus.signed_in ? <span className="settings-status-good">● Signed in</span> : <span className="settings-status-warn">● {authStatus.auth_error === "expired" ? "Session expired" : "Signed out"}</span>}</div>
             {!authStatus.signed_in && <section className="settings-account-card" aria-label="Cloud sign-in recovery">
               <h4>Cloud session</h4>
               <p className="settings-muted">Your cloud session needs to be refreshed before hosted runs can start.</p>
@@ -3025,6 +3155,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button type="button" onClick={() => {
                 const callback = `${window.location.origin}/api/auth/callback`;
                 window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(callback)}`, "_blank");
+                let attempts = 0;
+                const timer = window.setInterval(async () => {
+                  attempts += 1;
+                  try {
+                    const res = await fetch(`${API_BASE}/api/auth/status`);
+                    if (res.ok) {
+                      const next = await res.json();
+                      setAuthStatus(next);
+                      if (next?.signed_in || attempts >= 40) window.clearInterval(timer);
+                    }
+                  } catch {
+                    if (attempts >= 40) window.clearInterval(timer);
+                  }
+                }, 1500);
               }}>Sign in with Browser</button>
             </section>}
             <div className="settings-account-grid">

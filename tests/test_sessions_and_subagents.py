@@ -209,6 +209,27 @@ def test_session_rename_and_export(tmp_path: Path) -> None:
     assert len(json_export.json()["messages"]) == 2
 
 
+def test_session_archive_restore_and_delete(tmp_path: Path) -> None:
+    store = HarnessStore(tmp_path / "harness.db")
+    app = create_app(store=store)
+    client = TestClient(app)
+
+    created = client.post("/api/sessions", json={"title": "Lifecycle Session"}).json()
+    session_id = created["id"]
+    archived = client.patch(f"/api/sessions/{session_id}", json={"archived": True})
+    assert archived.status_code == 200
+    assert archived.json()["archived"] is True
+    assert client.get("/api/sessions").json()[0]["archived"] is True
+
+    restored = client.patch(f"/api/sessions/{session_id}", json={"archived": False})
+    assert restored.status_code == 200
+    assert restored.json()["archived"] is False
+
+    deleted = client.delete(f"/api/sessions/{session_id}")
+    assert deleted.status_code == 204
+    assert client.get(f"/api/sessions/{session_id}/messages").status_code == 404
+
+
 def test_subagent_budget_allowed_tools_and_cancellation() -> None:
     seen_tools: list[list[str]] = []
 

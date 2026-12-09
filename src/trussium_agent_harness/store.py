@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+import json
 import sqlite3
 import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -66,6 +67,9 @@ class HarnessSettings(BaseModel):
     gemini_api_key: str = ""
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    hf_token: str = ""
+    cf_account_id: str = ""
+    cf_api_token: str = ""
     desktop_backend: DesktopBackend = "auto"
     screenshot_max_dim: int = Field(default=1024, ge=64, le=8192)
     approval_mode: ApprovalMode = "prompt"
@@ -88,6 +92,7 @@ class SessionRecord(BaseModel):
     title: str
     created_at: str
     updated_at: str
+    archived: bool = False
 
 
 class SessionCreate(BaseModel):
@@ -96,7 +101,8 @@ class SessionCreate(BaseModel):
 
 
 class SessionUpdate(BaseModel):
-    title: str = Field(min_length=1, max_length=160)
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    archived: bool | None = None
 
 
 class SessionMessage(BaseModel):
@@ -105,6 +111,7 @@ class SessionMessage(BaseModel):
     run_id: str | None = None
     role: str
     content: str
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
     created_at: str
 
 
@@ -154,6 +161,9 @@ class HarnessStore:
                     gemini_api_key TEXT NOT NULL DEFAULT '',
                     openai_api_key TEXT NOT NULL DEFAULT '',
                     anthropic_api_key TEXT NOT NULL DEFAULT '',
+                    hf_token TEXT NOT NULL DEFAULT '',
+                    cf_account_id TEXT NOT NULL DEFAULT '',
+                    cf_api_token TEXT NOT NULL DEFAULT '',
                     desktop_backend TEXT NOT NULL,
                     screenshot_max_dim INTEGER NOT NULL,
                     approval_mode TEXT NOT NULL
@@ -173,7 +183,8 @@ class HarnessStore:
                     project_id TEXT,
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    archived INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS session_messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +192,7 @@ class HarnessStore:
                     run_id TEXT,
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
+                    attachments_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS project_memory (
@@ -199,11 +211,17 @@ class HarnessStore:
                 """
             )
             cols = {row[1] for row in self._conn.execute("PRAGMA table_info(settings)").fetchall()}
+            session_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            message_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(session_messages)").fetchall()}
+            if "attachments_json" not in message_cols:
+                self._conn.execute("ALTER TABLE session_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'")
+            if "archived" not in session_cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
             if "fallback_model" not in cols:
                 self._conn.execute(
                     "ALTER TABLE settings ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''"
                 )
-            for col in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
+            for col in ("gemini_api_key", "openai_api_key", "anthropic_api_key", "hf_token", "cf_account_id", "cf_api_token"):
                 if col not in cols:
                     self._conn.execute(
                         f"ALTER TABLE settings ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
@@ -298,7 +316,7 @@ class HarnessStore:
         with self._lock:
             row = self._conn.execute(
                 "SELECT trussium_url, mcp_sandbox_url, mcp_sandbox_token, coding_model, "
-                "vision_model, fallback_model, gemini_api_key, openai_api_key, anthropic_api_key, "
+                "vision_model, fallback_model, gemini_api_key, openai_api_key, anthropic_api_key, hf_token, cf_account_id, cf_api_token, "
                 "desktop_backend, screenshot_max_dim, approval_mode "
                 "FROM settings WHERE id = 1"
             ).fetchone()
@@ -311,7 +329,8 @@ class HarnessStore:
                 UPDATE settings
                 SET trussium_url = ?, mcp_sandbox_url = ?, mcp_sandbox_token = ?,
                     coding_model = ?, vision_model = ?, fallback_model = ?,
-                    gemini_api_key = ?, openai_api_key = ?, anthropic_api_key = ?,
+                    gemini_api_key = ?, openai_api_key = ?, anthropic_api_key = ?, hf_token = ?,
+                    cf_account_id = ?, cf_api_token = ?,
                     desktop_backend = ?, screenshot_max_dim = ?, approval_mode = ?
                 WHERE id = 1
                 """,
@@ -325,6 +344,9 @@ class HarnessStore:
                     settings.gemini_api_key,
                     settings.openai_api_key,
                     settings.anthropic_api_key,
+                    settings.hf_token,
+                    settings.cf_account_id,
+                    settings.cf_api_token,
                     settings.desktop_backend,
                     settings.screenshot_max_dim,
                     settings.approval_mode,
@@ -399,8 +421,8 @@ class HarnessStore:
         )
         with self._lock:
             self._conn.execute(
-                "INSERT INTO sessions (id, project_id, title, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO sessions (id, project_id, title, created_at, updated_at, archived) "
+                "VALUES (?, ?, ?, ?, ?, 0)",
                 (record.id, record.project_id, record.title, record.created_at, record.updated_at),
             )
             self._conn.commit()
@@ -409,7 +431,7 @@ class HarnessStore:
     def list_sessions(self, limit: int = 25) -> list[SessionRecord]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, project_id, title, created_at, updated_at "
+                "SELECT id, project_id, title, created_at, updated_at, archived "
                 "FROM sessions ORDER BY updated_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -418,7 +440,7 @@ class HarnessStore:
     def get_session(self, session_id: str) -> SessionRecord | None:
         with self._lock:
             row = self._conn.execute(
-                "SELECT id, project_id, title, created_at, updated_at FROM sessions WHERE id = ?",
+            "SELECT id, project_id, title, created_at, updated_at, archived FROM sessions WHERE id = ?",
                 (session_id,),
             ).fetchone()
         return SessionRecord.model_validate(dict(row)) if row else None
@@ -445,6 +467,18 @@ class HarnessStore:
                 return None
         return self.get_session(session_id)
 
+    def set_session_archived(self, session_id: str, archived: bool) -> SessionRecord | None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE sessions SET archived = ?, updated_at = ? WHERE id = ?",
+                (1 if archived else 0, now, session_id),
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_session(session_id)
+
     def append_session_message(
         self,
         session_id: str,
@@ -452,13 +486,14 @@ class HarnessStore:
         role: str,
         content: str,
         run_id: str | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> SessionMessage:
         now = datetime.now(UTC).isoformat()
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO session_messages (session_id, run_id, role, content, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (session_id, run_id, role, content, now),
+                "INSERT INTO session_messages (session_id, run_id, role, content, attachments_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (session_id, run_id, role, content, json.dumps(attachments or [], separators=(",", ":")), now),
             )
             self._conn.execute(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?",
@@ -472,6 +507,7 @@ class HarnessStore:
             run_id=run_id,
             role=role,
             content=content,
+            attachments=attachments or [],
             created_at=now,
         )
 
@@ -571,8 +607,17 @@ class HarnessStore:
     def list_session_messages(self, session_id: str, limit: int = 200) -> list[SessionMessage]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, session_id, run_id, role, content, created_at "
+                "SELECT id, session_id, run_id, role, content, attachments_json, created_at "
                 "FROM session_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
                 (session_id, limit),
             ).fetchall()
-        return [SessionMessage.model_validate(dict(r)) for r in reversed(rows)]
+        messages: list[SessionMessage] = []
+        for row in reversed(rows):
+            item = dict(row)
+            try:
+                item["attachments"] = json.loads(item.pop("attachments_json") or "[]")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                item["attachments"] = []
+                item.pop("attachments_json", None)
+            messages.append(SessionMessage.model_validate(item))
+        return messages

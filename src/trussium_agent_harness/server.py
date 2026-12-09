@@ -97,6 +97,7 @@ class RunStartRequest(BaseModel):
 class ImageGenerateRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     project_id: str | None = None
+    session_id: str | None = None
     model: str | None = None
     size: str | None = None
     quality: str | None = None
@@ -597,6 +598,116 @@ def create_app(
 
         return {"commands": [{"name": k, "description": v} for k, v in BUILTIN_COMMANDS.items()]}
 
+    @app.get("/api/audio/capabilities")
+    async def audio_capabilities() -> dict[str, Any]:
+        import importlib.util
+        settings = active_store.get_settings()
+        cf_configured = bool((settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip() and (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip())
+        return {
+            "stt": {
+                "cloud": True,
+                "cloudflare_whisper": cf_configured,
+                "whisper": importlib.util.find_spec("faster_whisper") is not None or importlib.util.find_spec("whisper") is not None,
+            },
+            "tts": {
+                "piper": importlib.util.find_spec("piper") is not None,
+                "kokoro": importlib.util.find_spec("kokoro") is not None,
+            },
+        }
+
+    from fastapi import File
+
+    @app.post("/api/audio/transcribe")
+    async def transcribe_audio(file: Any = File(None)) -> dict[str, Any]:
+        if file is None:
+            return {"text": "", "backend": "none", "error": "no_audio_file"}
+        audio_bytes = await file.read()
+        if not audio_bytes:
+            return {"text": "", "backend": "none", "error": "empty_audio_file"}
+        if len(audio_bytes) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="audio_too_large: max 20MB for free-tier transcription")
+
+        settings = active_store.get_settings()
+        mime_type = (getattr(file, "content_type", None) or "audio/webm").split(";")[0].strip() or "audio/webm"
+        gemini_key = (settings.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+        cf_account_id = (settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip()
+        cf_api_token = (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip()
+        last_error: str | None = None
+
+        if gemini_key:
+            import base64
+            gemini_model = "gemini-3.5-flash-lite"
+            gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent"
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {"text": "Transcribe this audio accurately. Return only the transcript text."},
+                        {"inline_data": {"mime_type": mime_type, "data": base64.b64encode(audio_bytes).decode("ascii")}},
+                    ]
+                }]
+            }
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    res = await client.post(gemini_url, params={"key": gemini_key}, json=payload)
+                if res.status_code < 400:
+                    candidates = res.json().get("candidates") or []
+                    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+                    text = " ".join(str(p.get("text") or "").strip() for p in parts if isinstance(p, dict)).strip()
+                    return {"text": text, "backend": "gemini", "model": gemini_model, "fallback_used": False}
+                last_error = f"gemini_stt_{res.status_code}: {res.text[:200]}"
+            except Exception as exc:
+                last_error = f"gemini_stt_error: {exc}"
+
+        if cf_account_id and cf_api_token:
+            cf_model = "@cf/openai/whisper"
+            cf_url = f"https://api.cloudflare.com/client/v4/accounts/{quote(cf_account_id, safe='')}/ai/run/{cf_model}"
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    res = await client.post(
+                        cf_url,
+                        content=audio_bytes,
+                        headers={"Authorization": f"Bearer {cf_api_token}", "Content-Type": mime_type},
+                    )
+                if res.status_code < 400:
+                    data = res.json()
+                    text = str((data.get("result") or {}).get("text") or data.get("text") or "").strip()
+                    return {"text": text, "backend": "cloudflare", "model": cf_model, "fallback_used": bool(last_error)}
+                last_error = f"cf_stt_{res.status_code}: {res.text[:200]}"
+            except Exception as exc:
+                last_error = f"cf_stt_error: {exc}"
+
+        if last_error:
+            raise HTTPException(status_code=503, detail=last_error)
+        raise HTTPException(status_code=503, detail="no_stt_provider_configured")
+
+    async def _discover_cloudflare_models(cf_account_id: str, cf_api_token: str) -> tuple[list[str], set[str], set[str]]:
+        models: list[str] = []
+        image_models: set[str] = set()
+        stt_models: set[str] = set()
+        base_url = f"https://api.cloudflare.com/client/v4/accounts/{quote(cf_account_id, safe='')}/ai/models/search"
+        headers = {"Authorization": f"Bearer {cf_api_token}"}
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                for task in ("Text-to-Image", "Automatic Speech Recognition"):
+                    res = await client.get(base_url, params={"task": task, "per_page": 10}, headers=headers)
+                    if res.status_code >= 400:
+                        continue
+                    items = (res.json().get("result") or []) if res.headers.get("content-type", "").lower().startswith("application/json") else []
+                    names = [str(item.get("name") or "").strip() for item in items if isinstance(item, dict) and item.get("name")]
+                    if task == "Text-to-Image" and "@cf/black-forest-labs/flux-1-schnell" in names:
+                        names.remove("@cf/black-forest-labs/flux-1-schnell")
+                        names.insert(0, "@cf/black-forest-labs/flux-1-schnell")
+                    for name in names:
+                        if name not in models:
+                            models.append(name)
+                        if task == "Text-to-Image":
+                            image_models.add(name)
+                        else:
+                            stt_models.add(name)
+        except Exception:
+            return [], set(), set()
+        return models, image_models, stt_models
+
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
         settings = active_store.get_settings()
@@ -620,23 +731,44 @@ def create_app(
         for model_name in byo_models:
             if model_name not in discovered:
                 discovered.append(model_name)
-        return {
-            "models": discovered,
-            # Image generation is intentionally explicit: the current harness
-            # runtime accepts text and image understanding, but has no image
-            # generation transport configured. Keeping this in the catalog
-            # prevents the UI from implying that every vision model can draw.
-            "model_capabilities": {
-                model: {
+        cf_account_id = (settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip()
+        cf_api_token = (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip()
+        cf_image_models: set[str] = set()
+        cf_stt_models: set[str] = set()
+        if cf_account_id and cf_api_token:
+            cf_models, cf_image_models, cf_stt_models = await _discover_cloudflare_models(cf_account_id, cf_api_token)
+            for cf_name in cf_models:
+                if cf_name not in discovered:
+                    discovered.append(cf_name)
+        capabilities: dict[str, dict[str, Any]] = {}
+        for model in discovered:
+            if model in cf_image_models:
+                capabilities[model] = {
+                    "chat": False,
+                    "code": False,
+                    "vision": False,
+                    "image_generation": True,
+                    "provider": "Cloudflare Workers AI",
+                }
+            elif model in cf_stt_models:
+                capabilities[model] = {
+                    "chat": False,
+                    "code": False,
+                    "vision": False,
+                    "image_generation": False,
+                    "audio_stt": True,
+                    "provider": "Cloudflare Workers AI",
+                }
+            else:
+                capabilities[model] = {
                     "chat": True,
                     "code": True,
                     "vision": True,
-                    "image_generation": hosted_image_configured and (
-                        "image" in model.lower()
-                    ),
+                    "image_generation": hosted_image_configured and ("image" in model.lower()),
                 }
-                for model in discovered
-            },
+        return {
+            "models": discovered,
+            "model_capabilities": capabilities,
             "model_context_limits": reported_limits,
             "coding_model": settings.coding_model,
             "vision_model": settings.vision_model,
@@ -727,9 +859,13 @@ def create_app(
 
     @app.get("/api/usage/limits")
     async def get_usage_limits(model: str | None = None) -> dict[str, Any]:
-        selected = (model or active_store.get_settings().coding_model or "auto").strip()
+        settings = active_store.get_settings()
+        selected = (model or settings.coding_model or "auto").strip()
         steps, output_tokens = _model_free_tier_limits(selected)
         hosted_image_configured = _hosted_image_configured()
+        cf_image_configured = bool((settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip() and (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip())
+        hf_image_configured = bool((settings.hf_token or os.getenv("HF_TOKEN", "")).strip())
+        image_supported = hosted_image_configured or cf_image_configured or hf_image_configured
         current = time.gmtime()
         next_month = current.tm_year + (1 if current.tm_mon == 12 else 0), 1 if current.tm_mon == 12 else current.tm_mon + 1
         reset_at = time.strftime("%Y-%m-%dT00:00:00Z", (*next_month, 1, 0, 0, 0, 0, 0, 0))
@@ -738,21 +874,120 @@ def create_app(
             "model": selected,
             "max_steps": steps,
             "max_output_tokens": output_tokens,
-            "image_generation_supported": hosted_image_configured,
+            "image_generation_supported": image_supported,
             "image_credits_monthly": FREE_TIER_IMAGE_CREDITS,
             "image_credits_used": 0,
             "image_credits_remaining": FREE_TIER_IMAGE_CREDITS,
             "image_credit_cost": IMAGE_CREDIT_COST,
-            "image_generation_routes": (["hosted", "byo", "local"] if hosted_image_configured else ["byo", "local"]),
+            "image_generation_routes": (["hosted", "byo", "local"] if image_supported else ["byo", "local"]),
             "image_reset_window": "monthly",
             "image_reset_at": reset_at,
             "reset_window": "per_run",
             "provider_authoritative": True,
         }
 
+    def _persist_generated_image(payload: ImageGenerateRequest, result: dict[str, Any]) -> dict[str, Any]:
+        session_id = payload.session_id
+        if not session_id:
+            session = active_store.create_session(
+                project_id=payload.project_id,
+                title=payload.prompt[:60],
+            )
+            session_id = session.id
+        img = result.get("image") or {}
+        img_data = img.get("image_data") or ""
+        media_type = img.get("image_media_type") or "image/jpeg"
+        used_model = result.get("model") or "image-model"
+        record = active_store.create_run(
+            project_id=payload.project_id,
+            goal=payload.prompt,
+            session_id=session_id,
+        )
+        answer = f"Generated image with `{used_model}`:\n\n![Generated image](data:{media_type};base64,{img_data})"
+        active_store.finish_run(record.id, status="finished", steps=1, final_answer=answer)
+        active_store.append_session_message(session_id, role="user", content=payload.prompt, run_id=record.id)
+        active_store.append_session_message(
+            session_id,
+            role="assistant",
+            content=answer,
+            run_id=record.id,
+            attachments=[{"name": f"generated-image.{media_type.split('/')[1] or 'jpg'}", "media_type": media_type, "data": img_data}],
+        )
+        result["session_id"] = session_id
+        return result
+
     @app.post("/api/image/generate")
     async def generate_image(payload: ImageGenerateRequest) -> dict[str, Any]:
         settings = active_store.get_settings()
+        cf_account_id = (settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip()
+        cf_api_token = (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip()
+        if cf_account_id and cf_api_token:
+            import base64
+            req_model = (payload.model or "").strip()
+            if req_model.startswith("@cf/") and any(k in req_model.lower() for k in ("flux", "phoenix", "lucid", "stable-diffusion", "image")):
+                cf_model = req_model
+            else:
+                cf_model = "@cf/black-forest-labs/flux-1-schnell"
+            cf_url = f"https://api.cloudflare.com/client/v4/accounts/{quote(cf_account_id, safe='')}/ai/run/{cf_model}"
+            async with httpx.AsyncClient(timeout=95.0) as client:
+                response = await client.post(
+                    cf_url,
+                    json={"prompt": payload.prompt, "steps": 4},
+                    headers={"Authorization": f"Bearer {cf_api_token}"},
+                )
+            if response.status_code >= 400:
+                raise HTTPException(status_code=response.status_code, detail=f"cf_image_failed: {response.text[:400]}")
+            content_type = (response.headers.get("content-type") or "").lower()
+            if "application/json" in content_type:
+                data = response.json()
+                img_b64 = (data.get("result") or {}).get("image")
+                if not img_b64:
+                    raise HTTPException(status_code=502, detail=f"cf_image_failed: {response.text[:400]}")
+                return _persist_generated_image(payload, {
+                    "provider": "cloudflare",
+                    "model": cf_model,
+                    "image": {"image_data": img_b64, "image_media_type": "image/jpeg"},
+                })
+            encoded = base64.b64encode(response.content).decode("ascii")
+            media_type = (response.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
+            return _persist_generated_image(payload, {
+                "provider": "cloudflare",
+                "model": cf_model,
+                "image": {"image_data": encoded, "image_media_type": media_type},
+            })
+        hf_token = (settings.hf_token or os.getenv("HF_TOKEN", "")).strip()
+        if hf_token:
+            import base64
+            hf_url = "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell"
+            async with httpx.AsyncClient(timeout=95.0) as client:
+                response = await client.post(
+                    hf_url,
+                    json={"prompt": payload.prompt},
+                    headers={"Authorization": f"Bearer {hf_token}"},
+                )
+                if response.status_code >= 400:
+                    raise HTTPException(status_code=response.status_code, detail=f"hf_image_failed: {response.text[:400]}")
+                content_type = (response.headers.get("content-type") or "").lower()
+                if "application/json" in content_type:
+                    data = response.json()
+                    images = data.get("images") or []
+                    img_url = images[0].get("url") if images and isinstance(images[0], dict) else None
+                    if not img_url:
+                        raise HTTPException(status_code=502, detail="hf_image_failed: missing image url")
+                    img_res = await client.get(img_url)
+                    if img_res.status_code >= 400:
+                        raise HTTPException(status_code=img_res.status_code, detail="hf_image_failed: image download failed")
+                    raw_bytes = img_res.content
+                    media_type = (img_res.headers.get("content-type") or "image/png").split(";")[0].strip()
+                else:
+                    raw_bytes = response.content
+                    media_type = (response.headers.get("content-type") or "image/png").split(";")[0].strip()
+            encoded = base64.b64encode(raw_bytes).decode("ascii")
+            return {
+                "provider": "huggingface",
+                "model": "black-forest-labs/FLUX.1-schnell",
+                "image": {"image_data": encoded, "image_media_type": media_type},
+            }
         token = _stored_cloud_token()
         if not token:
             raise HTTPException(status_code=401, detail="cloud_auth_required")
@@ -922,7 +1157,7 @@ def create_app(
                             content=result.final_answer,
                             run_id=record.id,
                         )
-            except (RuntimeError, ValueError, OSError) as exc:
+            except Exception as exc:
                 active_store.finish_run(
                     record.id,
                     status="error",
@@ -940,7 +1175,7 @@ def create_app(
                     active_store.append_session_message(
                         payload.session_id,
                         role="assistant",
-                        content=f"Error: {exc}",
+                        content=f"Run failed: {exc}",
                         run_id=record.id,
                     )
                 run_state.push({"type": "error", "message": str(exc)})

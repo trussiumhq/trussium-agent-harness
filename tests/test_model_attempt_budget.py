@@ -158,7 +158,6 @@ def test_only_typed_pre_dispatch_timeout_permits_identical_retry(
         RuntimeError("503 request failed or timed out"),
         CancelledError("untrusted cancellation detail"),
         httpx.Response(503, json={"detail": {"code": "fixture-possibly-after-dispatch"}}),
-        httpx.Response(429, json={"detail": {"code": "fixture-possibly-after-dispatch"}}),
     ],
 )
 def test_unknown_or_permanent_error_never_replays_or_exposes_details(
@@ -169,7 +168,7 @@ def test_unknown_or_permanent_error_never_replays_or_exposes_details(
         _harness([failure]) as fixture,
         pytest.raises(
             ModelCompletionError,
-            match=r"^The model request could not be confirmed\. Usage is unknown\.$",
+                match=r"^The model request failed before a confirmed response\. Check the selected model, provider credentials, and runtime connection\.$",
         ) as caught,
     ):
         fixture.harness.run("Hello")
@@ -205,6 +204,22 @@ def test_cloud_auth_failure_is_actionable_and_not_retried() -> None:
     assert caught.value.code == "unauthorized"
     assert len(fixture.requests) == 1
     assert fixture.attempts[0]["usage_status"] == "unauthorized"
+
+
+def test_provider_quota_failure_is_actionable_and_not_retried() -> None:
+    response = httpx.Response(
+        429, request=httpx.Request("POST", "https://runtime.example.invalid/v1/chat/completions")
+    )
+    with (
+        _harness(
+            [httpx.HTTPStatusError("fixture quota failure", request=response.request, response=response)]
+        ) as fixture,
+        pytest.raises(ModelCompletionError, match="Provider quota reached") as caught,
+    ):
+        fixture.harness.run("Hello")
+    assert caught.value.code == "quota"
+    assert len(fixture.requests) == 1
+    assert fixture.attempts[0]["usage_status"] == "quota_exhausted"
 
 
 def test_two_pre_dispatch_failures_stop_without_alt_model() -> None:

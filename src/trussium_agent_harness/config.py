@@ -34,6 +34,7 @@ class HarnessConfig:
     available_models: tuple[str, ...] = ()
     approval_mode: ApprovalMode = "prompt"
     max_steps: int = 20
+    max_tokens: int | None = None
     model_context_limits: tuple[tuple[str, int], ...] = ()
 
     @classmethod

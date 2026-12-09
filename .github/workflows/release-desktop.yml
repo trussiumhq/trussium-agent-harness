@@ -126,6 +126,28 @@ jobs:
           out = f"SHA256SUMS-{os.environ['RUNNER_OS']}.txt"
           pathlib.Path(out).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
           PY
+      - name: Create stable latest download aliases
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, os, pathlib, shutil
+
+          aliases = {
+              "macOS": [("desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg", "Trussium-Agent-Harness-macos-universal.dmg"),
+                        ("desktop/src-tauri/target/release/bundle/dmg/*.dmg", "Trussium-Agent-Harness-macos-universal.dmg")],
+              "Windows": [("desktop/src-tauri/target/release/bundle/msi/*.msi", "Trussium-Agent-Harness-windows-x64.msi"),
+                          ("desktop/src-tauri/target/release/bundle/nsis/*.exe", "Trussium-Agent-Harness-windows-x64.exe")],
+              "Linux": [("desktop/src-tauri/target/release/bundle/appimage/*.AppImage", "Trussium-Agent-Harness-linux-x64.AppImage"),
+                        ("desktop/src-tauri/target/release/bundle/deb/*.deb", "Trussium-Agent-Harness-linux-x64.deb")],
+          }
+          out = pathlib.Path("dist/latest")
+          out.mkdir(parents=True, exist_ok=True)
+          for pattern, name in aliases[os.environ["RUNNER_OS"]]:
+              matches = sorted(glob.glob(pattern))
+              if matches:
+                  shutil.copy2(matches[0], out / name)
+          print("Stable assets:", [p.name for p in out.iterdir()])
+          PY
       - name: Upload installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -138,4 +160,5 @@ jobs:
             desktop/src-tauri/target/release/bundle/appimage/*.AppImage
             desktop/src-tauri/target/release/bundle/deb/*.deb
             SHA256SUMS-*.txt
+            dist/latest/*
           fail_on_unmatched_files: false
