@@ -326,5 +326,7 @@ def test_list_models_includes_configured_defaults(tmp_path: Path) -> None:
         assert body["coding_model"] in body["models"]
         assert body["vision_model"] in body["models"]
         assert set(body["model_capabilities"]) >= set(body["models"])
-        assert all(not caps["image_generation"] for caps in body["model_capabilities"].values())
+        image_models = [name for name in body["models"] if "image" in name]
+        assert image_models
+        assert all(body["model_capabilities"][name]["image_generation"] for name in image_models)
     store.close()

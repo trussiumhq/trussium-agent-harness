@@ -546,6 +546,14 @@ def create_app(
             for gem in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
                 if gem not in found:
                     found.append(gem)
+        if _hosted_image_configured():
+            for image_model in (
+                os.environ.get("TRUSSIUM_GEMINI_IMAGE_MODEL", "").strip(),
+                "gemini-2.5-flash-image",
+                "gemini-3.1-flash-image",
+            ):
+                if image_model and image_model not in found:
+                    found.append(image_model)
         for configured in (settings.coding_model, settings.vision_model, settings.fallback_model):
             if configured and configured.lower() != "auto" and configured not in found:
                 found.append(configured)
@@ -609,7 +617,9 @@ def create_app(
                     "chat": True,
                     "code": True,
                     "vision": True,
-                    "image_generation": hosted_image_configured,
+                    "image_generation": hosted_image_configured and (
+                        "image" in model.lower()
+                    ),
                 }
                 for model in discovered
             },
