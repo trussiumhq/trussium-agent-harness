@@ -2140,6 +2140,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     ? `Runtime total: ${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}`
                     : "Runtime usage unavailable"}
                 </button>
+                {authStatus.auth_error === "expired" && (
+                  <button type="button" role="alert" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 999, border: "1px solid #f59e0b", background: isLight ? "#fffbeb" : "#422006", color: isLight ? "#92400e" : "#fcd34d", cursor: "pointer" }}>
+                    Session expired · Sign in again
+                  </button>
+                )}
+                {authStatus.signed_in && (
+                  <button type="button" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 999, border: "1px solid #86efac", background: isLight ? "#f0fdf4" : "#052e16", color: isLight ? "#166534" : "#86efac", cursor: "pointer" }}>
+                    Signed in · {authStatus.email || "Cloud account"} · {authStatus.plan || "free"}
+                  </button>
+                )}
                 {showTelemetryPopover && (
                   <div style={{ position: "absolute", top: "120%", left: 0, zIndex: 30, minWidth: 220, padding: 10, borderRadius: 10, background: isLight ? "#ffffff" : "#18181b", border: "1px solid #334155", boxShadow: "0 8px 24px rgba(0,0,0,0.35)", fontSize: 11, color: isLight ? "#0f172a" : "#e2e8f0" }}>
                     <div style={{ fontWeight: 700, marginBottom: 6 }}>Runtime totals</div>
@@ -2811,10 +2821,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div className="settings-general-card"><div><strong>Local runtime</strong><span>Run agents on your local runtime environment.</span></div><input value="/usr/local/trussium-runtime" readOnly aria-label="Runtime path" /><div className="settings-card-status">● Ready</div></div>
           </section>}
           {settingsSection === "account" && <section className="settings-account-page" aria-label="Account settings">
-            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div><span className="settings-status-good">● Signed in</span></div>
+            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div>{authStatus.signed_in ? <span className="settings-status-good">● Signed in</span> : <span style={{ color: "#b45309", fontWeight: 700 }}>● {authStatus.auth_error === "expired" ? "Session expired" : "Not signed in"}</span>}</div>
             <div className="settings-account-grid">
-              <article className="settings-account-card"><h4>Profile</h4><p className="settings-muted">tim@trussiumhq.com</p><button type="button">Manage profile</button></article>
-              <article className="settings-account-card"><h4>Plan & usage</h4><p className="settings-muted">Free plan · Usage limits apply</p><button type="button">View usage</button></article>
+              <article className="settings-account-card"><h4>Profile</h4><p className="settings-muted">{authStatus.email || "No cloud account connected"}</p><button type="button">Manage profile</button></article>
+              <article className="settings-account-card"><h4>Plan & usage</h4><p className="settings-muted">{authStatus.plan ? `${authStatus.plan} plan · Usage limits apply` : "Sign in to view plan usage"}</p><button type="button">View usage</button></article>
               <article className="settings-account-card"><h4>Session security</h4><p className="settings-muted">Local tokens are encrypted in browser storage.</p><button type="button">Sign out all sessions</button></article>
             </div>
           </section>}

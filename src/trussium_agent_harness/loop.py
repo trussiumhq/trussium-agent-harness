@@ -122,7 +122,11 @@ def _request_not_dispatched(error: Exception) -> bool:
     cause = error.__cause__ if type(error) is RuntimeError else error
     # The connection is not established or allocated yet. A read/write timeout,
     # generic connection error, HTTP status, and arbitrary codes are not equivalent.
-    return isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout))
+    # Connection refusal/disconnects happen before a provider can accept the
+    # request. Treat them like other pre-dispatch failures so the UI can give
+    # the user an actionable local-runtime message instead of reporting usage
+    # as unknown.
+    return isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError))
 
 
 def _request_unauthorized(error: Exception) -> bool:
