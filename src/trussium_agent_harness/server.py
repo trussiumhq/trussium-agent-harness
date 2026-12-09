@@ -53,8 +53,33 @@ from trussium_agent_harness.store import (
 )
 
 
+def _hosted_image_configured() -> bool:
+    """Whether the selected cloud route can use the hosted image adapter.
+
+    The adapter is configured on the Cloud API, so the harness must not require
+    provider credentials in its own process. A direct provider URL or stub still
+    enables local development; otherwise the production cloud endpoint is the
+    hosted route when a non-local Trussium URL is configured (or by default).
+    """
+    if os.getenv("TRUSSIUM_IMAGE_PROVIDER_URL", "").strip():
+        return True
+    if os.getenv("TRUSSIUM_IMAGE_PROVIDER_MODE", "").strip().lower() == "stub":
+        return True
+    cloud_url = os.getenv("TRUSSIUM_URL", DEFAULT_CLOUD_TRUSSIUM_URL).strip()
+    parsed = urlparse(cloud_url)
+    return parsed.scheme in {"http", "https"} and parsed.hostname not in {"127.0.0.1", "localhost"}
+
+
 class ProjectMemoryUpdate(BaseModel):
     content: str
+
+
+class RunAttachment(BaseModel):
+    """Ephemeral file supplied with a run; bytes are never persisted."""
+
+    name: str = Field(min_length=1, max_length=256)
+    media_type: str = Field(min_length=1, max_length=128)
+    data: str = Field(min_length=1, max_length=12_000_000)
 
 
 class RunStartRequest(BaseModel):
@@ -67,6 +92,65 @@ class RunStartRequest(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1)
     reasoning_effort: str = "auto"
     max_cost_usd: float | None = Field(default=None, gt=0.0)
+    attachments: list[RunAttachment] = Field(default_factory=list, max_length=4)
+
+class ImageGenerateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    project_id: str | None = None
+    model: str | None = None
+    size: str | None = None
+    quality: str | None = None
+
+
+_ATTACHMENT_TEXT_TYPES = {"text/plain", "text/markdown", "text/csv", "text/html", "application/json", "application/xml", "application/javascript", "text/javascript", "text/typescript", "application/x-python", "text/x-python", "text/css", "application/sql"}
+_ATTACHMENT_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+
+
+def _normalise_attachments(items: list[RunAttachment]) -> list[dict[str, Any]]:
+    """Validate and convert browser data URLs into provider message parts."""
+    parts: list[dict[str, Any]] = []
+    for item in items:
+        media_type = item.media_type.lower().split(";", 1)[0].strip()
+        name = Path(item.name).name
+        raw = item.data.split(",", 1)[1] if item.data.startswith("data:") and "," in item.data else item.data
+        if media_type in _ATTACHMENT_IMAGE_TYPES or media_type == "application/pdf":
+            parts.append({"name": name, "media_type": media_type, "data": raw, "kind": "binary"})
+        elif media_type in _ATTACHMENT_TEXT_TYPES or media_type.startswith("text/"):
+            try:
+                decoded = base64.b64decode(raw).decode("utf-8", errors="replace")
+            except (ValueError, UnicodeError) as exc:
+                raise HTTPException(status_code=400, detail=f"invalid_attachment:{name}") from exc
+            parts.append({"name": name, "media_type": media_type, "text": decoded[:200_000], "kind": "text"})
+        else:
+            raise HTTPException(status_code=415, detail=f"unsupported_attachment_type:{media_type}")
+    return parts
+
+
+# Safe defaults for a shared free-tier harness. Cloud-side quotas remain authoritative.
+FREE_TIER_MAX_STEPS = 12
+FREE_TIER_MAX_OUTPUT_TOKENS = 4096
+# Hosted image generation is deliberately capped independently from text.  The
+# cloud service is the source of truth for authenticated accounts; these values
+# let the local harness explain the route and keep an unauthenticated demo safe.
+FREE_TIER_IMAGE_CREDITS = 3
+IMAGE_CREDIT_COST = 1
+
+# Conservative harness-side budgets for free-tier models. Provider quotas remain
+# authoritative; these limits prevent a single run from exhausting the local
+# free-tier allowance and are intentionally easy to revise as plans change.
+MODEL_FREE_TIER_LIMITS: dict[str, tuple[int, int]] = {
+    "gemini-2.5-flash-lite": (12, 4096),
+    "gemini-3.5-flash-lite": (12, 4096),
+    "gemini-3.8-flash": (12, 4096),
+}
+
+
+def _model_free_tier_limits(model: str) -> tuple[int, int]:
+    normalized = model.strip().lower()
+    for name, limits in MODEL_FREE_TIER_LIMITS.items():
+        if normalized == name or normalized.startswith(f"{name}-"):
+            return limits
+    return FREE_TIER_MAX_STEPS, FREE_TIER_MAX_OUTPUT_TOKENS
 
 
 class CloudAuthLoginRequest(BaseModel):
@@ -328,6 +412,7 @@ def create_app(
             cred_path.chmod(0o600)
         except OSError:
             pass
+        hosted_image_configured = _hosted_image_configured()
         return {
             "signed_in": True,
             "email": payload["email"],
@@ -493,6 +578,7 @@ def create_app(
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
         settings = active_store.get_settings()
+        hosted_image_configured = _hosted_image_configured()
         discovered, reported_limits = await _discover_models(
             settings,
             project_id=None,
@@ -514,6 +600,19 @@ def create_app(
                 discovered.append(model_name)
         return {
             "models": discovered,
+            # Image generation is intentionally explicit: the current harness
+            # runtime accepts text and image understanding, but has no image
+            # generation transport configured. Keeping this in the catalog
+            # prevents the UI from implying that every vision model can draw.
+            "model_capabilities": {
+                model: {
+                    "chat": True,
+                    "code": True,
+                    "vision": True,
+                    "image_generation": hosted_image_configured,
+                }
+                for model in discovered
+            },
             "model_context_limits": reported_limits,
             "coding_model": settings.coding_model,
             "vision_model": settings.vision_model,
@@ -541,7 +640,11 @@ def create_app(
 
     @app.patch("/api/sessions/{session_id}")
     async def rename_session(session_id: str, payload: SessionUpdate) -> SessionRecord:
-        updated = active_store.rename_session(session_id, payload.title)
+        updated = active_store.get_session(session_id)
+        if updated is not None and payload.title is not None:
+            updated = active_store.rename_session(session_id, payload.title)
+        if updated is not None and payload.archived is not None:
+            updated = active_store.set_session_archived(session_id, payload.archived)
         if updated is None:
             raise HTTPException(status_code=404, detail="session_not_found")
         return updated
@@ -598,8 +701,49 @@ def create_app(
     async def list_runs() -> list[RunRecord]:
         return active_store.list_runs()
 
+    @app.get("/api/usage/limits")
+    async def get_usage_limits(model: str | None = None) -> dict[str, Any]:
+        selected = (model or active_store.get_settings().coding_model or "auto").strip()
+        steps, output_tokens = _model_free_tier_limits(selected)
+        hosted_image_configured = _hosted_image_configured()
+        current = time.gmtime()
+        next_month = current.tm_year + (1 if current.tm_mon == 12 else 0), 1 if current.tm_mon == 12 else current.tm_mon + 1
+        reset_at = time.strftime("%Y-%m-%dT00:00:00Z", (*next_month, 1, 0, 0, 0, 0, 0, 0))
+        return {
+            "plan": "free",
+            "model": selected,
+            "max_steps": steps,
+            "max_output_tokens": output_tokens,
+            "image_generation_supported": hosted_image_configured,
+            "image_credits_monthly": FREE_TIER_IMAGE_CREDITS,
+            "image_credits_used": 0,
+            "image_credits_remaining": FREE_TIER_IMAGE_CREDITS,
+            "image_credit_cost": IMAGE_CREDIT_COST,
+            "image_generation_routes": (["hosted", "byo", "local"] if hosted_image_configured else ["byo", "local"]),
+            "image_reset_window": "monthly",
+            "image_reset_at": reset_at,
+            "reset_window": "per_run",
+            "provider_authoritative": True,
+        }
+
+    @app.post("/api/image/generate")
+    async def generate_image(payload: ImageGenerateRequest) -> dict[str, Any]:
+        settings = active_store.get_settings()
+        token = _stored_cloud_token()
+        if not token:
+            raise HTTPException(status_code=401, detail="cloud_auth_required")
+        workspace = payload.project_id or "default"
+        url = f"{settings.trussium_url.rstrip('/')}/v1/workspaces/{quote(workspace, safe='')}/media/image"
+        body = {k: v for k, v in payload.model_dump().items() if k not in {"project_id"} and v is not None}
+        async with httpx.AsyncClient(timeout=95.0) as client:
+            response = await client.post(url, json=body, headers={"Authorization": f"Bearer {token}"})
+        if response.status_code >= 400:
+            raise HTTPException(status_code=response.status_code, detail=response.text[:500])
+        return response.json()
+
     @app.post("/api/runs", status_code=201)
     async def start_run(payload: RunStartRequest) -> RunRecord:
+        attachments = _normalise_attachments(payload.attachments)
         settings = active_store.get_settings()
         # Browser sign-in stores the cloud bearer token in the credentials file.
         # Pass it to the runtime client for every run; previously login succeeded
@@ -647,6 +791,7 @@ def create_app(
             coding_model=coding_model,
             vision_model=vision_model,
         )
+        model_step_limit, model_token_limit = _model_free_tier_limits(coding_model)
         config = HarnessConfig(
             trussium_url=trussium_url,
             coding_model=coding_model,
@@ -658,7 +803,8 @@ def create_app(
             reasoning_effort=payload.reasoning_effort,
             available_models=tuple(discovered),
             approval_mode=settings.approval_mode,
-            max_steps=payload.max_steps,
+            max_steps=min(payload.max_steps, model_step_limit, FREE_TIER_MAX_STEPS),
+            max_tokens=min(payload.max_tokens or model_token_limit, model_token_limit, FREE_TIER_MAX_OUTPUT_TOKENS),
             model_context_limits=(
                 tuple(reported_limits.items()) if trussium_url == settings.trussium_url else ()
             ),
@@ -719,13 +865,18 @@ def create_app(
                         extra_sections.append("[Project Folders]\n" + "\n".join(folder_lines))
                     if project_memory.strip():
                         extra_sections.append(f"[Project Memory]\n{project_memory.strip()}")
-                    result = harness.run(
-                        payload.goal,
-                        history=history,
-                        system_prompt=f"{DEFAULT_SYSTEM_PROMPT}\n\n" + "\n\n".join(extra_sections),
-                    )
+                    run_kwargs: dict[str, Any] = {
+                        "history": history,
+                        "system_prompt": f"{DEFAULT_SYSTEM_PROMPT}\n\n" + "\n\n".join(extra_sections),
+                    }
+                    if attachments:
+                        run_kwargs["attachments"] = attachments
+                    result = harness.run(payload.goal, **run_kwargs)
                 else:
-                    result = harness.run(payload.goal, history=history)
+                    run_kwargs = {"history": history}
+                    if attachments:
+                        run_kwargs["attachments"] = attachments
+                    result = harness.run(payload.goal, **run_kwargs)
                 active_store.finish_run(
                     record.id,
                     status=result.status,
@@ -738,6 +889,7 @@ def create_app(
                         role="user",
                         content=payload.goal,
                         run_id=record.id,
+                        attachments=attachments,
                     )
                     if result.final_answer:
                         active_store.append_session_message(
@@ -759,6 +911,7 @@ def create_app(
                         role="user",
                         content=payload.goal,
                         run_id=record.id,
+                        attachments=attachments,
                     )
                     active_store.append_session_message(
                         payload.session_id,

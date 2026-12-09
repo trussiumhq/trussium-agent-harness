@@ -1,17 +1,12 @@
-import { RunStepRows } from "./RunSteps";
 import { TaskProgress } from "./TaskProgress";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 import { decodeProviderTelemetry, type ProviderTelemetry } from "./ProviderTelemetry";
-import {
-  decodeRunStepHistory,
-  snapshotForAssistantMessage,
-  updateRunStepHistory,
-  type RunStepSnapshot,
-} from "./RunStepSnapshot";
+import { decodeRunStepHistory, updateRunStepHistory, type RunStepSnapshot } from "./RunStepSnapshot";
+import { MarkdownMessage } from "./MarkdownMessage";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const savedRuntimeUrl = typeof window !== "undefined" ? window.localStorage.getItem("trussium_runtime_url") : null;
@@ -44,12 +39,36 @@ interface Settings {
   approval_mode: string;
 }
 
+interface UsageLimits {
+  plan: string;
+  model: string;
+  max_steps: number;
+  max_output_tokens: number;
+  reset_window: string;
+  provider_authoritative: boolean;
+  image_generation_supported: boolean;
+  image_credits_monthly: number;
+  image_credits_used: number;
+  image_credits_remaining: number;
+  image_credit_cost: number;
+  image_generation_routes: string[];
+  image_reset_window: string;
+  image_reset_at?: string;
+}
+
+interface RunAttachmentDraft {
+  name: string;
+  media_type: string;
+  data: string;
+}
+
 interface SessionRecord {
   id: string;
   project_id?: string | null;
   title: string;
   created_at: string;
   updated_at: string;
+  archived?: boolean;
 }
 
 interface SessionMessage {
@@ -58,6 +77,7 @@ interface SessionMessage {
   run_id?: string | null;
   role: string;
   content: string;
+  attachments?: RunAttachmentDraft[];
   created_at: string;
 }
 
@@ -308,6 +328,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [goal, setGoal] = useState("");
+  const [attachments, setAttachments] = useState<RunAttachmentDraft[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const attachmentInput = useRef<HTMLInputElement | null>(null);
   const latestGoal = useRef("");
   const [submissionMessage, setSubmissionMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -339,6 +363,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [generatedImage, setGeneratedImage] = useState<{ src: string; mediaType: string } | null>(null);
+  const [imageGenerationActive, setImageGenerationActive] = useState(false);
+  const [imageGenerationError, setImageGenerationError] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
@@ -352,6 +379,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [sessionFilter, setSessionFilter] = useState<string>("");
+  const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(new Set());
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [newConversationName, setNewConversationName] = useState("");
@@ -363,6 +391,24 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionRead = useRef({ sessionId: "", generation: 0 });
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+  const [usageLimits, setUsageLimits] = useState<UsageLimits | null>(null);
+
+  useEffect(() => {
+    if (!activeSessionId) { setGeneratedImage(null); return; }
+    try {
+      const raw = window.localStorage.getItem(`trussium_generated_image_${activeSessionId}`);
+      setGeneratedImage(raw ? JSON.parse(raw) as { src: string; mediaType: string } : null);
+    } catch { setGeneratedImage(null); }
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    if (!activeSessionId || !generatedImage) return;
+    try {
+      // Keep persistence bounded; the server remains authoritative for future
+      // artifact storage while this keeps a local harness session visible.
+      if (generatedImage.src.length < 5_000_000) window.localStorage.setItem(`trussium_generated_image_${activeSessionId}`, JSON.stringify(generatedImage));
+    } catch { /* storage may be unavailable or full */ }
+  }, [activeSessionId, generatedImage]);
 
   useEffect(() => {
     if (enabledModels && enabledModels.length > 0 && workspaceModel && workspaceModel !== "auto" && !enabledModels.includes(workspaceModel)) {
@@ -555,6 +601,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelCapabilities, setModelCapabilities] = useState<Record<string, { image_generation?: boolean }>>({});
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -615,8 +662,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
     if (modRes.ok) {
-      const modData = (await modRes.json()) as { models?: string[]; model_context_limits?: Record<string, unknown> };
+      const modData = (await modRes.json()) as { models?: string[]; model_capabilities?: Record<string, { image_generation?: boolean }>; model_context_limits?: Record<string, unknown> };
       setAvailableModels(modData.models ?? []);
+      setModelCapabilities(modData.model_capabilities ?? {});
       const limits = new Map<string, number>();
       for (const [model, value] of Object.entries(modData.model_context_limits ?? {})) {
         const limit = tokenCount(value);
@@ -695,6 +743,29 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const updated = (await res.json()) as SessionRecord;
       setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
     }
+  }
+
+  async function updateSessionArchive(sessionId: string, archived: boolean) {
+    const session = sessions.find((item) => item.id === sessionId);
+    if (!session) return;
+    const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archived }),
+    });
+    if (!res.ok) return;
+    const updated = (await res.json()) as SessionRecord;
+    setSessions((prev) => prev.map((item) => item.id === updated.id ? updated : item));
+    if (archived && activeSessionId === sessionId) setActiveSessionId("");
+  }
+
+  async function deleteSession(sessionId: string) {
+    const session = sessions.find((item) => item.id === sessionId);
+    if (!session || !window.confirm(`Permanently delete “${session.title}” and its messages?`)) return;
+    const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    if (!res.ok) return;
+    setSessions((prev) => prev.filter((item) => item.id !== sessionId));
+    if (activeSessionId === sessionId) setActiveSessionId("");
   }
 
   async function exportActiveSession() {
@@ -784,6 +855,44 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   }
 
+  async function addAttachments(files: FileList | null) {
+    if (!files) return;
+    setAttachmentError(null);
+    const accepted = ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"];
+    const next: RunAttachmentDraft[] = [];
+    for (const file of Array.from(files)) {
+      if (attachments.length + next.length >= 4) { setAttachmentError("You can attach up to 4 files per run."); break; }
+      const mediaType = file.type || (file.name.toLowerCase().endsWith(".md") ? "text/markdown" : "text/plain");
+      const isText = mediaType.startsWith("text/") || ["application/json", "application/javascript", "application/xml", "application/sql"].includes(mediaType);
+      if (!isText && !accepted.includes(mediaType)) { setAttachmentError(`${file.name}: unsupported file type.`); continue; }
+      if (file.size > 8 * 1024 * 1024) { setAttachmentError(`${file.name}: maximum size is 8 MB.`); continue; }
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("read_failed"));
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.readAsDataURL(file);
+      });
+      next.push({ name: file.name, media_type: mediaType, data });
+    }
+    if (next.length) setAttachments((current) => [...current, ...next]);
+  }
+
+  async function generateHostedImage() {
+    const prompt = goal.trim();
+    if (!prompt || !usageLimits?.image_generation_supported || imageGenerationActive) return;
+    setImageGenerationActive(true); setImageGenerationError(null); setGeneratedImage(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/image/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, project_id: activeProjectId || null, model: selectedModel || null }) });
+      const payload = await response.json() as { image?: { image_data?: string; image_media_type?: string; data?: string; media_type?: string }; detail?: string };
+      const image = payload.image;
+      const data = image?.image_data || image?.data;
+      const mediaType = image?.image_media_type || image?.media_type || "image/png";
+      if (!response.ok || !data) throw new Error(payload.detail || "Image provider returned no image");
+      setGeneratedImage({ src: data.startsWith("data:") ? data : `data:${mediaType};base64,${data}`, mediaType });
+    } catch (error) { setImageGenerationError(error instanceof Error ? error.message : "Image generation failed"); }
+    finally { setImageGenerationActive(false); }
+  }
+
   function submitComposer(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const draft = latestGoal.current;
@@ -803,6 +912,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setSubmissionMessage(null);
 
     const submittedGoal = draft.trim();
+    const submittedAttachments = [...attachments];
     if (submittedGoal.toLowerCase().startsWith("/goal")) {
       const goalText = submittedGoal.slice(5).trim();
       if (goalText) {
@@ -822,7 +932,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
-          reasoning_effort: reasoningEffort,
+          reasoning_effort: reasoningSupported ? reasoningEffort : "auto",
+          attachments: submittedAttachments,
         }),
       });
       if (!mounted.current) return;
@@ -850,6 +961,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
     if (!mounted.current) return;
     submissionPhase.current = "active";
+    setAttachments([]);
     setIsRunActive(true);
     const runStartedAt = performance.now();
     setRunTiming({ runId: acceptedRunId, startedAt: runStartedAt, elapsedMs: 0 });
@@ -864,6 +976,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         run_id: acceptedRunId,
         role: "user",
         content: submittedGoal,
+        attachments: submittedAttachments,
         created_at: new Date().toISOString(),
       };
       setAcceptedPrompts((current) => [
@@ -897,6 +1010,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
     setPendingApproval(null);
     setPreviewSrc(null);
+    setGeneratedImage(null);
+    setImageGenerationActive(false);
     setLiveModels({});
     setRunContext(null);
     setSubagents({});
@@ -1045,7 +1160,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           setRunContext(null);
         }
       }
-      if (ev.type === "approval_required" && ev.tool) {
+      if (ev.type === "image_generation_started") {
+        setImageGenerationActive(true);
+      } else if (ev.type === "image_generated" && ev.image_data && ev.image_media_type) {
+        setGeneratedImage({ src: `data:${ev.image_media_type};base64,${ev.image_data}`, mediaType: ev.image_media_type });
+        setImageGenerationActive(false);
+      } else if (ev.type === "approval_required" && ev.tool) {
         setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
         setRunStatus("Waiting for approval");
       } else if (ev.type === "tool_executed") {
@@ -1062,6 +1182,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         setIsPaused(false);
         setRunStatus("Running...");
       } else if (ev.type === "completed" && !ev.subagent_id) {
+        setImageGenerationActive(false);
         setRunStatus("Completed");
       } else if (ev.type === "cancelled" && !ev.subagent_id) {
         // Neither acknowledgement nor a worker exit report means the stream is done.
@@ -1071,6 +1192,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       } else if (ev.type === "max_steps_reached" && !ev.subagent_id) {
         setRunStatus("Step limit reached");
       } else if (ev.type === "error" && !ev.subagent_id) {
+        setImageGenerationActive(false);
         setRunStatus("Error");
       }
     };
@@ -1204,10 +1326,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     ? "Sending stop request…" : currentStop?.phase === "acknowledged" ? "Stopping…" : null;
   const activeProject = projects.find((p) => p.id === activeProjectId);
   const selectedModel = workspaceModel || activeProject?.coding_model || settings?.coding_model || "auto";
+  const reasoningSupported = /^(gpt-6|gpt-5|o3|o4|gemini-4-neon|gemini-4-carbon|gemini-3\.5-(flash-lite|pro)|claude-sonnet-5|claude-opus-4)/i.test(selectedModel);
+  useEffect(() => {
+    if (!reasoningSupported && reasoningEffort !== "auto") setReasoningEffort("auto");
+  }, [reasoningSupported, reasoningEffort]);
   const visibleRunContext = isRunActive && runContext?.scope === composerScope ? runContext : null;
   const displayedModel = visibleRunContext?.model ?? selectedModel;
   const contextLimit = visibleRunContext?.contextLimit ?? modelContextLimits.get(displayedModel);
   const runtimeTotals = telemetry?.totals;
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE}/api/usage/limits?model=${encodeURIComponent(selectedModel)}`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() as Promise<UsageLimits> : null)
+      .then((limits) => { if (limits) setUsageLimits(limits); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [selectedModel]);
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   function selectProject(projectId: string) {
     setActiveProjectId(projectId);
@@ -1215,6 +1349,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setActiveSessionId(projectSession?.id || "");
   }
   const visibleSessions = sessions
+    .filter((session) => Boolean(session.archived) === showArchivedSessions)
     .filter((session) => session.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()))
     .slice(0, 12);
   const sessionGroups = Array.from(visibleSessions.reduce((groups, session) => {
@@ -1260,13 +1395,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         height: "100vh",
         overflow: "hidden",
         display: "grid",
-        gridTemplateColumns: `${showLeftSidebar ? "300px " : ""}minmax(0, 1fr)${showRightBrowser && !settingsOpen ? " 340px" : ""}`,
+        gridTemplateColumns: `${showLeftSidebar ? "320px " : ""}minmax(0, 1fr)${showRightBrowser && !settingsOpen ? " 340px" : ""}`,
         gap: 0,
         padding: 0,
         boxSizing: "border-box",
       }}
     >
       <style>{`
+        html, body, #root {
+          width: 100%;
+          min-width: 0;
+          max-width: 100%;
+          margin: 0;
+          padding: 0;
+          overflow-x: hidden;
+        }
         @keyframes working-pulse {
           0%, 100% { opacity: 1; text-shadow: 0 0 7px rgba(59,130,246,.75), 0 0 18px rgba(59,130,246,.4); }
           50% { opacity: .72; text-shadow: 0 0 12px rgba(96,165,250,1), 0 0 28px rgba(59,130,246,.7); }
@@ -1297,6 +1440,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         }
         .workbench-shell {
           position: relative;
+          width: 100%;
+          max-width: 100%;
+          min-width: 0;
+          overflow: hidden;
           --browser-toggle-size: 40px;
           --browser-toggle-inset: 12px;
           --browser-toggle-space: calc(var(--browser-toggle-size) + 6px);
@@ -1316,8 +1463,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           --browser-toggle-border: #7288a7;
           --browser-toggle-focus: #1d4ed8;
         }
-        .workbench-drawer--left { min-width: 0; }
-        .workbench-drawer--left { gap: 14px !important; }
+        .workbench-drawer--left { min-width: 0; position: relative; z-index: 45; isolation: isolate; }
+        .workbench-drawer--left { gap: 14px !important; padding-left: 76px !important; }
         .mobile-sidebar-backdrop { display: none; }
         [data-theme="light"] .workbench-drawer--left { background: #f8fafc !important; border-right: 1px solid #dbe5f1 !important; }
         [data-theme="dark"] .workbench-drawer--left { background: #0f172a !important; border-right: 1px solid #263852 !important; }
@@ -1326,8 +1473,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         [data-theme="dark"] select { color-scheme: light; }
         [data-theme="dark"] select option, [data-theme="dark"] select optgroup { background: #ffffff; color: #0f172a; }
         [data-theme="light"] select option, [data-theme="light"] select optgroup { background: #ffffff; color: #0f172a; }
-        [data-theme="light"] .workbench-icon-rail { border-right-color: #dbe5f1 !important; background: #f1f6fb; }
-        [data-theme="dark"] .workbench-icon-rail { border-right-color: #263852 !important; background: #0b1220; }
+        [data-theme="light"] .workbench-icon-rail { border-right-color: #dbe5f1 !important; background: #f1f6fb !important; }
+        [data-theme="dark"] .workbench-icon-rail { border-right-color: #263852 !important; background: #0b1220 !important; }
+        .workbench-icon-rail { z-index: 50; isolation: isolate; width: 64px !important; }
         .workbench-icon-rail-button { border-color: transparent !important; }
         .workbench-icon-rail-button--active { border-color: #93c5fd !important; box-shadow: 0 2px 8px rgba(37,99,235,.12); }
         .workbench-icon-rail-button:hover { color: #1d4ed8 !important; background: #e8f1ff !important; border-color: #93c5fd !important; }
@@ -1337,6 +1485,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .workbench-drawer--right { min-width: 0; }
         .workbench-main { min-width: 0; }
         .workbench-main { border-inline: 1px solid ${isLight ? "#e2eaf4" : "#1e293b"}; }
+        .workbench-main > div:first-child { min-width: 0; max-width: 100%; overflow-x: hidden; }
+        .workbench-header { width: 100%; box-sizing: border-box; }
         .task-progress--active { animation: progress-card-in 240ms ease-out; }
         .working-stepper { margin-top: 10px; padding: 12px 14px 10px; border: 1px solid ${isLight ? "#bfdbfe" : "#315d9b"}; border-radius: 12px; background: ${isLight ? "linear-gradient(180deg,#eaf4ff,#f7fbff)" : "linear-gradient(180deg,rgba(30,64,175,.30),rgba(15,23,42,.68))"}; }
         .working-stepper__meta { display: flex; align-items: center; gap: 10px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
@@ -1347,12 +1497,42 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .working-stepper li { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: ${isLight ? "#334155" : "#cbd5e1"}; font-size: 11px; }
         .working-stepper li strong, .working-stepper li small { display: block; }
         .working-stepper li small { margin-top: 2px; color: ${isLight ? "#64748b" : "#94a3b8"}; }
+        .markdown-message { line-height: 1.6; }
+        .markdown-message p { margin: 0 0 10px; }
+        .markdown-message p:last-child { margin-bottom: 0; }
+        .markdown-message h1, .markdown-message h2, .markdown-message h3 { margin: 0 0 10px; line-height: 1.3; }
+        .markdown-message h1 { font-size: 1.35em; } .markdown-message h2 { font-size: 1.18em; } .markdown-message h3 { font-size: 1.05em; }
+        .markdown-message ul { margin: 0 0 10px; padding-left: 22px; }
+        .markdown-message code { padding: 1px 4px; border-radius: 4px; background: ${isLight ? "#e2e8f0" : "#27272a"}; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+        .markdown-message .markdown-code { margin: 10px 0; padding: 12px 14px; overflow-x: auto; border-radius: 9px; background: ${isLight ? "#0f172a" : "#09090b"}; color: #e2e8f0; }
+        .markdown-message .markdown-code code { padding: 0; background: transparent; color: inherit; white-space: pre; }
+        .markdown-code .syntax-comment { color: #64748b; font-style: italic; }
+        .markdown-code .syntax-string { color: #86efac; }
+        .markdown-code .syntax-number { color: #fbbf24; }
+        .markdown-code .syntax-keyword { color: #c4b5fd; font-weight: 600; }
+        .markdown-code .syntax-function { color: #67e8f9; }
+        .image-generation-spinner { width: 15px; height: 15px; border: 2px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}; border-top-color: #2563eb; border-radius: 50%; animation: working-pulse 900ms linear infinite; }
+        .markdown-message a { color: ${isLight ? "#1d4ed8" : "#93c5fd"}; text-decoration: underline; }
+        .markdown-spacer { height: 4px; }
         .working-stepper__dot { flex: 0 0 17px; width: 17px; height: 17px; border-radius: 50%; border: 2px solid ${isLight ? "#94a3b8" : "#64748b"}; box-sizing: border-box; display: grid; place-items: center; font-size: 10px; }
         .working-stepper li.is-done .working-stepper__dot { border-color: #2563eb; background: #2563eb; color: #fff; }
         .working-stepper li.is-current .working-stepper__dot { border-color: #2563eb; box-shadow: 0 0 0 4px rgba(37,99,235,.14); animation: working-pulse 1.8s ease-in-out infinite; }
         .run-model-actions > label { display: inline-flex; align-items: center; gap: 5px; color: ${isLight ? "#475569" : "#cbd5e1"}; font-size: 11px; font-weight: 700; }
         .run-model-actions > label > span { white-space: nowrap; }
         .run-model-actions > label > select { min-height: 34px; }
+        .run-option-menu { position: relative; }
+        .run-option-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 10px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 9px; background: ${isLight ? "#fff" : "#111827"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; list-style: none; font-size: 12px; }
+        .run-option-trigger::-webkit-details-marker { display: none; }
+        .run-option-trigger strong { font-weight: 600; }
+        .run-option-divider { width: 1px; height: 18px; background: ${isLight ? "#cbd5e1" : "#475569"}; margin: 0 2px; }
+        .run-option-section-title { padding: 7px 9px 4px; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 11px; font-weight: 800; }
+        .run-option-separator { height: 1px; margin: 5px 4px; background: ${isLight ? "#e2e8f0" : "#334155"}; }
+        .run-option-popover { position: absolute; z-index: 20; bottom: calc(100% + 5px); top: auto; left: 0; min-width: 220px; padding: 6px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#fff" : "#111827"}; box-shadow: 0 14px 34px rgba(15,23,42,.18); }
+        .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 12px; }
+        .run-option-popover button:hover, .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
+        .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
+        .run-option-popover button:disabled { opacity: .45; cursor: not-allowed; }
+        .run-option-disabled-note { padding: 5px 9px 7px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
         .settings-fields > label { padding: 12px; border: 1px solid ${isLight ? "#dbe4f0" : "#334155"}; border-radius: 12px; background: ${isLight ? "#ffffff" : "#172033"}; }
         .settings-fields > label input, .settings-fields > label select { margin-top: 2px; }
@@ -1386,7 +1566,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           position: absolute;
           inset-block-start: var(--browser-toggle-inset);
           inset-inline-end: var(--browser-toggle-inset);
-          z-index: 45;
+          z-index: 120;
           display: grid;
           place-items: center;
           box-sizing: border-box;
@@ -1719,10 +1899,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-section-title { margin: 18px 0 4px; font-size: 13px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
         .settings-footer { grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${isLight ? "#f8fafc" : "#111827"}; }
         .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
-        @media (max-width: 960px) {
+        @media (max-width: 760px) {
           .workbench-shell { grid-template-columns: minmax(0, 1fr) !important; }
-          .workbench-drawer--left, .workbench-drawer--right { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
-          .workbench-drawer--left { left: 0; width: min(300px, 88vw); }
+          .workbench-header { z-index: 20 !important; }
+          .mobile-sidebar-backdrop { z-index: 45 !important; }
+          .workbench-drawer--left, .workbench-drawer--right { position: absolute; top: 0; bottom: 0; z-index: 50; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
+          .workbench-drawer--left { left: 0; width: min(300px, 88vw); padding-left: 60px !important; }
           .workbench-drawer--right { right: 0; width: min(560px, 94vw); }
         }
         @media (max-width: 700px) {
@@ -1738,9 +1920,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .workbench-drawer { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; }
           .workbench-drawer--left { position: absolute !important; width: min(300px, 88vw); }
           .workbench-drawer--right { position: absolute !important; width: 100%; }
-          .mobile-sidebar-backdrop { display: block; position: absolute; inset: 0; z-index: 35; width: 100%; height: 100%; padding: 0; border: 0 !important; border-radius: 0; background: rgba(15,23,42,.28) !important; cursor: pointer; }
-          .workbench-drawer--left { z-index: 40; }
-          .workbench-drawer--right { z-index: 40; }
+          .mobile-sidebar-backdrop { display: block; position: absolute; inset: 0; z-index: 45; width: 100%; height: 100%; padding: 0; border: 0 !important; border-radius: 0; background: rgba(15,23,42,.28) !important; cursor: pointer; }
+          .workbench-drawer--left { z-index: 50; }
+          .workbench-drawer--right { z-index: 50; }
+          .workbench-header { z-index: 20 !important; }
           .settings-overlay { background: ${isLight ? "#f8fafc" : "#111827"}; }
           .settings-overlay.settings-inline { inset: 0; }
           .workbench-shell[data-browser-open="true"] .settings-overlay.settings-inline { right: 0; }
@@ -1851,18 +2034,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </nav>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <button
-              type="button"
-              aria-label="Toggle left sidebar"
-              title="Minimize left sidebar"
-              onClick={closeLeftSidebar}
-              style={{ padding: 4, borderRadius: 6, border: "1px solid #334155", background: "#1e293b", color: "#cbd5e1", cursor: "pointer", display: "inline-flex", alignItems: "center" }}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-                <line x1="5.5" y1="2.5" x2="5.5" y2="13.5" />
-              </svg>
-            </button>
             <strong style={{ fontSize: 14 }}>Trussium</strong>
           </div>
           <span style={{ fontSize: 11, color: "#94a3b8" }}>{isTauri ? "Desktop" : "Web"}</span>
@@ -1926,6 +2097,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             placeholder="Search conversations..."
             style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
           />
+          <button type="button" onClick={() => setShowArchivedSessions((value) => !value)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd8e8", background: showArchivedSessions ? (isLight ? "#e8f1ff" : "#172a46") : "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", fontSize: 10, textAlign: "left" }}>
+            {showArchivedSessions ? "Showing archived sessions · Show active" : "Showing active sessions · Show archived"}
+          </button>
           {sessionGroups.length > 0 ? (
             <div className="session-preview-list" aria-label="Sessions grouped by project" style={{ display: "grid", gap: 10, marginTop: 8 }}>
               {sessionGroups.map((group) => {
@@ -1939,6 +2113,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none", fontSize: 10 }}>{new Date(session.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
                       </button>
                       <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
+                      <button type="button" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>{showArchivedSessions ? "↩" : "▱"}</button>
+                      {showArchivedSessions && <button type="button" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer" }}>×</button>}
                     </div>
                   ))}
                 </section>;
@@ -2013,6 +2189,30 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
         )}
 
+        {tab === "workspace" && usageLimits && (
+          <section aria-label="Usage limits" style={{ marginTop: 10, padding: 10, borderRadius: 10, border: "1px solid #bfdbfe", background: isLight ? "#eff6ff" : "#172a46", color: isLight ? "#1e3a8a" : "#dbeafe" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <strong style={{ fontSize: 12 }}>Per-run limits</strong>
+              <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 999, background: "#dbeafe", color: "#1d4ed8", fontWeight: 700 }}>{usageLimits.plan} tier</span>
+            </div>
+            <div style={{ marginTop: 8, fontSize: 10, color: isLight ? "#475569" : "#bfdbfe" }}>Safety caps for {selectedModel}</div>
+            <div style={{ marginTop: 6, display: "flex", justifyContent: "space-between", fontSize: 11 }}><span>Max steps per run</span><strong>{usageLimits.max_steps}</strong></div>
+            <div style={{ marginTop: 7, display: "flex", justifyContent: "space-between", fontSize: 11 }}><span>Max output tokens per run</span><strong>{usageLimits.max_output_tokens.toLocaleString()}</strong></div>
+            <div style={{ marginTop: 7, fontSize: 10, color: isLight ? "#64748b" : "#93c5fd" }}>Provider quotas remain authoritative.</div>
+            <div style={{ marginTop: 10, paddingTop: 9, borderTop: `1px solid ${isLight ? "#bfdbfe" : "#315d9b"}` }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
+                <span>Image credits</span><strong>{usageLimits.image_credits_remaining} / {usageLimits.image_credits_monthly}</strong>
+              </div>
+              <div style={{ height: 6, marginTop: 5, borderRadius: 999, background: isLight ? "#dbeafe" : "#24446f", overflow: "hidden" }}>
+                <div style={{ height: "100%", width: `${Math.min(100, Math.max(0, (usageLimits.image_credits_remaining / Math.max(1, usageLimits.image_credits_monthly)) * 100))}%`, background: "#2563eb", borderRadius: 999 }} />
+              </div>
+              <div style={{ marginTop: 5, fontSize: 10, color: isLight ? "#64748b" : "#93c5fd" }}>
+                {usageLimits.image_generation_supported ? "Hosted generation available" : "Hosted generation unavailable in this runtime"} · resets {usageLimits.image_reset_at ? new Date(usageLimits.image_reset_at).toLocaleDateString() : "monthly"} · BYO/local supported
+              </div>
+            </div>
+          </section>
+        )}
+
         {newProjectOpen && (
           <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewProjectOpen(false); }}>
             <section role="dialog" aria-modal="true" aria-labelledby="new-project-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
@@ -2066,7 +2266,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
-          <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
+          <div className="workbench-header" style={{ position: "sticky", top: -12, zIndex: 100, background: isLight ? "#f8fafc" : "#141416", marginTop: -12, paddingTop: 12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", boxShadow: isLight ? "0 4px 10px rgba(148,163,184,.08)" : "0 4px 10px rgba(0,0,0,.18)", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
             <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
@@ -2185,49 +2385,71 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
           {sessionMessages.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              {sessionMessages.map((m) => {
+              {sessionMessages.map((m, messageIndex) => {
                 const isUser = m.role === "user";
-                const liveSteps = snapshotForAssistantMessage(visibleLiveSteps, m);
-                const cachedSteps = visibleCachedSteps?.find((snapshot) => snapshotForAssistantMessage(snapshot, m));
-                const runSteps = liveSteps?.events ?? cachedSteps?.events ?? [];
-                const updatesInterrupted = liveSteps?.updatesInterrupted || cachedSteps?.updatesInterrupted;
+                const nextMessage = sessionMessages[messageIndex + 1];
+                const cachedProgress = isUser && nextMessage?.run_id && visibleCachedSteps
+                  ? visibleCachedSteps.find((snapshot) => snapshot.runId === nextMessage.run_id)
+                  : undefined;
+                const showProgressAfterMessage = isUser && (
+                  (runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive))
+                  || cachedProgress
+                );
                 return (
-                  <div
-                    key={m.id}
-                    style={{
-                      alignSelf: isUser ? "flex-end" : "flex-start",
-                      maxWidth: isUser ? "75%" : "85%",
-                      padding: "10px 14px",
-                      borderRadius: 16,
-                      background: isUser
-                        ? (isLight ? "#dbeafe" : "rgba(37, 99, 235, 0.22)")
-                        : (isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.05)"),
-                      border: isUser
-                        ? (isLight ? "1px solid #bfdbfe" : "1px solid rgba(59, 130, 246, 0.35)")
-                        : (isLight ? "1px solid #e2e8f0" : "1px solid rgba(255, 255, 255, 0.08)"),
-                      color: isLight ? "#0f172a" : "#e4e4e7",
-                      fontSize: 14,
-                      lineHeight: 1.55,
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                    }}
-                  >
-                    {(runSteps.length > 0 || updatesInterrupted) && (
-                      <details style={{ marginBottom: 8, fontSize: 12, opacity: 0.85 }}>
-                        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                          Steps ({runSteps.length})
-                        </summary>
-                        {!liveSteps && <p>Steps observed in this browser only.</p>}
-                        {updatesInterrupted && <p role="note">Step updates were interrupted. Some steps may be missing.</p>}
-                        {!liveSteps && cachedSteps?.truncated && <p>Earlier steps were not retained in this browser.</p>}
-                        <RunStepRows events={runSteps} isLight={isLight} />
-                      </details>
+                  <Fragment key={m.id}>
+                    <div
+                      style={{
+                        alignSelf: isUser ? "flex-end" : "flex-start",
+                        maxWidth: isUser ? "75%" : "85%",
+                        padding: isUser ? "10px 14px" : "4px 0",
+                        borderRadius: isUser ? 16 : 0,
+                        background: isUser
+                          ? (isLight ? "#dbeafe" : "rgba(37, 99, 235, 0.22)")
+                          : "transparent",
+                        border: isUser
+                          ? (isLight ? "1px solid #bfdbfe" : "1px solid rgba(59, 130, 246, 0.35)")
+                          : "none",
+                        color: isLight ? "#0f172a" : "#e4e4e7",
+                        fontSize: 14,
+                        lineHeight: 1.55,
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {m.role === "assistant" ? <MarkdownMessage content={m.content} isLight={isLight} /> : m.content}
+                      {m.attachments?.length ? <div aria-label="Persisted attachments" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                        {m.attachments.map((attachment) => attachment.media_type?.startsWith("image/") && attachment.data ? (
+                          <button key={attachment.name} type="button" onClick={() => setPreviewImage(`data:${attachment.media_type};base64,${attachment.data}`)} title={`Open ${attachment.name}`} style={{ padding: 0, border: "1px solid #93c5fd", borderRadius: 8, overflow: "hidden", background: "transparent", cursor: "zoom-in" }}>
+                            <img src={`data:${attachment.media_type};base64,${attachment.data}`} alt={attachment.name} style={{ display: "block", width: 72, height: 72, objectFit: "cover" }} />
+                          </button>
+                        ) : <span key={attachment.name} style={{ padding: "4px 8px", borderRadius: 6, background: isLight ? "#eff6ff" : "#172554", fontSize: 12 }}>{attachment.name}</span>)}
+                      </div> : null}
+                    </div>
+                    {showProgressAfterMessage && (
+                      <TaskProgress
+                        events={cachedProgress?.events ?? events}
+                        elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : runTiming?.elapsedMs ?? 0}
+                        isActive={visibleRunActive}
+                        isLight={isLight}
+                        updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
+                        maxSteps={usageLimits?.max_steps ?? 12}
+                        maxOutputTokens={usageLimits?.max_output_tokens ?? 4096}
+                      />
                     )}
-                    {m.content}
-                  </div>
+                  </Fragment>
                 );
               })}
             </div>
+          )}
+          {previewImage && <div role="dialog" aria-label="Image preview" onClick={() => setPreviewImage(null)} style={{ position: "fixed", inset: 0, zIndex: 100, display: "grid", placeItems: "center", padding: 24, background: "rgba(2,6,23,.78)" }}>
+            <img src={previewImage} alt="Attachment preview" style={{ maxWidth: "min(92vw, 1200px)", maxHeight: "88vh", objectFit: "contain", borderRadius: 10, boxShadow: "0 20px 60px rgba(0,0,0,.45)" }} />
+          </div>}
+
+          {(imageGenerationActive || generatedImage) && (
+            <section aria-live="polite" aria-label="Generated image" style={{ maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 12px", padding: 14, borderRadius: 12, border: `1px solid ${isLight ? "#bfdbfe" : "#315d9b"}`, background: isLight ? "#eff6ff" : "#172a46" }}>
+              {imageGenerationActive && !generatedImage && <div style={{ display: "flex", alignItems: "center", gap: 9, color: isLight ? "#1d4ed8" : "#bfdbfe", fontWeight: 700 }}><span aria-hidden="true" className="image-generation-spinner" />Generating image…</div>}
+              {generatedImage && <><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 9 }}><strong>Generated image</strong><a href={generatedImage.src} download={`trussium-generated-image.${generatedImage.mediaType.split("/")[1] || "png"}`} style={{ color: isLight ? "#1d4ed8" : "#bfdbfe", fontSize: 12, fontWeight: 700 }}>Download image</a></div><img src={generatedImage.src} alt="Generated by the agent" style={{ display: "block", maxWidth: "100%", maxHeight: 560, borderRadius: 9 }} /></>}
+            </section>
           )}
 
           {!activeSessionId && oneOffResult?.scope === composerScope && oneOffResult.outcome && (
@@ -2249,30 +2471,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 ))}
               </div>
             </section>
-          ) : runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive) ? (
-            <div style={{ maxWidth: 960, width: "100%", margin: "0 auto 12px auto", padding: "0 24px", boxSizing: "border-box" }}>
-              <TaskProgress
-                events={events}
-                elapsedMs={runTiming.elapsedMs}
-                isActive={visibleRunActive}
-                isLight={isLight}
-                updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
-              />
-            </div>
           ) : null}
         </div>
 
         {pendingApproval && (
-          <div style={{ ...cardStyle, borderColor: "#f59e0b", position: "relative", zIndex: 26 }}>
-            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
-            <div style={{ fontSize: 13, marginBottom: 10 }}>
-              Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
+          <div role="alert" aria-live="assertive" style={{
+            width: "calc(100% - 48px)", maxWidth: 960, boxSizing: "border-box", margin: "0 auto 12px",
+            padding: "14px 16px", borderRadius: 12, position: "relative", zIndex: 26,
+            background: isLight ? "#fffbeb" : "#1f2937", color: isLight ? "#172033" : "#f8fafc",
+            border: "2px solid #f59e0b", boxShadow: isLight ? "0 8px 24px rgba(245,158,11,.14)" : "0 8px 24px rgba(0,0,0,.28)",
+          }}>
+            <div style={{ fontSize: 14, color: isLight ? "#b45309" : "#fbbf24", fontWeight: 800, letterSpacing: ".02em", marginBottom: 8 }}>APPROVAL REQUIRED</div>
+            <div style={{ fontSize: 13, lineHeight: 1.45, marginBottom: 12, overflowWrap: "anywhere" }}>
+              The agent is waiting for permission to run <code style={{ color: isLight ? "#92400e" : "#fde68a" }}>{pendingApproval.tool}</code>.
+              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere", font: "inherit", color: isLight ? "#334155" : "#cbd5e1" }}>{JSON.stringify(pendingApproval.arguments, null, 2)}</pre>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={() => void resolveApproval(true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
+              <button onClick={() => void resolveApproval(true)} style={{ padding: "8px 14px", borderRadius: 7, border: "1px solid #15803d", background: "#16a34a", color: "#fff", cursor: "pointer", fontWeight: 700 }}>
                 Approve
               </button>
-              <button onClick={() => void resolveApproval(false)} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "transparent", color: "#ef4444", cursor: "pointer" }}>
+              <button onClick={() => void resolveApproval(false)} style={{ padding: "8px 14px", borderRadius: 7, border: "1px solid #dc2626", background: isLight ? "#fff" : "transparent", color: isLight ? "#b91c1c" : "#fca5a5", cursor: "pointer", fontWeight: 700 }}>
                 Deny
               </button>
             </div>
@@ -2495,16 +2713,28 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               fontFamily: "inherit",
             }}
           />
+          <input
+            ref={attachmentInput}
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,application/json,application/javascript,text/javascript,text/typescript,text/x-python,text/css,application/sql"
+            onChange={(e) => { void addAttachments(e.target.files); e.currentTarget.value = ""; }}
+            style={{ display: "none" }}
+          />
+          {attachments.length > 0 && (
+            <div aria-label="Attached files" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+              {attachments.map((file, index) => (
+                <span key={`${file.name}-${index}`} style={{ display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid #93c5fd", borderRadius: 999, padding: "4px 8px", background: isLight ? "#eff6ff" : "#172a46", color: isLight ? "#1e3a8a" : "#dbeafe", fontSize: 11 }}>
+                  <span title={file.media_type}>{file.name}</span>
+                  <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer", padding: 0 }}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          {attachmentError && <p role="alert" style={{ margin: "6px 0 0", fontSize: 12, color: isLight ? "#b91c1c" : "#fca5a5" }}>{attachmentError}</p>}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 10, flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button
-                type="button"
-                title="New conversation"
-                onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
-                style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-              >
-                +
-              </button>
+              <button type="button" title="Attach files" aria-label="Attach files" onClick={() => attachmentInput.current?.click()} style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 14, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>⌕</button>
               <button
                 type="button"
                 title="Capture browser screenshot"
@@ -2513,36 +2743,24 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               >
                 ⌖
               </button>
+              {usageLimits?.image_generation_supported && <button type="button" title="Generate hosted image from the prompt" aria-label="Generate image" onClick={() => void generateHostedImage()} disabled={!goal.trim() || imageGenerationActive} style={{ minHeight: 28, padding: "4px 9px", borderRadius: 999, border: "1px solid #60a5fa", background: imageGenerationActive ? "#1e3a8a" : "#172a46", color: "#dbeafe", cursor: !goal.trim() || imageGenerationActive ? "default" : "pointer", fontSize: 11, fontWeight: 700 }}>{imageGenerationActive ? "Generating…" : "Generate image"}</button>}
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-              <label title="Reasoning effort (for reasoning-capable models)"><span aria-hidden="true">◉</span><span>Reasoning</span><select
-                aria-label="Reasoning"
-                value={reasoningEffort}
-                onChange={(e) => setReasoningEffort(e.target.value as "auto" | "low" | "medium" | "high" | "xhigh")}
-                style={{ background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
-              >
-                <option value="auto">Reasoning: Auto</option>
-                <option value="low">Reasoning: Low</option>
-                <option value="medium">Reasoning: Medium</option>
-                <option value="high">Reasoning: High</option>
-                <option value="xhigh">Reasoning: XHigh</option>
-              </select></label>
-              <label title="Model used for this run"><span aria-hidden="true">▱</span><span>Model</span><select
-                aria-label="Model"
-                value={workspaceModel}
-                onChange={(e) => setWorkspaceModel(e.target.value)}
-                style={{ maxWidth: "100%", background: "transparent", color: isLight ? "#0f172a" : "#cbd5e1", border: "1px solid #334155", borderRadius: 8, padding: "5px 8px", fontSize: 12 }}
-              >
-                <option value="">
-                  Default model ({activeProject?.coding_model || settings?.coding_model || "auto"})
-                </option>
-                <option value="auto">Auto (by role)</option>
-                {(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select></label>
+              <details className="run-option-menu run-option-menu--grouped" title="Model and reasoning settings">
+                <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
+                <div className="run-option-popover">
+                  <div className="run-option-section-title">Model</div>
+                  {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})` }, { value: "auto", label: "Auto (by role)" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => ({ value: m, label: m }))].map((option) => (
+                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={(event) => { setWorkspaceModel(option.value); }}><span aria-hidden="true">▱</span><span>{option.label}</span>{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
+                  ))}
+                  <div className="run-option-separator" />
+                  <div className="run-option-section-title">Reasoning</div>
+                  {!reasoningSupported && <div className="run-option-disabled-note">Not supported by {selectedModel}</div>}
+                  {(["auto", "low", "medium", "high", "xhigh"] as const).map((value) => (
+                    <button key={value} type="button" disabled={!reasoningSupported} className={reasoningEffort === value ? "is-selected" : ""} onClick={() => { setReasoningEffort(value); }}><span aria-hidden="true">◉</span><span>{value === "auto" ? "Auto" : value[0].toUpperCase() + value.slice(1)}</span>{reasoningEffort === value && <strong aria-label="Selected">✓</strong>}</button>
+                  ))}
+                </div>
+              </details>
               <details className="run-details-control" onKeyDown={closeDisclosureOnEscape}>
                 <summary>Run details</summary>
                 <div className="run-details-panel">
@@ -2589,6 +2807,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           </div>
           {submissionMessage && <p role="alert" style={{ fontSize: 12, color: "#fca5a5" }}>{submissionMessage}</p>}
+          {imageGenerationError && <p role="alert" style={{ fontSize: 12, color: "#fca5a5" }}>{imageGenerationError}</p>}
           {currentStop?.phase === "failed" && <p role="alert" style={{ fontSize: 12, color: "#fca5a5" }}>{currentStop.message}</p>}
           {queuedHere > 0 && <p role="status" style={{ fontSize: 12, color: "#cbd5e1" }}>
             {queuedHere} {queuedHere === 1 ? "message" : "messages"} queued as drafts. Not sent.
@@ -2781,15 +3000,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>}
           {settingsSection === "models" && <section className="settings-models-list" aria-label="Enabled models">
             <div className="settings-models-list__header"><div><h4>Enabled models</h4><p>Models available to the harness, in priority order.</p></div><button type="button">＋ Enable model</button></div>
-            {availableModels.filter((model) => model && model !== "auto").slice(0, 6).map((model) => { const isEnabled = enabledModels ? enabledModels.includes(model) : true; return <div className={`settings-model-row${isEnabled ? "" : " is-disabled"}`} key={model}><span className="settings-model-grip">⠿</span><strong>{model}</strong><span className="settings-model-provider">Trussium provider</span><span className="settings-model-capability">Chat · Code · Vision</span><button type="button" onClick={() => { const current = enabledModels || availableModels.filter((candidate) => candidate && candidate !== "auto"); const next = isEnabled ? current.filter((candidate) => candidate !== model) : [...current, model]; setEnabledModels(next); localStorage.setItem("trussium_enabled_models", JSON.stringify(next)); }} className="settings-model-toggle">{isEnabled ? "✓ Enabled" : "Enable"}</button><button type="button" aria-label={`More actions for ${model}`}>•••</button></div>; })}
+            {availableModels.filter((model) => model && model !== "auto").slice(0, 6).map((model) => { const isEnabled = enabledModels ? enabledModels.includes(model) : true; const canGenerate = Boolean(modelCapabilities[model]?.image_generation); return <div className={`settings-model-row${isEnabled ? "" : " is-disabled"}`} key={model}><span className="settings-model-grip">⠿</span><strong>{model}</strong><span className="settings-model-provider">Trussium provider</span><span className="settings-model-capability">Chat · Code · Vision{canGenerate ? " · Image generation" : " · Image generation unavailable"}</span><button type="button" onClick={() => { const current = enabledModels || availableModels.filter((candidate) => candidate && candidate !== "auto"); const next = isEnabled ? current.filter((candidate) => candidate !== model) : [...current, model]; setEnabledModels(next); localStorage.setItem("trussium_enabled_models", JSON.stringify(next)); }} className="settings-model-toggle">{isEnabled ? "✓ Enabled" : "Enable"}</button><button type="button" aria-label={`More actions for ${model}`}>•••</button></div>; })}
           </section>}
           {settingsSection === "general" && <section className="settings-general-cards" aria-label="General workspace settings">
             <div className="settings-general-card"><div><strong>Workspace</strong><span>Active harness workspace</span></div><input value={activeProject?.name || "Default workspace"} readOnly /></div>
             <div className="settings-general-card"><div><strong>MCP connection</strong><span>Connect to an external Model Context Protocol server.</span></div><input value={settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, mcp_sandbox_url: e.target.value })} aria-label="MCP URL" /><div className="settings-card-status">● Connected</div></div>
             <div className="settings-general-card"><div><strong>Local runtime</strong><span>Run agents on your local runtime environment.</span></div><input value="/usr/local/trussium-runtime" readOnly aria-label="Runtime path" /><div className="settings-card-status">● Ready</div></div>
+            <div className="settings-general-card" aria-label="Desktop downloads"><div><strong>Desktop downloads</strong><span>Always-current installers from the latest published release.</span></div><div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}><a href="https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-macos-universal.dmg" target="_blank" rel="noreferrer">macOS</a><a href="https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-windows-x64.msi" target="_blank" rel="noreferrer">Windows</a><a href="https://github.com/trussiumhq/trussium-agent-harness/releases/latest/download/Trussium-Agent-Harness-linux-x64.AppImage" target="_blank" rel="noreferrer">Linux</a></div></div>
           </section>}
           {settingsSection === "account" && <section className="settings-account-page" aria-label="Account settings">
             <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div><span className="settings-status-good">● Signed in</span></div>
+            {!authStatus.signed_in && <section className="settings-account-card" aria-label="Cloud sign-in recovery">
+              <h4>Cloud session</h4>
+              <p className="settings-muted">Your cloud session needs to be refreshed before hosted runs can start.</p>
+              {authStatus.auth_error === "expired" && <p role="alert" className="settings-muted">Your cloud session expired. Sign in again to continue.</p>}
+              <button type="button" onClick={() => {
+                const callback = `${window.location.origin}/api/auth/callback`;
+                window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(callback)}`, "_blank");
+              }}>Sign in with Browser</button>
+            </section>}
             <div className="settings-account-grid">
               <article className="settings-account-card"><h4>Profile</h4><p className="settings-muted">tim@trussiumhq.com</p><button type="button">Manage profile</button></article>
               <article className="settings-account-card"><h4>Plan & usage</h4><p className="settings-muted">Free plan · Usage limits apply</p><button type="button">View usage</button></article>

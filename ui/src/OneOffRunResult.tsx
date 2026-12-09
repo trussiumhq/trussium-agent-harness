@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 
-type TerminalKind = "answered" | "no_answer" | "step_limit" | "cancelled" | "error" | "unavailable";
+type TerminalKind = "answered" | "no_answer" | "step_limit" | "cancelled" | "quota" | "error" | "unavailable";
 
 interface TerminalEvent {
   type: string;
   subagent_id?: string;
   final_answer?: string;
+  message?: string;
 }
 
 export type OneOffRunOutcome =
@@ -16,6 +17,7 @@ const outcomeCopy: Record<TerminalKind, { title: string; description?: string }>
   answered: { title: "Run result" },
   no_answer: { title: "Finished without an answer", description: "The run ended without returning a final answer." },
   step_limit: { title: "Step limit reached", description: "The run reached its step limit before returning a final answer." },
+  quota: { title: "Provider quota reached", description: "The provider rejected this run because its current quota or rate limit was reached. Wait for the provider reset or choose another configured model." },
   cancelled: { title: "Run cancelled", description: "No final answer was returned." },
   error: { title: "Run failed", description: "An error stopped the run before it returned a final answer." },
   unavailable: { title: "Run result unavailable", description: "No final result was received. That does not confirm the run failed or made no changes." },
@@ -35,7 +37,8 @@ export function outcomeFromRunEvent(event: TerminalEvent): OneOffRunOutcome | nu
     case "cancelled":
       return { kind: "cancelled" };
     case "error":
-      return { kind: "error" };
+      return /provider quota reached|rate limit|resource exhausted/i.test(event.message ?? "")
+        ? { kind: "quota" } : { kind: "error" };
     default:
       return null;
   }

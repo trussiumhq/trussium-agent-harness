@@ -17,12 +17,16 @@ export function TaskProgress({
   isActive,
   isLight,
   updatesInterrupted,
+  maxSteps,
+  maxOutputTokens,
 }: {
   events: readonly StepObservation[];
   elapsedMs: number;
   isActive: boolean;
   isLight: boolean;
   updatesInterrupted?: boolean;
+  maxSteps?: number;
+  maxOutputTokens?: number;
 }) {
   const blue = isLight ? "#1d4ed8" : "#60a5fa";
   const muted = isLight ? "#475569" : "#94a3b8";
@@ -30,6 +34,13 @@ export function TaskProgress({
   const completed = !isActive || events.some((event) => event.type === "completed");
   const phaseNames = ["Initialize agent", "Read documentation", "Extract changes", "Summarize results"];
   const phaseIndex = completed ? phaseNames.length : Math.min(phaseNames.length - 1, Math.max(0, events.filter((event) => event.type === "step_started").length));
+  const observedSteps = events.reduce((highest, event) => Math.max(highest, typeof event.step === "number" ? event.step : 0), 0);
+  const outputTokenEvents = events.filter((event) => event.type === "model_attempt" && typeof event.output_tokens === "number");
+  const outputTokens = outputTokenEvents.reduce((total, event) => total + (event.output_tokens as number), 0);
+  const outputTokensReported = outputTokenEvents.length > 0;
+  const stepsLimit = maxSteps && maxSteps > 0 ? maxSteps : 12;
+  const outputLimit = maxOutputTokens && maxOutputTokens > 0 ? maxOutputTokens : 4096;
+  const progressPercent = (value: number, limit?: number) => limit ? Math.min(100, Math.round((value / limit) * 100)) : 0;
 
   return (
     <details
@@ -60,6 +71,13 @@ export function TaskProgress({
             })}
           </ol>
         </div>
+      )}
+      {(stepsLimit || outputLimit) && events.length > 0 && (
+            <div aria-label={isActive ? "Live usage" : "Run usage"} style={{ marginTop: 12, padding: "10px 12px", borderRadius: 10, background: isLight ? "rgba(255,255,255,.62)" : "rgba(15,23,42,.28)", border: isLight ? "1px solid #bfdbfe" : "1px solid rgba(147,197,253,.25)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 7 }}><strong style={{ color: blue }}>{isActive ? "Live usage" : "Run usage"}</strong><span style={{ color: muted, fontSize: 11 }}>{isActive ? "Updates in real time" : "Final observed usage"}</span></div>
+              {stepsLimit && <div style={{ marginTop: 7 }}><div style={{ display: "flex", justifyContent: "space-between", color: muted }}><span>Steps</span><strong style={{ color: isLight ? "#1e3a8a" : "#dbeafe" }}>{Math.min(observedSteps, stepsLimit)} / {stepsLimit}</strong></div><div role="progressbar" aria-label="Steps used" aria-valuenow={Math.min(observedSteps, stepsLimit)} aria-valuemin={0} aria-valuemax={stepsLimit} style={{ height: 6, marginTop: 5, borderRadius: 999, background: isLight ? "#dbeafe" : "rgba(148,163,184,.25)", overflow: "hidden" }}><i style={{ display: "block", height: "100%", width: `${progressPercent(observedSteps, stepsLimit)}%`, background: blue, borderRadius: "inherit", transition: "width .25s ease" }} /></div></div>}
+              {outputLimit && <div style={{ marginTop: 9 }}><div style={{ display: "flex", justifyContent: "space-between", color: muted }}><span>Output tokens</span><strong style={{ color: isLight ? "#1e3a8a" : "#dbeafe" }}>{outputTokensReported ? `${Math.min(outputTokens, outputLimit).toLocaleString()} / ${outputLimit.toLocaleString()}` : "Not reported"}</strong></div><div role="progressbar" aria-label="Output tokens used" aria-valuenow={outputTokensReported ? Math.min(outputTokens, outputLimit) : undefined} aria-valuemin={0} aria-valuemax={outputLimit} style={{ height: 6, marginTop: 5, borderRadius: 999, background: isLight ? "#dbeafe" : "rgba(148,163,184,.25)", overflow: "hidden" }}><i style={{ display: "block", height: "100%", width: `${outputTokensReported ? progressPercent(outputTokens, outputLimit) : 0}%`, background: blue, borderRadius: "inherit", transition: "width .25s ease" }} /></div></div>}
+            </div>
       )}
       <div style={{ marginTop: 8, paddingLeft: 20 }}>
         {events.length > 0

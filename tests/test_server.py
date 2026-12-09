@@ -11,8 +11,38 @@ from fastapi.testclient import TestClient
 
 from trussium_agent_harness.config import HarnessConfig
 from trussium_agent_harness.loop import AgentHarness, AgentRunResult
-from trussium_agent_harness.server import create_app
+from trussium_agent_harness.server import RunAttachment, _normalise_attachments, create_app
 from trussium_agent_harness.store import HarnessStore
+
+
+def test_run_attachments_validate_supported_media() -> None:
+    import base64
+
+    encoded = base64.b64encode(b"hello from attachment").decode()
+    parts = _normalise_attachments([
+        RunAttachment(name="notes.txt", media_type="text/plain", data=f"data:text/plain;base64,{encoded}"),
+        RunAttachment(name="diagram.png", media_type="image/png", data="aGVsbG8="),
+        RunAttachment(name="brief.pdf", media_type="application/pdf", data="aGVsbG8="),
+    ])
+    assert parts[0]["text"] == "hello from attachment"
+    assert parts[1]["kind"] == "binary" and parts[1]["media_type"] == "image/png"
+    assert parts[2]["kind"] == "binary" and parts[2]["media_type"] == "application/pdf"
+
+
+def test_usage_limits_include_image_credit_policy(tmp_path: Path) -> None:
+    store = HarnessStore(tmp_path / "harness.db")
+    try:
+        app = create_app(store=store)
+        with TestClient(app) as client:
+            response = client.get("/api/usage/limits?model=gemini-3.5-flash-lite")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["image_credits_monthly"] > 0
+        assert body["image_credits_remaining"] == body["image_credits_monthly"]
+        assert body["image_reset_window"] == "monthly"
+        assert body["image_generation_routes"] == ["hosted", "byo", "local"]
+    finally:
+        store.close()
 
 
 def test_store_projects_and_settings_crud(tmp_path: Path) -> None:
@@ -295,4 +325,6 @@ def test_list_models_includes_configured_defaults(tmp_path: Path) -> None:
         body = res.json()
         assert body["coding_model"] in body["models"]
         assert body["vision_model"] in body["models"]
+        assert set(body["model_capabilities"]) >= set(body["models"])
+        assert all(not caps["image_generation"] for caps in body["model_capabilities"].values())
     store.close()
