@@ -757,6 +757,13 @@ def create_app(
                             run_id=record.id,
                         )
             except (RuntimeError, ValueError, OSError) as exc:
+                if isinstance(exc, ConnectionRefusedError) or (
+                    isinstance(exc, OSError) and getattr(exc, "errno", None) in {61, 111}
+                ):
+                    exc = RuntimeError(
+                        "Local model runtime is not running or is unreachable. "
+                        "Start Ollama (ollama serve) and verify the selected model is installed."
+                    )
                 active_store.finish_run(
                     record.id,
                     status="error",
