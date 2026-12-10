@@ -2325,8 +2325,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 const cachedProgress = isUser && nextMessage?.run_id && visibleCachedSteps
                   ? visibleCachedSteps.find((snapshot) => snapshot.runId === nextMessage.run_id)
                   : undefined;
+                const isCurrentRun = Boolean(
+                  isUser
+                  && nextMessage?.run_id
+                  && nextMessage.run_id === visibleLiveSteps?.runId,
+                );
                 const showProgressAfterMessage = isUser && (
-                  (runTiming && runTiming.runId === visibleLiveSteps?.runId && (events.length > 0 || visibleRunActive))
+                  (isCurrentRun && (events.length > 0 || visibleRunActive))
                   || cachedProgress
                 );
                 return (
@@ -2354,9 +2359,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                     {showProgressAfterMessage && (
                       <TaskProgress
-                        events={cachedProgress?.events ?? events}
-                        elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : runTiming?.elapsedMs ?? 0}
-                        isActive={visibleRunActive}
+                        events={cachedProgress?.events ?? (isCurrentRun ? events : [])}
+                        elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : (isCurrentRun ? runTiming?.elapsedMs ?? 0 : 0)}
+                        isActive={isCurrentRun && visibleRunActive}
                         isLight={isLight}
                         updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
                       />
