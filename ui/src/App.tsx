@@ -31,6 +31,8 @@ interface Settings {
   vision_model: string;
   fallback_model: string;
   gemini_api_key?: string;
+  cf_account_id?: string;
+  cf_api_token?: string;
   openai_api_key?: string;
   anthropic_api_key?: string;
   desktop_backend: string;
@@ -1963,7 +1965,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 {item.icon === "folder" && <><path d="M3.5 6.5h6l1.7 2h9.3v8.7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6.5Z" /><path d="M3.5 6.5v-1a2 2 0 0 1 2-2h3l1.7 2" /></>}
                 {item.icon === "spark" && <><path d="m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4L12 3Z" /><path d="m19 16 .6 2.4L22 19l-2.4.6L19 22l-.6-2.4L16 19l2.4-.6L19 16Z" /></>}
                 {item.icon === "browser" && <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M7 6.5h.01M10 6.5h.01" /></>}
-                {item.icon === "gear" && <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.1h-2.6v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H6.4v-2.6h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5V5.3H15v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.1v2.6h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>}
+                {item.icon === "gear" && <><circle cx="12" cy="12" r="3" /><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" /></>}
               </svg>
             </button>
           ))}
@@ -2154,7 +2156,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         )}
 
 
-        <div style={{ marginTop: "auto", paddingTop: 10, borderTop: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "flex-start" }}>
+        <div style={{ marginTop: "auto", paddingTop: 10, borderTop: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "grid", gap: 6 }}>
+          <button type="button" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} aria-label="Account status" style={{ display: "flex", alignItems: "center", gap: 7, padding: "5px 6px", border: 0, background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", fontSize: 11, textAlign: "left" }}>
+            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: authStatus.signed_in ? "#16a34a" : authStatus.auth_error === "expired" ? "#f59e0b" : "#94a3b8" }} />
+            <span>{authStatus.signed_in ? "Signed in" : authStatus.auth_error === "expired" ? "Session expired · Sign in" : "Not signed in · Sign in"}</span>
+          </button>
+          <div style={{ display: "flex", justifyContent: "flex-start" }}>
           <button
             type="button"
             title="Settings"
@@ -2177,6 +2184,50 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           >
             ⚙
           </button>
+          {authStatus.signed_in && (
+            <button
+              type="button"
+              onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }}
+              title={`${authStatus.email || "Connected"} (${authStatus.plan || "free"})`}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "4px 6px",
+                borderRadius: 8,
+                border: "none",
+                background: "transparent",
+                color: isLight ? "#0f172a" : "#e2e8f0",
+                cursor: "pointer",
+                textAlign: "left",
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: "50%",
+                  background: "#2563eb",
+                  color: "#ffffff",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                {(authStatus.email || "U").slice(0, 2).toUpperCase()}
+              </span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, fontWeight: 500 }}>
+                {authStatus.email || "Connected"}
+              </span>
+            </button>
+          )}
+          </div>
         </div>
       </aside>}
 
@@ -2222,16 +2273,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     ? `Runtime total: ${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}`
                     : "Runtime usage unavailable"}
                 </button>
-                {authStatus.auth_error === "expired" && (
-                  <button type="button" role="alert" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 999, border: "1px solid #f59e0b", background: isLight ? "#fffbeb" : "#422006", color: isLight ? "#92400e" : "#fcd34d", cursor: "pointer" }}>
-                    Session expired · Sign in again
-                  </button>
-                )}
-                {authStatus.signed_in && (
-                  <button type="button" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 999, border: "1px solid #86efac", background: isLight ? "#f0fdf4" : "#052e16", color: isLight ? "#166534" : "#86efac", cursor: "pointer" }}>
-                    Signed in · {authStatus.email || "Cloud account"} · {authStatus.plan || "free"}
-                  </button>
-                )}
                 {showTelemetryPopover && (
                   <div style={{ position: "absolute", top: "120%", left: 0, zIndex: 30, minWidth: 220, padding: 10, borderRadius: 10, background: isLight ? "#ffffff" : "#18181b", border: "1px solid #334155", boxShadow: "0 8px 24px rgba(0,0,0,0.35)", fontSize: 11, color: isLight ? "#0f172a" : "#e2e8f0" }}>
                     <div style={{ fontWeight: 700, marginBottom: 6 }}>Runtime totals</div>
@@ -2792,6 +2833,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <h3 id="settings-providers" className="settings-section-title">Provider credentials</h3>
             <label className="settings-provider-field">MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>CF_ACCOUNT_ID (Cloudflare Workers AI)<input type="text" placeholder="32-char Account ID" value={settings.cf_account_id || ""} onChange={(e) => setSettings({ ...settings, cf_account_id: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field" style={{ fontSize: 11 }}>CF_API_TOKEN (Cloudflare Workers AI)<input type="password" placeholder="Cloudflare API Token" value={settings.cf_api_token || ""} onChange={(e) => setSettings({ ...settings, cf_api_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             </>}
