@@ -2325,13 +2325,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 const cachedProgress = isUser && nextMessage?.run_id && visibleCachedSteps
                   ? visibleCachedSteps.find((snapshot) => snapshot.runId === nextMessage.run_id)
                   : undefined;
+                // While a run is starting there is no assistant message yet.
+                // Associate the newest submitted user message with its run so
+                // the loading card is visible immediately, before the first
+                // streamed event arrives.
+                const pendingRunId = isUser && !nextMessage
+                  ? acceptedPrompts.find((prompt) => prompt.content === m.content && prompt.run_id === runId)?.run_id
+                  : undefined;
+                const messageRunId = nextMessage?.run_id ?? pendingRunId;
                 const isCurrentRun = Boolean(
                   isUser
-                  && nextMessage?.run_id
-                  && nextMessage.run_id === visibleLiveSteps?.runId,
+                  && messageRunId
+                  && messageRunId === runId
+                  && isRunActive,
                 );
                 const showProgressAfterMessage = isUser && (
-                  (isCurrentRun && (events.length > 0 || visibleRunActive))
+                  isCurrentRun
                   || cachedProgress
                 );
                 return (
