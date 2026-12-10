@@ -408,6 +408,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionRead = useRef({ sessionId: "", generation: 0 });
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+  const [modelSearch, setModelSearch] = useState("");
+  const [modelCapabilityFilter, setModelCapabilityFilter] = useState<"all" | "chat" | "image" | "vision" | "local">("all");
+  const [openModelGroups, setOpenModelGroups] = useState<Record<string, boolean>>({ Google: true, Cloudflare: false, Local: false, Other: false });
 
   useEffect(() => {
     if (enabledModels && enabledModels.length > 0 && workspaceModel && workspaceModel !== "auto" && !enabledModels.includes(workspaceModel)) {
@@ -1330,6 +1333,24 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (!caps) return "";
     return [caps.image_generation && "Image", caps.vision && "Vision", caps.chat && "Chat", caps.code && "Code", caps.audio_stt && "Speech"].filter(Boolean).join(" · ");
   };
+  const modelCapabilityMatches = (model: string) => {
+    const caps = modelCapabilities[model] ?? {};
+    if (modelCapabilityFilter === "all") return true;
+    if (modelCapabilityFilter === "local") return !model.startsWith("@") && !/^gemini|^gpt|^claude/i.test(model);
+    if (modelCapabilityFilter === "image") return Boolean(caps.image_generation);
+    if (modelCapabilityFilter === "vision") return Boolean(caps.vision);
+    return Boolean(caps.chat);
+  };
+  const groupedModelOptions = (() => {
+    const configured = enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels;
+    const visible = configured.filter((m) => m && m !== "auto" && (!modelSearch.trim() || m.toLowerCase().includes(modelSearch.trim().toLowerCase())) && modelCapabilityMatches(m));
+    const groups: Record<string, string[]> = { Google: [], Cloudflare: [], Local: [], Other: [] };
+    visible.forEach((model) => {
+      const group = model.startsWith("@cf/") ? "Cloudflare" : /^(gemini|gpt|claude)/i.test(model) ? "Google" : !model.includes("/") ? "Local" : "Other";
+      groups[group].push(model);
+    });
+    return groups;
+  })();
   const reasoningSupported = /^(gpt-6|gpt-5|o3|o4|gemini-4-neon|gemini-4-carbon|gemini-3\.5-(flash-lite|pro)|claude-sonnet-5|claude-opus-4)/i.test(selectedModel);
   useEffect(() => {
     if (!reasoningSupported && reasoningEffort !== "auto") setReasoningEffort("auto");
@@ -1493,6 +1514,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
         .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .run-option-model-label small { color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 10px; font-weight: 500; }
+        .run-option-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid ${isLight ? "#bfdbfe" : "#334155"}; border-radius: 8px; background: ${isLight ? "#f8fbff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 12px; margin-bottom: 7px; }
+        .run-option-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 7px; }
+        .run-option-filters button { width: auto; padding: 4px 8px; font-size: 10px; border: 1px solid ${isLight ? "#bfdbfe" : "#334155"}; background: transparent; }
+        .run-option-filters button.is-active { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
+        .run-option-model-group { border-top: 1px solid ${isLight ? "#e2e8f0" : "#334155"}; margin-top: 5px; padding-top: 4px; }
+        .run-option-model-group .run-option-group-header { font-weight: 700; padding: 7px 8px; }
+        .run-option-group-header span:last-child { margin-left: auto; }
         .run-option-popover button:disabled { opacity: .45; cursor: not-allowed; }
         .run-option-disabled-note { padding: 5px 9px 7px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
@@ -2656,9 +2684,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">
                   <div className="run-option-section-title">Model</div>
-                  {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})` }, { value: "auto", label: "Auto (by role)" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => ({ value: m, label: m }))].map((option) => (
-                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={() => { setWorkspaceModel(option.value); }}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>{option.label}</span>{option.value && modelCapabilityLabel(option.value) && <small>{modelCapabilityLabel(option.value)}</small>}</span>{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
-                  ))}
+                  <input className="run-option-search" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models…" aria-label="Search models" />
+                  <div className="run-option-filters">{([['all', 'All'], ['chat', 'Chat'], ['image', 'Image'], ['vision', 'Vision'], ['local', 'Local']] as const).map(([value, label]) => <button key={value} type="button" className={modelCapabilityFilter === value ? "is-active" : ""} onClick={() => setModelCapabilityFilter(value)}>{label}</button>)}</div>
+                  <button type="button" className={workspaceModel === "" ? "is-selected" : ""} onClick={() => setWorkspaceModel("")}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>Default model</span><small>{activeProject?.coding_model || settings?.coding_model || "auto"}</small></span>{workspaceModel === "" && <strong aria-label="Selected">✓</strong>}</button>
+                  <button type="button" className={workspaceModel === "auto" ? "is-selected" : ""} onClick={() => setWorkspaceModel("auto")}><span aria-hidden="true">▱</span><span>Auto (by role)</span>{workspaceModel === "auto" && <strong aria-label="Selected">✓</strong>}</button>
+                  {Object.entries(groupedModelOptions).filter(([, models]) => models.length > 0).map(([group, models]) => <div className="run-option-model-group" key={group}>
+                    <button type="button" className="run-option-group-header" onClick={() => setOpenModelGroups((current) => ({ ...current, [group]: !current[group] }))}><span>{group === "Cloudflare" ? "☁" : group === "Local" ? "⌂" : "▱"}</span><span>{group === "Cloudflare" ? "Cloudflare Workers AI" : group}{` (${models.length})`}</span><span>{openModelGroups[group] ? "⌃" : "⌄"}</span></button>
+                    {openModelGroups[group] && models.map((model) => <button key={model} type="button" className={workspaceModel === model ? "is-selected" : ""} onClick={() => setWorkspaceModel(model)}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>{model}</span><small>{modelCapabilityLabel(model) || "Model"}</small></span>{workspaceModel === model && <strong aria-label="Selected">✓</strong>}</button>)}
+                  </div>)}
                   <div className="run-option-separator" />
                   <div className="run-option-section-title">Reasoning</div>
                   {!reasoningSupported && <div className="run-option-disabled-note">Not supported by {selectedModel}</div>}
