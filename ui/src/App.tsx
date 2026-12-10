@@ -637,6 +637,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelCapabilities, setModelCapabilities] = useState<Record<string, { chat?: boolean; code?: boolean; vision?: boolean; image_generation?: boolean; audio_stt?: boolean }>>({});
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [newName, setNewName] = useState("");
@@ -697,8 +698,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const projData = (await projRes.json()) as Project[];
     const setData = (await setRes.json()) as Settings;
     if (modRes.ok) {
-      const modData = (await modRes.json()) as { models?: string[]; model_context_limits?: Record<string, unknown> };
+      const modData = (await modRes.json()) as { models?: string[]; model_context_limits?: Record<string, unknown>; model_capabilities?: Record<string, { chat?: boolean; code?: boolean; vision?: boolean; image_generation?: boolean; audio_stt?: boolean }> };
       setAvailableModels(modData.models ?? []);
+      setModelCapabilities(modData.model_capabilities ?? {});
       // Provider discovery can add models after the local model allow-list was
       // saved. Keep newly discovered Cloudflare models selectable instead of
       // silently hiding them behind that stale allow-list.
@@ -1323,6 +1325,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     ? "Sending stop request…" : currentStop?.phase === "acknowledged" ? "Stopping…" : null;
   const activeProject = projects.find((p) => p.id === activeProjectId);
   const selectedModel = workspaceModel || activeProject?.coding_model || settings?.coding_model || "auto";
+  const modelCapabilityLabel = (model: string) => {
+    const caps = modelCapabilities[model];
+    if (!caps) return "";
+    return [caps.image_generation && "Image", caps.vision && "Vision", caps.chat && "Chat", caps.code && "Code", caps.audio_stt && "Speech"].filter(Boolean).join(" · ");
+  };
   const reasoningSupported = /^(gpt-6|gpt-5|o3|o4|gemini-4-neon|gemini-4-carbon|gemini-3\.5-(flash-lite|pro)|claude-sonnet-5|claude-opus-4)/i.test(selectedModel);
   useEffect(() => {
     if (!reasoningSupported && reasoningEffort !== "auto") setReasoningEffort("auto");
@@ -1484,6 +1491,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 12px; }
         .run-option-popover button:hover, .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
         .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
+        .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .run-option-model-label small { color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 10px; font-weight: 500; }
         .run-option-popover button:disabled { opacity: .45; cursor: not-allowed; }
         .run-option-disabled-note { padding: 5px 9px 7px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
         @keyframes progress-card-in { from { transform: translateY(4px); opacity: .7; } to { transform: translateY(0); opacity: 1; } }
@@ -2648,7 +2657,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <div className="run-option-popover">
                   <div className="run-option-section-title">Model</div>
                   {[{ value: "", label: `Default model (${activeProject?.coding_model || settings?.coding_model || "auto"})` }, { value: "auto", label: "Auto (by role)" }, ...(enabledModels && enabledModels.length > 0 ? availableModels.filter((m) => enabledModels.includes(m)) : availableModels).map((m) => ({ value: m, label: m }))].map((option) => (
-                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={(event) => { setWorkspaceModel(option.value); }}><span aria-hidden="true">▱</span><span>{option.label}</span>{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
+                    <button key={option.value || "default"} type="button" className={workspaceModel === option.value ? "is-selected" : ""} onClick={() => { setWorkspaceModel(option.value); }}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>{option.label}</span>{option.value && modelCapabilityLabel(option.value) && <small>{modelCapabilityLabel(option.value)}</small>}</span>{workspaceModel === option.value && <strong aria-label="Selected">✓</strong>}</button>
                   ))}
                   <div className="run-option-separator" />
                   <div className="run-option-section-title">Reasoning</div>
