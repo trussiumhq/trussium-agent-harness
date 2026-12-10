@@ -1346,7 +1346,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const visible = configured.filter((m) => m && m !== "auto" && (!modelSearch.trim() || m.toLowerCase().includes(modelSearch.trim().toLowerCase())) && modelCapabilityMatches(m));
     const groups: Record<string, string[]> = { Google: [], Cloudflare: [], Local: [], Other: [] };
     visible.forEach((model) => {
-      const group = model.startsWith("@cf/") ? "Cloudflare" : /^gemini/i.test(model) ? "Google" : /^(qwen|hf\.co\/prism-ml|bonsai)/i.test(model) || !model.includes("/") ? "Local" : "Other";
+      const group = model.startsWith("@cf/") ? "Cloudflare" : /^gemini/i.test(model) ? "Google" : /^qwen/i.test(model) || (!model.includes("/") && !/^hf\.co\//i.test(model)) ? "Local" : "Other";
       groups[group].push(model);
     });
     return groups;
