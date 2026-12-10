@@ -1346,7 +1346,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const visible = configured.filter((m) => m && m !== "auto" && (!modelSearch.trim() || m.toLowerCase().includes(modelSearch.trim().toLowerCase())) && modelCapabilityMatches(m));
     const groups: Record<string, string[]> = { Google: [], Cloudflare: [], Local: [], Other: [] };
     visible.forEach((model) => {
-      const group = model.startsWith("@cf/") ? "Cloudflare" : /^(gemini|gpt|claude)/i.test(model) ? "Google" : !model.includes("/") ? "Local" : "Other";
+      const group = model.startsWith("@cf/") ? "Cloudflare" : /^gemini/i.test(model) ? "Google" : /^(qwen|hf\.co\/prism-ml|bonsai)/i.test(model) || !model.includes("/") ? "Local" : "Other";
       groups[group].push(model);
     });
     return groups;
@@ -1508,18 +1508,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-divider { width: 1px; height: 18px; background: ${isLight ? "#cbd5e1" : "#475569"}; margin: 0 2px; }
         .run-option-section-title { padding: 7px 9px 4px; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 11px; font-weight: 800; }
         .run-option-separator { height: 1px; margin: 5px 4px; background: ${isLight ? "#e2e8f0" : "#334155"}; }
-        .run-option-popover { position: absolute; z-index: 20; bottom: calc(100% + 5px); top: auto; left: 0; min-width: 220px; padding: 6px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 12px; background: ${isLight ? "#fff" : "#111827"}; box-shadow: 0 14px 34px rgba(15,23,42,.18); }
-        .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 12px; }
-        .run-option-popover button:hover, .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
+        .run-option-popover { position: absolute; z-index: 20; bottom: calc(100% + 5px); top: auto; left: 0; width: min(468px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 48px)); overflow-y: auto; box-sizing: border-box; padding: 12px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 18px; background: ${isLight ? "#fff" : "#111827"}; box-shadow: 0 14px 34px rgba(15,23,42,.18); }
+        .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 10px 12px; margin: 2px 0; border: 0; border-radius: 12px; background: ${isLight ? "#f1f1f1" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 14px; }
+        .run-option-popover button:hover { background: ${isLight ? "#e6eefb" : "#223b61"}; }
+        .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.28)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
         .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
         .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .run-option-model-label small { color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 10px; font-weight: 500; }
-        .run-option-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid ${isLight ? "#bfdbfe" : "#334155"}; border-radius: 8px; background: ${isLight ? "#f8fbff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 12px; margin-bottom: 7px; }
+        .run-option-search { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid ${isLight ? "#bfdbfe" : "#334155"}; border-radius: 10px; background: ${isLight ? "#f8fbff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 13px; margin-bottom: 8px; outline: none; }
+        .run-option-search:focus { border-color: ${isLight ? "#60a5fa" : "#3b82f6"}; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.14)" : "rgba(59,130,246,.2)"}; }
         .run-option-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 7px; }
         .run-option-filters button { width: auto; padding: 4px 8px; font-size: 10px; border: 1px solid ${isLight ? "#bfdbfe" : "#334155"}; background: transparent; }
         .run-option-filters button.is-active { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
         .run-option-model-group { border-top: 1px solid ${isLight ? "#e2e8f0" : "#334155"}; margin-top: 5px; padding-top: 4px; }
-        .run-option-model-group .run-option-group-header { font-weight: 700; padding: 7px 8px; }
+        .run-option-model-group .run-option-group-header { font-weight: 700; padding: 10px 12px; }
         .run-option-group-header span:last-child { margin-left: auto; }
         .run-option-popover button:disabled { opacity: .45; cursor: not-allowed; }
         .run-option-disabled-note { padding: 5px 9px 7px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
