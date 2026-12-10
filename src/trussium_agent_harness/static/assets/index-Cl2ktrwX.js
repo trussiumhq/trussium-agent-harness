@@ -137,6 +137,8 @@ Error generating stack: `+l.message+`
         .run-option-popover button.is-selected { background: ${m?"#dbeafe":"rgba(59,130,246,.28)"}; color: ${m?"#1d4ed8":"#bfdbfe"}; }
         .run-option-popover button strong { margin-left: auto; color: ${m?"#2563eb":"#93c5fd"}; }
         .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .run-option-model-row .run-option-model-label { flex-direction: row; align-items: center; gap: 14px; width: 100%; }
+        .run-option-model-row .run-option-capabilities { margin-top: 0; flex: 0 0 auto; }
         .run-option-model-row .run-option-model-label > span:first-child { font-size: 13px; font-weight: 700; }
         .run-option-model-row { background: transparent !important; border-radius: 0 !important; border-bottom: 1px solid ${m?"#dbe5f1":"#334155"} !important; padding: 8px 10px !important; }
         .run-option-model-row:last-child { border-bottom: 0 !important; }
