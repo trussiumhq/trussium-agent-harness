@@ -2765,11 +2765,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             {settingsSection === "providers" && <>
             <h3 id="settings-providers" className="settings-section-title">Provider credentials</h3>
             <label className="settings-provider-field">MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label className="settings-provider-field" style={{ fontSize: 11 }}>GEMINI_API_KEY (BYO)<input type="password" placeholder="AIza..." value={settings.gemini_api_key || ""} onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>CF_ACCOUNT_ID (Cloudflare Workers AI)<input type="text" placeholder="32-char Account ID" value={settings.cf_account_id || ""} onChange={(e) => setSettings({ ...settings, cf_account_id: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-provider-field" style={{ fontSize: 11 }}>CF_API_TOKEN (Cloudflare Workers AI)<input type="password" placeholder="Cloudflare API Token" value={settings.cf_api_token || ""} onChange={(e) => setSettings({ ...settings, cf_api_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label className="settings-provider-field" style={{ fontSize: 11 }}>OPENAI_API_KEY (BYO)<input type="password" placeholder="sk-..." value={settings.openai_api_key || ""} onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
-            <label className="settings-provider-field" style={{ fontSize: 11 }}>ANTHROPIC_API_KEY (BYO)<input type="password" placeholder="sk-ant-..." value={settings.anthropic_api_key || ""} onChange={(e) => setSettings({ ...settings, anthropic_api_key: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             </>}
             {settingsSection === "models" && <>
             <label className="settings-model-field" style={{ fontSize: 11 }}>
