@@ -699,6 +699,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (modRes.ok) {
       const modData = (await modRes.json()) as { models?: string[]; model_context_limits?: Record<string, unknown> };
       setAvailableModels(modData.models ?? []);
+      // Provider discovery can add models after the local model allow-list was
+      // saved. Keep newly discovered Cloudflare models selectable instead of
+      // silently hiding them behind that stale allow-list.
+      const discoveredCloudflare = (modData.models ?? []).filter((model) => model.startsWith("@cf/"));
+      if (discoveredCloudflare.length > 0) {
+        setEnabledModels((current) => {
+          if (!current) return current;
+          const next = Array.from(new Set([...current, ...discoveredCloudflare]));
+          if (next.length !== current.length) localStorage.setItem("trussium_enabled_models", JSON.stringify(next));
+          return next;
+        });
+      }
       const limits = new Map<string, number>();
       for (const [model, value] of Object.entries(modData.model_context_limits ?? {})) {
         const limit = tokenCount(value);
