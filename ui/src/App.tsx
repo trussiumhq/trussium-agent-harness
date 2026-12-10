@@ -1529,6 +1529,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-filters button.is-active { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.25)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
         .run-option-model-group { border-top: 1px solid ${isLight ? "#e2e8f0" : "#334155"}; margin-top: 5px; padding-top: 4px; }
         .run-option-model-group .run-option-group-header { font-weight: 700; padding: 8px 9px; }
+        .run-option-model-group .run-option-group-header > span:first-child { width: 18px; text-align: center; font-size: 15px; font-weight: 800; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
+        .run-option-model-group:nth-of-type(2) .run-option-group-header > span:first-child { color: ${isLight ? "#f97316" : "#fb923c"}; }
+        .run-option-model-group:nth-of-type(3) .run-option-group-header > span:first-child { color: ${isLight ? "#1e3a8a" : "#93c5fd"}; }
         .run-option-group-header span:last-child { margin-left: auto; }
         .run-option-popover button:disabled { opacity: .45; cursor: not-allowed; }
         .run-option-disabled-note { padding: 5px 9px 7px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
