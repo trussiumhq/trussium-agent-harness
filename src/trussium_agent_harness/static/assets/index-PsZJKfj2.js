@@ -460,8 +460,9 @@ Error generating stack: `+l.message+`
         .settings-provider-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
         .settings-provider-card { display: grid; gap: 8px; min-height: 132px; padding: 16px; border: 1px solid ${y?"#dbe5f1":"#334155"}; border-radius: 12px; background: ${y?"#ffffff":"#172033"}; color: ${y?"#0f172a":"#e2e8f0"}; }
         .settings-provider-card.is-disabled { opacity: .55; }
-        .settings-provider-config { display: grid; gap: 5px; margin-top: 8px; font-size: 11px; }
-        .settings-provider-config input { min-height: 36px; padding: 7px 9px; box-sizing: border-box; }
+        .settings-provider-config { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; margin-top: 8px; font-size: 11px; box-sizing: border-box; }
+        .settings-provider-config label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+        .settings-provider-config input { display: block; width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 9px; box-sizing: border-box; }
         .settings-account-page { display: grid; gap: 16px; max-width: 960px; }
         .settings-account-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px; border: 1px solid #bfdbfe; border-radius: 14px; background: linear-gradient(135deg, #eff6ff, #ffffff); }
         .settings-account-hero h3 { margin: 0 0 4px; color: #0f172a; font-size: 18px; }
