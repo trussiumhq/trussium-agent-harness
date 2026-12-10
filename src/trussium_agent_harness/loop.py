@@ -492,7 +492,11 @@ class AgentHarness:
         # Catalog names do not attest modality or tool support, so the legacy
         # contract cannot safely select another model on a failed or invalid reply.
         payload: dict[str, Any] = {"model": model, "messages": messages}
-        if self._config.max_tokens is not None:
+        # The runtime's provider-neutral chat contract does not accept the
+        # legacy max_tokens field for local Ollama requests.  The harness
+        # enforces its own output budget after the response, so omitting this
+        # transport hint keeps local and cloud providers compatible.
+        if self._config.max_tokens is not None and not self._config.trussium_url.startswith("http://127.0.0.1:9000"):
             payload["max_tokens"] = self._config.max_tokens
         if tools:
             payload["tools"] = tools
