@@ -138,7 +138,10 @@ Error generating stack: `+l.message+`
         .run-option-popover button strong { margin-left: auto; color: ${m?"#2563eb":"#93c5fd"}; }
         .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .run-option-model-row .run-option-model-label > span:first-child { font-size: 13px; font-weight: 700; }
-        .run-option-model-row.is-selected { background: ${m?"#d5e8fc":"rgba(59,130,246,.28)"}; }
+        .run-option-model-row { background: transparent !important; border-radius: 0 !important; border-bottom: 1px solid ${m?"#dbe5f1":"#334155"} !important; padding: 8px 10px !important; }
+        .run-option-model-row:last-child { border-bottom: 0 !important; }
+        .run-option-model-row:hover { background: ${m?"#eef6ff":"#1e3a63"} !important; }
+        .run-option-model-row.is-selected { background: ${m?"#d5e8fc":"rgba(59,130,246,.28)"} !important; }
         .run-option-model-label small { color: ${m?"#64748b":"#94a3b8"}; font-size: 10px; font-weight: 500; }
         .run-option-capabilities { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; }
         .run-option-capabilities small { display: inline-flex; align-items: center; padding: 3px 12px; border-radius: 999px; background: ${m?"#dbeafe":"#1e3a63"}; color: ${m?"#1e3a8a":"#bfdbfe"}; font-size: 10px; line-height: 1; }
