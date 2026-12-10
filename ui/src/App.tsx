@@ -1509,7 +1509,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-divider { width: 1px; height: 18px; background: ${isLight ? "#cbd5e1" : "#475569"}; margin: 0 2px; }
         .run-option-section-title { padding: 7px 9px 4px; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 11px; font-weight: 800; }
         .run-option-separator { height: 1px; margin: 5px 4px; background: ${isLight ? "#e2e8f0" : "#334155"}; }
-        .run-option-popover { position: absolute; z-index: 20; bottom: calc(100% + 5px); top: auto; left: 0; width: min(455px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 48px)); overflow-y: auto; box-sizing: border-box; padding: 8px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 14px; background: ${isLight ? "#fff" : "#111827"}; box-shadow: 0 14px 34px rgba(15,23,42,.18); }
+        .run-option-popover { position: absolute; z-index: 20; bottom: calc(100% + 5px); top: auto; left: 0; width: min(760px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 48px)); overflow-y: auto; box-sizing: border-box; padding: 8px; border: 1px solid ${isLight ? "#cbd5e1" : "#334155"}; border-radius: 14px; background: ${isLight ? "#fff" : "#111827"}; box-shadow: 0 14px 34px rgba(15,23,42,.18); }
         .run-option-popover button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 9px; margin: 1px 0; border: 0; border-radius: 9px; background: ${isLight ? "#f1f1f1" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; cursor: pointer; text-align: left; font-size: 12px; }
         .run-option-popover button:hover { background: ${isLight ? "#e6eefb" : "#223b61"}; }
         .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.28)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
@@ -1517,7 +1517,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .run-option-model-row .run-option-model-label { flex-direction: row; align-items: center; gap: 14px; width: 100%; }
         .run-option-model-row .run-option-capabilities { margin-top: 0; flex: 0 0 auto; }
-        .run-option-model-row .run-option-model-label > span:first-child { font-size: 13px; font-weight: 700; }
+        .run-option-model-row .run-option-model-label > span:first-child { font-size: 13px; font-weight: 700; white-space: nowrap; }
         .run-option-model-row { background: transparent !important; border-radius: 0 !important; border-bottom: 1px solid ${isLight ? "#dbe5f1" : "#334155"} !important; padding: 8px 10px !important; }
         .run-option-model-row:last-child { border-bottom: 0 !important; }
         .run-option-model-row:hover { background: ${isLight ? "#eef6ff" : "#1e3a63"} !important; }
@@ -1526,7 +1526,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-capabilities { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; }
         .run-option-capabilities small { display: inline-flex; align-items: center; padding: 3px 12px; border-radius: 999px; background: ${isLight ? "#dbeafe" : "#1e3a63"}; color: ${isLight ? "#1e3a8a" : "#bfdbfe"}; font-size: 10px; line-height: 1; }
         .run-option-model-row.is-selected .run-option-capabilities small { padding: 4px 13px; border: 1px solid ${isLight ? "#ffffff" : "#60a5fa"}; background: transparent; color: ${isLight ? "#1e3a8a" : "#bfdbfe"}; }
-        .run-option-check { display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: 50%; background: #1677e8; color: #fff !important; font-size: 18px; line-height: 1; }
+        .run-option-check { display: inline-block; width: auto; height: auto; margin-left: auto; border-radius: 0; background: transparent; color: #1677e8 !important; font-size: 22px; line-height: 1; }
+        @media (max-width: 680px) { .run-option-popover { width: calc(100vw - 24px); } .run-option-model-row .run-option-model-label { flex-wrap: wrap; gap: 6px; } .run-option-model-row .run-option-model-label > span:first-child { white-space: normal; } }
         .run-option-search { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid ${isLight ? "#93c5fd" : "#334155"}; border-radius: 8px; background: ${isLight ? "#f8fbff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 11px; margin-bottom: 5px; outline: none; }
         .run-option-search:focus { border-color: ${isLight ? "#60a5fa" : "#3b82f6"}; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.14)" : "rgba(59,130,246,.2)"}; }
         .run-option-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 7px; }
