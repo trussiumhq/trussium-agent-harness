@@ -1333,6 +1333,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (!caps) return "";
     return [caps.image_generation && "Image", caps.vision && "Vision", caps.chat && "Chat", caps.code && "Code", caps.audio_stt && "Speech"].filter(Boolean).join(" · ");
   };
+  const modelCapabilityItems = (model: string) => modelCapabilityLabel(model).split(" · ").filter(Boolean);
   const modelCapabilityMatches = (model: string) => {
     const caps = modelCapabilities[model] ?? {};
     if (modelCapabilityFilter === "all") return true;
@@ -1514,7 +1515,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .run-option-popover button.is-selected { background: ${isLight ? "#dbeafe" : "rgba(59,130,246,.28)"}; color: ${isLight ? "#1d4ed8" : "#bfdbfe"}; }
         .run-option-popover button strong { margin-left: auto; color: ${isLight ? "#2563eb" : "#93c5fd"}; }
         .run-option-model-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .run-option-model-row .run-option-model-label > span:first-child { font-size: 13px; font-weight: 700; }
+        .run-option-model-row.is-selected { background: ${isLight ? "#d5e8fc" : "rgba(59,130,246,.28)"}; }
         .run-option-model-label small { color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 10px; font-weight: 500; }
+        .run-option-capabilities { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; }
+        .run-option-capabilities small { display: inline-flex; align-items: center; padding: 3px 12px; border-radius: 999px; background: ${isLight ? "#dbeafe" : "#1e3a63"}; color: ${isLight ? "#1e3a8a" : "#bfdbfe"}; font-size: 10px; line-height: 1; }
+        .run-option-model-row.is-selected .run-option-capabilities small { padding: 4px 13px; border: 1px solid ${isLight ? "#ffffff" : "#60a5fa"}; background: transparent; color: ${isLight ? "#1e3a8a" : "#bfdbfe"}; }
+        .run-option-check { display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; border-radius: 50%; background: #1677e8; color: #fff !important; font-size: 18px; line-height: 1; }
         .run-option-search { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid ${isLight ? "#93c5fd" : "#334155"}; border-radius: 8px; background: ${isLight ? "#f8fbff" : "#172033"}; color: ${isLight ? "#0f172a" : "#e2e8f0"}; font-size: 11px; margin-bottom: 5px; outline: none; }
         .run-option-search:focus { border-color: ${isLight ? "#60a5fa" : "#3b82f6"}; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.14)" : "rgba(59,130,246,.2)"}; }
         .run-option-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 7px; }
@@ -2692,7 +2699,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <button type="button" className={workspaceModel === "auto" ? "is-selected" : ""} onClick={() => setWorkspaceModel("auto")}><span aria-hidden="true">▱</span><span>Auto (by role)</span>{workspaceModel === "auto" && <strong aria-label="Selected">✓</strong>}</button>
                   {Object.entries(groupedModelOptions).filter(([, models]) => models.length > 0).map(([group, models]) => <div className="run-option-model-group" key={group}>
                     <button type="button" className="run-option-group-header" onClick={() => setOpenModelGroups((current) => ({ ...current, [group]: !current[group] }))}><span>{group === "Cloudflare" ? "☁" : group === "Local" ? "⌂" : group === "Google" ? "G" : "▱"}</span><span>{group === "Cloudflare" ? "Cloudflare Workers AI" : group === "Google" ? "Google Gemini" : group}{` (${models.length})`}</span><span>{openModelGroups[group] ? "⌃" : "⌄"}</span></button>
-                    {openModelGroups[group] && models.map((model) => <button key={model} type="button" className={workspaceModel === model ? "is-selected" : ""} onClick={() => setWorkspaceModel(model)}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>{model}</span><small>{modelCapabilityLabel(model) || "Model"}</small></span>{workspaceModel === model && <strong aria-label="Selected">✓</strong>}</button>)}
+                    {openModelGroups[group] && models.map((model) => <button key={model} type="button" className={`run-option-model-row${workspaceModel === model ? " is-selected" : ""}`} onClick={() => setWorkspaceModel(model)}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>{model}</span><span className="run-option-capabilities">{modelCapabilityItems(model).map((capability) => <small key={capability}>{capability}</small>)}</span></span>{workspaceModel === model && <strong className="run-option-check" aria-label="Selected">✓</strong>}</button>)}
                   </div>)}
                   <div className="run-option-separator" />
                   <div className="run-option-section-title">Reasoning</div>
