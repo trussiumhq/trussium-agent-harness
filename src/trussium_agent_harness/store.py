@@ -60,8 +60,8 @@ class HarnessSettings(BaseModel):
     trussium_url: str = DEFAULT_LOCAL_TRUSSIUM_URL
     mcp_sandbox_url: str = DEFAULT_LOCAL_SANDBOX_URL
     mcp_sandbox_token: str = ""
-    coding_model: str = "gpt-4.1-mini"
-    vision_model: str = "gpt-4.1-mini"
+    coding_model: str = "gemini-3.5-flash-lite"
+    vision_model: str = "gemini-3.5-flash-lite"
     fallback_model: str = ""
     gemini_api_key: str = ""
     openai_api_key: str = ""
@@ -239,6 +239,20 @@ class HarnessStore:
                         defaults.screenshot_max_dim,
                         defaults.approval_mode,
                     ),
+                )
+            else:
+                # Migrate the old self-hosted default introduced by the
+                # provider-catalog regression, without overwriting an explicit
+                # model choice made by the user.
+                self._conn.execute(
+                    """
+                    UPDATE settings
+                    SET coding_model = ?, vision_model = ?
+                    WHERE id = 1 AND coding_model = 'gpt-4.1-mini'
+                      AND vision_model = 'gpt-4.1-mini'
+                    """,
+                    (HarnessSettings.model_fields["coding_model"].default,
+                     HarnessSettings.model_fields["vision_model"].default),
                 )
             self._conn.commit()
 

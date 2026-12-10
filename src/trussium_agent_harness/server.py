@@ -510,10 +510,23 @@ def create_app(
             byo_models.extend(["gpt-6.2-astra", "gpt-5.4", "gpt-4.1-mini"])
         if settings.anthropic_api_key.strip():
             byo_models.extend(["claude-sonnet-5.5", "claude-opus-4.5"])
-        if settings.gemini_api_key.strip():
-            byo_models.extend(
-                ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-pro"]
-            )
+        # Keep provider models discoverable in self-hosted mode even before a
+        # key is entered; execution will report a clear credentials error until
+        # the Gemini provider is configured.
+        byo_models.extend(
+            [
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-3.1-flash-lite-image",
+                "gemini-3.5-flash-lite",
+                "gemini-3.5-pro",
+                "gemini-3.8-flash-lite",
+                "gemini-4-hydrogen",
+                "gemini-4-neon",
+                "gemini-4-carbon",
+            ]
+        )
         for model_name in byo_models:
             if model_name not in discovered:
                 discovered.append(model_name)
@@ -998,10 +1011,17 @@ def create_app(
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
     @app.get("/")
+    @app.get("/workspace")
+    @app.get("/workspace/session/{session_id}")
+    @app.get("/projects")
+    @app.get("/settings/{section}")
     async def index() -> Any:
         index_file = ui_dir / "index.html"
         if index_file.is_file():
-            return FileResponse(index_file)
+            # The HTML points at a content-hashed bundle. Do not let the browser
+            # keep an old index.html after a rebuild, otherwise the new UI fixes
+            # appear not to have deployed until a cache-busting URL is used.
+            return FileResponse(index_file, headers={"Cache-Control": "no-store, max-age=0"})
         return HTMLResponse(
             "<html><body><h1>Trussium Agent Harness API</h1>"
             "<p>Build the frontend in <code>ui/</code> to serve the web UI.</p></body></html>"

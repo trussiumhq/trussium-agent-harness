@@ -1,5 +1,5 @@
 import { TaskProgress } from "./TaskProgress";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
@@ -60,6 +60,47 @@ interface AcceptedConversationPrompt extends SessionMessage {
   scope: string;
   run_id: string;
   role: "user";
+}
+
+/** Render image payloads as media instead of exposing their base64 envelope. */
+function renderMessageContent(content: string, isLight: boolean): ReactNode {
+  const value = content.trim();
+  let mediaType = "image/png";
+  let data = "";
+  let text = content;
+  try {
+    const parsed = JSON.parse(value) as { image_data?: unknown; image_media_type?: unknown; data?: unknown; mime_type?: unknown };
+    if (typeof parsed.image_data === "string") {
+      data = parsed.image_data;
+      mediaType = typeof parsed.image_media_type === "string" ? parsed.image_media_type : mediaType;
+      text = "";
+    } else if (typeof parsed.data === "string" && /^image\//i.test(String(parsed.mime_type ?? ""))) {
+      data = parsed.data;
+      mediaType = String(parsed.mime_type);
+      text = "";
+    }
+  } catch {
+    // Plain text or a markdown/data URI follows below.
+  }
+  const dataUri = value.match(/data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
+  if (!data && dataUri) {
+    mediaType = dataUri[1];
+    data = dataUri[2].replace(/\s+/g, "");
+    text = "";
+  }
+  // Some providers return a bare base64 image. Only treat long, valid payloads as media.
+  if (!data && /^[a-z0-9+/\s]+=*$/i.test(value) && value.replace(/\s+/g, "").length > 512) {
+    data = value.replace(/\s+/g, "");
+    text = "";
+  }
+  if (data) {
+    return <img src={`data:${mediaType};base64,${data}`} alt="Generated result" title="Generated image" style={{ display: "block", maxWidth: "100%", maxHeight: 520, borderRadius: 10, border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, objectFit: "contain", background: isLight ? "#f8fafc" : "#111827" }} />;
+  }
+  const parts = text.split(/(data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+)/ig);
+  return <>{parts.map((part, index) => {
+    const match = part.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i);
+    return match ? <img key={index} src={part} alt="Generated result" style={{ display: "block", maxWidth: "100%", maxHeight: 520, borderRadius: 10 }} /> : <span key={index}>{part}</span>;
+  })}</>;
 }
 
 const maxAcceptedConversationPrompts = 16;
@@ -269,7 +310,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       </main>
     );
   }
-  const [tab, setTab] = useState<Tab>("workspace");
+  const [tab, setTab] = useState<Tab>(() => {
+    const path = window.location.pathname;
+    return path === "/projects" ? "projects" : path.startsWith("/settings") ? "settings" : "workspace";
+  });
   const [activeGoal, setActiveGoal] = useState<{ text: string; status: "paused" | "running"; elapsedMs: number } | null>(null);
   const [goalExpanded, setGoalExpanded] = useState(false);
 
@@ -345,7 +389,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [runContext, setRunContext] = useState<RunContextSample | null>(null);
   const [modelContextLimits, setModelContextLimits] = useState<Map<string, number>>(new Map());
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string>("");
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    const match = window.location.pathname.match(/^\/workspace\/session\/([^/]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  });
   const [sessionFilter, setSessionFilter] = useState<string>("");
   const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<Set<string>>(new Set());
@@ -371,7 +418,32 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<"general" | "providers" | "models" | "runtime" | "account">("general");
+  const [settingsSection, setSettingsSection] = useState<"general" | "providers" | "models" | "runtime" | "account">(() => {
+    const section = window.location.pathname.split("/")[2];
+    return section === "providers" || section === "models" || section === "runtime" || section === "account" ? section : "general";
+  });
+  const routeHydrated = useRef(false);
+  useEffect(() => {
+    if (settings && window.location.pathname.startsWith("/settings")) setSettingsOpen(true);
+  }, [settings]);
+  useEffect(() => {
+    if (!routeHydrated.current) { routeHydrated.current = true; return; }
+    const url = new URL(window.location.href);
+    if (settingsOpen) {
+      url.pathname = `/settings/${settingsSection}`;
+      url.search = "";
+    } else if (tab === "projects") {
+      url.pathname = "/projects";
+      url.search = "";
+    } else if (activeSessionId) {
+      url.pathname = `/workspace/session/${encodeURIComponent(activeSessionId)}`;
+      url.search = "";
+    } else {
+      url.pathname = "/workspace";
+      url.search = "";
+    }
+    window.history.replaceState(null, "", url);
+  }, [tab, settingsOpen, settingsSection, activeSessionId]);
   const [settingsWidth, setSettingsWidth] = useState(480);
   const settingsDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
@@ -391,6 +463,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const events = visibleLiveSteps?.events ?? [];
   const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
+  const runOptionsMenu = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
   const conversationControl = useRef<HTMLInputElement>(null);
@@ -398,6 +471,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const restoreScopeAfterSidebar = useRef(false);
   const scopeOpenedSidebar = useRef(false);
   const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
+
+  useEffect(() => {
+    const closeRunOptionsOnOutsidePointer = (event: PointerEvent) => {
+      const menu = runOptionsMenu.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
+        menu.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", closeRunOptionsOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", closeRunOptionsOnOutsidePointer);
+  }, []);
 
   useLayoutEffect(() => {
     visibleComposerScope.current = composerScope;
@@ -623,6 +707,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (sessRes.ok) {
       const sessData = (await sessRes.json()) as SessionRecord[];
       setSessions(sessData);
+      const routedSession = sessData.find((session) => session.id === activeSessionId);
+      if (routedSession?.project_id) setActiveProjectId(routedSession.project_id);
       if (sessData.length > 0 && !activeSessionId) {
         setActiveSessionId(sessData[0].id);
       }
@@ -1257,14 +1343,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
     && !(oneOffResult?.scope === composerScope && oneOffResult.outcome);
 
-  // A persisted session can outlive a project selection (or belong to a different
-  // project after a refresh). Clear that stale pairing so the composer scope and
-  // grouped session list always describe the same workspace.
-  useEffect(() => {
-    if (!activeProjectId || !activeSession) return;
-    if ((activeSession.project_id || "") !== activeProjectId) setActiveSessionId("");
-  }, [activeProjectId, activeSession]);
-
   useEffect(() => {
     if (settingsOpen) settingsClose.current?.focus();
   }, [settingsOpen]);
@@ -1272,6 +1350,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   return (
     <div
       className="workbench-shell"
+      onClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (!target.closest(".run-option-menu")) runOptionsMenu.current?.removeAttribute("open");
+      }}
       data-scope-sidebar={showLeftSidebar ? "open" : "closed"}
       data-browser-open={showRightBrowser ? "true" : "false"}
       data-settings-open={settingsOpen ? "true" : "false"}
@@ -2268,7 +2350,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         wordBreak: "break-word",
                       }}
                     >
-                      {m.content}
+                      {renderMessageContent(m.content, isLight)}
                     </div>
                     {showProgressAfterMessage && (
                       <TaskProgress
@@ -2560,7 +2642,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </button>
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-              <details className="run-option-menu run-option-menu--grouped" title="Model and reasoning settings">
+              <details ref={runOptionsMenu} className="run-option-menu run-option-menu--grouped" title="Model and reasoning settings">
                 <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">
                   <div className="run-option-section-title">Model</div>
