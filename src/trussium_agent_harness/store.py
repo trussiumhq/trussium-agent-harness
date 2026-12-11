@@ -101,6 +101,7 @@ class SessionCreate(BaseModel):
 class SessionUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     archived: bool | None = None
+    project_id: str | None = None
 
 
 class SessionMessage(BaseModel):
@@ -464,6 +465,18 @@ class HarnessStore:
             cur = self._conn.execute(
                 "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
                 (cleaned, now, session_id),
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_session(session_id)
+
+    def set_session_project(self, session_id: str, project_id: str | None) -> SessionRecord | None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE sessions SET project_id = ?, updated_at = ? WHERE id = ?",
+                (project_id, now, session_id),
             )
             self._conn.commit()
             if cur.rowcount == 0:

@@ -669,6 +669,8 @@ def create_app(
             updated = active_store.rename_session(session_id, payload.title)
         if updated is not None and payload.archived is not None:
             updated = active_store.set_session_archived(session_id, payload.archived)
+        if updated is not None and "project_id" in payload.model_fields_set:
+            updated = active_store.set_session_project(session_id, payload.project_id)
         if updated is None:
             raise HTTPException(status_code=404, detail="session_not_found")
         return updated

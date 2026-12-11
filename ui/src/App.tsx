@@ -2083,7 +2083,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </button>
 
         <div>
-          <div style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8", marginBottom: 6, padding: "0 4px" }}>Projects ⌄</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, padding: "0 4px" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8" }}>Projects ⌄</span>
+            <button type="button" aria-label="New project" title="New project" onClick={() => setTab("projects")} style={{ width: 20, height: 20, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>+</button>
+          </div>
           <div className="session-preview-list" aria-label="Projects and conversations" style={{ display: "grid", gap: 4 }}>
             {projects.map((project) => {
               const projectSessions = visibleSessions.filter((s) => s.project_id === project.id);
@@ -2548,6 +2551,33 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </span>
             </summary>
             <div className="run-scope-panel" role="group" aria-label="Change run scope">
+              {activeSession && (
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: isLight ? "#334155" : "#cbd5e1", marginBottom: 8 }}>
+                  <span>Project</span>
+                  <select
+                    value={activeSession.project_id || ""}
+                    onChange={async (e) => {
+                      const nextProjectId = e.target.value || null;
+                      const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(activeSession.id)}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ project_id: nextProjectId }),
+                      });
+                      if (res.ok) {
+                        const updated = (await res.json()) as SessionRecord;
+                        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+                        setActiveProjectId(updated.project_id || "");
+                      }
+                    }}
+                    style={{ ...inputStyle, fontSize: 11, padding: "3px 6px" }}
+                  >
+                    <option value="">None (Recent)</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("workspace")}>Change workspace</button>
               <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
             </div>
