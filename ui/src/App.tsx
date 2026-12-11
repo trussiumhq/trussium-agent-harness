@@ -2156,25 +2156,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           })()}
         </div>
 
-        {tab === "projects" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <div><div style={{ fontSize: 16, fontWeight: 700, color: isLight ? "#0f172a" : "#f8fafc" }}>Projects</div><div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>Workspaces and linked runtimes</div></div>
-              <button type="button" onClick={() => setNewProjectOpen(true)} style={{ padding: "7px 9px", borderRadius: 7, border: 0, background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>+ New project</button>
-            </div>
-            <div style={{ display: "grid", gap: 7, marginTop: 4 }}>
-              {projects.length === 0 && <div style={{ padding: 12, borderRadius: 9, border: "1px dashed #64748b", color: "#94a3b8", fontSize: 11 }}>No projects yet. Create one to link a folder and runtime.</div>}
-              {projects.map((p) => (
-                <article key={p.id} style={{ padding: 10, borderRadius: 9, border: `1px solid ${activeProjectId === p.id ? "#60a5fa" : "#334155"}`, background: activeProjectId === p.id ? "#172a46" : "#0f172a", color: "#e2e8f0" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "start" }}><strong style={{ fontSize: 12 }}>{p.name}</strong><span style={{ fontSize: 10, color: "#93c5fd" }}>{activeProjectId === p.id ? "Active" : "Ready"}</span></div>
-                  <div style={{ marginTop: 5, fontSize: 10, color: "#94a3b8" }}>{p.target} · {p.folder_path ? "1 linked folder" : "No linked folder"}</div>
-                  <div style={{ display: "flex", gap: 5, marginTop: 8 }}><button type="button" onClick={() => { selectProject(p.id); setTab("workspace"); }} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #3b82f6", background: "#1d4ed8", color: "#fff", cursor: "pointer", fontSize: 10 }}>Open</button><button type="button" onClick={() => void deleteProject(p.id)} style={{ padding: "4px 7px", borderRadius: 5, border: "1px solid #ef4444", background: "transparent", color: "#fca5a5", cursor: "pointer", fontSize: 10 }}>Remove</button></div>
-                </article>
-              ))}
-            </div>
-          </div>
-        )}
-
         {newProjectOpen && (
           <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewProjectOpen(false); }}>
             <section role="dialog" aria-modal="true" aria-labelledby="new-project-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
