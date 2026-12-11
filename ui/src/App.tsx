@@ -1975,13 +1975,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           background-color: #ffffff !important;
           color: #0f172a !important;
         }
-        [data-theme="dark"] button {
+        [data-theme="dark"] button:not(.account-signin-btn) {
           background-color: rgba(255, 255, 255, 0.08) !important;
           backdrop-filter: blur(8px);
           transition: background-color 0.15s ease, border-color 0.15s ease;
         }
-        [data-theme="dark"] button:hover:not(:disabled) {
+        [data-theme="dark"] button:not(.account-signin-btn):hover:not(:disabled) {
           background-color: rgba(255, 255, 255, 0.14) !important;
+        }
+        .account-signin-btn {
+          background-color: #2563eb !important;
+          color: #ffffff !important;
+        }
+        .account-signin-btn:hover:not(:disabled) {
+          background-color: #1d4ed8 !important;
         }
         [data-theme="light"] button {
           background-color: rgba(15, 23, 42, 0.06) !important;
@@ -2961,7 +2968,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div className="settings-general-card"><div><strong>Local runtime</strong><span>Run agents on your local runtime environment.</span></div><input value="/usr/local/trussium-runtime" readOnly aria-label="Runtime path" /><div className="settings-card-status">● Ready</div></div>
           </section>}
           {settingsSection === "account" && <section className="settings-account-page" aria-label="Account settings">
-            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div>{authStatus.signed_in ? <span className="settings-status-good">● Signed in</span> : <div style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ color: "#b45309", fontWeight: 700 }}>● {authStatus.auth_error === "expired" ? "Session expired" : "Not signed in"}</span><button type="button" onClick={() => { const cb = `${window.location.origin}/api/auth/callback`; window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(cb)}`, "_blank"); }} style={{ padding: "7px 11px", borderRadius: 7, border: 0, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 700 }}>Sign in</button></div>}</div>
+            <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div>{authStatus.signed_in ? <span className="settings-status-good">● Signed in</span> : <div style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ color: "#b45309", fontWeight: 700 }}>● {authStatus.auth_error === "expired" ? "Session expired" : "Not signed in"}</span><button type="button" className="account-signin-btn" onClick={() => { const cb = `${window.location.origin}/api/auth/callback`; window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(cb)}`, "_blank"); }} style={{ padding: "7px 11px", borderRadius: 7, border: 0, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 700 }}>Sign in</button></div>}</div>
             <div className="settings-account-grid">
               <article className="settings-account-card"><h4>Profile</h4><p className="settings-muted">{authStatus.email || "No cloud account connected"}</p><button type="button">Manage profile</button></article>
               <article className="settings-account-card"><h4>Plan & usage</h4><p className="settings-muted">{authStatus.plan ? `${authStatus.plan} plan · Usage limits apply` : "Sign in to view plan usage"}</p><button type="button">View usage</button></article>
