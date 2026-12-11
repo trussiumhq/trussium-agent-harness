@@ -2110,11 +2110,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               {sessionGroups.map((group) => {
                 const expanded = sessionFilter.trim().length > 0 || expandedSessionGroups.has(group.key) || group.sessions.some((session) => session.id === activeSessionId);
                 return <section key={group.key} aria-label={`${group.label} sessions`} style={{ display: "grid", gap: 4 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
-                    <button type="button" aria-expanded={expanded} onClick={() => setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 6px", border: 0, borderRadius: 6, background: "transparent", color: isLight ? "#475569" : "#94a3b8", cursor: "pointer", fontSize: 11, fontWeight: 700, textAlign: "left" }}>
-                      <span aria-hidden="true" style={{ display: "inline-block", width: 12, fontSize: 10 }}>{expanded ? "⌄" : "›"}</span>
-                      <span style={{ textTransform: "uppercase", letterSpacing: ".04em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{group.label}</span>
-                      {group.target && <span style={{ fontWeight: 400, textTransform: "none", opacity: 0.75, fontSize: 11 }}>({group.target})</span>}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, minWidth: 0, width: "100%" }}>
+                    <button type="button" aria-expanded={expanded} onClick={() => setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, overflow: "hidden", padding: "5px 6px", border: 0, borderRadius: 6, background: "transparent", color: isLight ? "#475569" : "#94a3b8", cursor: "pointer", fontSize: 11, fontWeight: 700, textAlign: "left" }}>
+                      <span aria-hidden="true" style={{ display: "inline-block", width: 12, fontSize: 10, flex: "none" }}>{expanded ? "⌄" : "›"}</span>
+                      <span style={{ textTransform: "uppercase", letterSpacing: ".04em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{group.label}</span>
+                      {group.target && <span style={{ fontWeight: 400, textTransform: "none", opacity: 0.75, fontSize: 11, flex: "none" }}>({group.target})</span>}
                     </button>
                     <button type="button" aria-label={`New conversation in ${group.label}`} title={`New conversation in ${group.label}`} onClick={() => { setActiveProjectId(group.key === "__default__" ? "" : group.key); setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 15, lineHeight: 1, flex: "none" }}>+</button>
                   </div>
