@@ -2205,10 +2205,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         )}
 
 
-        <div style={{ marginTop: "auto", paddingTop: 10, borderTop: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "grid", gap: 6 }}>
-          <button type="button" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} aria-label="Account status" style={{ display: "flex", alignItems: "center", gap: 7, padding: "5px 6px", border: 0, background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", fontSize: 11, textAlign: "left" }}>
-            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: authStatus.signed_in ? "#16a34a" : authStatus.auth_error === "expired" ? "#f59e0b" : "#94a3b8" }} />
-            <span>{authStatus.signed_in ? "Signed in" : authStatus.auth_error === "expired" ? "Session expired · Sign in" : "Not signed in · Sign in"}</span>
+        <div style={{ marginTop: "auto", paddingTop: 10, borderTop: isLight ? "1px solid #e2e8f0" : "1px solid #1e293b", display: "grid", gap: 6 }}>
+          <button type="button" onClick={() => { setSettingsSection("account"); setSettingsOpen(true); }} aria-label="Account status" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 6px", border: 0, borderRadius: 8, background: "transparent", cursor: "pointer", textAlign: "left", width: "100%" }}>
+            <span aria-hidden="true" style={{ position: "relative", width: 32, height: 32, borderRadius: "50%", background: isLight ? "#e2e8f0" : "#1e293b", color: isLight ? "#0f172a" : "#f8fafc", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, flex: "none" }}>
+              {(authStatus.email || "T").slice(0, 1).toUpperCase()}
+              <span style={{ position: "absolute", right: 0, bottom: 0, width: 9, height: 9, borderRadius: "50%", border: `2px solid ${isLight ? "#ffffff" : "#0f172a"}`, background: authStatus.signed_in ? "#22c55e" : authStatus.auth_error === "expired" ? "#f59e0b" : "#94a3b8" }} />
+            </span>
+            <span style={{ display: "grid", minWidth: 0 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: isLight ? "#0f172a" : "#f8fafc", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {authStatus.email || "Trussium Account"}
+              </span>
+              <span style={{ fontSize: 11, color: "#94a3b8" }}>
+                {authStatus.signed_in ? "Connected" : authStatus.auth_error === "expired" ? "Session expired · Sign in" : "Not signed in · Sign in"}
+              </span>
+            </span>
           </button>
         </div>
       </aside>}
