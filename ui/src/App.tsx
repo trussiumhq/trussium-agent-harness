@@ -2415,6 +2415,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                     {showProgressAfterMessage && (
                       <TaskProgress
+                        maxSteps={activeProject?.target === "cloud" ? 12 : 50}
                         events={cachedProgress?.events ?? (isCurrentRun ? events : [])}
                         elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : (isCurrentRun ? runTiming?.elapsedMs ?? 0 : 0)}
                         isActive={isCurrentRun && visibleRunActive}
