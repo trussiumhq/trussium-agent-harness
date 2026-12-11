@@ -2075,8 +2075,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         <button
           type="button"
+          className="account-signin-btn"
           onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
-          style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600, textAlign: "left" }}
+          style={{ width: "100%", padding: "9px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, textAlign: "center" }}
         >
           + New Conversation
         </button>
@@ -2104,36 +2105,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </div>
 
         <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-            <span style={{ fontSize: 11, color: "#94a3b8" }}>Conversations</span>
-            {activeSessionId && (
-              <div style={{ display: "flex", gap: 4 }}>
-                <button type="button" title="Rename conversation" onClick={() => void renameActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
-                  ✎
-                </button>
-                <button type="button" title="Fork session" onClick={() => void forkActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
-                  Fork
-                </button>
-                <button type="button" title="Export markdown" onClick={() => void exportActiveSession()} style={{ padding: "2px 6px", borderRadius: 4, border: "1px solid #27272a", background: "#18181b", color: "#cbd5e1", cursor: "pointer", fontSize: 10 }}>
-                  ↓
-                </button>
-              </div>
-            )}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 11, color: "#94a3b8", margin: "12px 0 4px" }}>
-            <span>Sessions</span>
-            <button type="button" aria-label="New conversation" title="New conversation" onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, borderRadius: 6, border: "1px solid #93c5fd", background: "#e8f1ff", color: "#1d4ed8", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>+</button>
-          </div>
-          <input
-            ref={conversationControl}
-            value={sessionFilter}
-            onChange={(e) => setSessionFilter(e.target.value)}
-            placeholder="Search conversations..."
-            style={{ ...inputStyle, fontSize: 11, marginBottom: 6, padding: "5px 8px" }}
-          />
-          <button type="button" onClick={() => setShowArchivedSessions((value) => !value)} style={{ width: "100%", padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd8e8", background: showArchivedSessions ? (isLight ? "#e8f1ff" : "#172a46") : "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", fontSize: 10, textAlign: "left" }}>
-            {showArchivedSessions ? "Showing archived sessions · Show active" : "Showing active sessions · Show archived"}
-          </button>
           {sessionGroups.length > 0 ? (
             <div className="session-preview-list" aria-label="Sessions grouped by project" style={{ display: "grid", gap: 10, marginTop: 8 }}>
               {sessionGroups.map((group) => {
