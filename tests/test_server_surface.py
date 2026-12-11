@@ -62,3 +62,67 @@ def test_trace_refine_endpoint(tmp_path: Path) -> None:
     )
     assert refine_res.status_code == 200
     assert refine_res.json()["proposal"] is not None
+
+
+def test_start_run_injects_harness_surface_into_system_prompt(tmp_path: Path) -> None:
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    project_dir = tmp_path / "workspace"
+    project_dir.mkdir()
+    captured: dict[str, str] = {}
+
+    class FakeHarness:
+        def set_pause_hook(self, _hook: object) -> None:
+            pass
+
+        def set_cancel_checker(self, _checker: object) -> None:
+            pass
+
+        def set_subagent_cancel_checker(self, _checker: object) -> None:
+            pass
+
+        def run(
+            self, _goal: str, history: object = None, system_prompt: str = ""
+        ) -> dict[str, object]:
+            captured["system_prompt"] = system_prompt
+            return {"status": "finished", "steps": 1, "final_answer": "ok"}
+
+        def close(self) -> None:
+            pass
+
+    def fake_factory(_config: object, _prompt_fn: object, _emit: object) -> FakeHarness:
+        return FakeHarness()
+
+    app = create_app(store=store, harness_factory=fake_factory)
+    client = TestClient(app)
+
+    created = client.post("/api/projects", json={"name": "demo", "folder_path": str(project_dir)})
+    assert created.status_code == 201
+    project_id = created.json()["id"]
+
+    put_res = client.put(
+        f"/api/projects/{project_id}/surface",
+        json={
+            "instructions": "Always run pytest.",
+            "guardrails": "Never skip failing tests.",
+            "lessons": "- Check static build before push.",
+        },
+    )
+    assert put_res.status_code == 200
+
+    run_res = client.post(
+        "/api/runs",
+        json={"goal": "Verify surface injection", "project_id": project_id},
+    )
+    assert run_res.status_code == 201
+
+    import time
+
+    for _ in range(50):
+        if "system_prompt" in captured:
+            break
+        time.sleep(0.02)
+
+    prompt = captured.get("system_prompt", "")
+    assert "Project instructions:\nAlways run pytest." in prompt
+    assert "Project guardrails:\nNever skip failing tests." in prompt
+    assert "Project lessons:\n- Check static build before push." in prompt
