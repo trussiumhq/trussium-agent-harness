@@ -1995,6 +1995,28 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           backdrop-filter: blur(8px);
           transition: background-color 0.15s ease, border-color 0.15s ease;
         }
+        [data-theme="dark"] * {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+        }
+        [data-theme="dark"] *::-webkit-scrollbar {
+          width: 8px;
+          height: 8px;
+        }
+        [data-theme="dark"] *::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        [data-theme="dark"] *::-webkit-scrollbar-thumb {
+          background: rgba(148, 163, 184, 0.28);
+          border-radius: 999px;
+          border: 2px solid transparent;
+          background-clip: content-box;
+        }
+        [data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
+          background: rgba(148, 163, 184, 0.48);
+          border: 2px solid transparent;
+          background-clip: content-box;
+        }
         [data-theme="dark"] button:not(.account-signin-btn):hover:not(:disabled) {
           background-color: rgba(255, 255, 255, 0.14) !important;
         }
