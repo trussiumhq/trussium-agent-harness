@@ -24,7 +24,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m venv .venv
-          .venv/bin/pip install fastapi uvicorn httpx pydantic pytest python-multipart git+https://github.com/trussiumhq/trussium-python.git
+          .venv/bin/pip install fastapi uvicorn httpx pydantic pytest python-multipart websockets git+https://github.com/trussiumhq/trussium-python.git
       - name: Run Python tests
         env:
           PYTHONPATH: src
