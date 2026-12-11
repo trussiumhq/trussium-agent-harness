@@ -25,7 +25,9 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from trussium_agent_harness.demo_runtime import DemoRuntime
 from trussium_agent_harness.harness_surface import HarnessSurface
+from trussium_agent_harness.trace_refiner import propose_from_trace
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
@@ -66,6 +68,17 @@ class ProjectSurfaceUpdate(BaseModel):
 
 class ProjectLessonCreate(BaseModel):
     lesson: str = Field(min_length=1, max_length=2000)
+
+
+class DemoRunRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=8000)
+
+
+class TraceRefineRequest(BaseModel):
+    status: str
+    steps: int = 1
+    final_answer: str = ""
+    events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class RunStartRequest(BaseModel):
@@ -724,6 +737,28 @@ def create_app(
             raise HTTPException(status_code=404, detail="project_not_found")
         lessons = HarnessSurface(Path(project.folder_path)).append_lesson(payload.lesson)
         return {"project_id": project_id, "lessons": lessons}
+
+    @app.post("/api/demo/run")
+    async def run_demo(payload: DemoRunRequest) -> dict[str, Any]:
+        result = DemoRuntime().run(payload.goal)
+        return {
+            "status": result.status,
+            "steps": result.steps,
+            "final_answer": result.final_answer,
+            "events": result.events,
+        }
+
+    @app.post("/api/trace/refine")
+    async def refine_trace(payload: TraceRefineRequest) -> dict[str, Any]:
+        proposal = propose_from_trace(
+            status=payload.status,
+            steps=payload.steps,
+            final_answer=payload.final_answer,
+            events=payload.events,
+        )
+        if proposal is None:
+            return {"proposal": None}
+        return {"proposal": {"lesson": proposal.lesson, "reason": proposal.reason}}
 
     @app.post("/api/sessions/{session_id}/fork", status_code=201)
     async def fork_session(session_id: str, title: str | None = None) -> SessionRecord:
