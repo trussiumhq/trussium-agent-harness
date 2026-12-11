@@ -2085,14 +2085,34 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         <div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, padding: "0 4px" }}>
             <span style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8" }}>Projects ⌄</span>
-            <button type="button" aria-label="New project" title="New project" onClick={() => setTab("projects")} style={{ width: 20, height: 20, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>+</button>
+            <button type="button" aria-label="New project" title="New project" onClick={() => setNewProjectOpen(true)} style={{ width: 20, height: 20, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>+</button>
           </div>
           <div className="session-preview-list" aria-label="Projects and conversations" style={{ display: "grid", gap: 4 }}>
             {projects.map((project) => {
               const projectSessions = visibleSessions.filter((s) => s.project_id === project.id);
               const expanded = sessionFilter.trim().length > 0 || expandedSessionGroups.has(project.id) || projectSessions.some((s) => s.id === activeSessionId);
               return (
-                <section key={project.id} aria-label={`${project.name} sessions`} style={{ display: "grid", gap: 2 }}>
+                <section
+                  key={project.id}
+                  aria-label={`${project.name} sessions`}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    const draggedId = e.dataTransfer.getData("text/plain");
+                    if (!draggedId) return;
+                    const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(draggedId)}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ project_id: project.id }),
+                    });
+                    if (res.ok) {
+                      const updated = (await res.json()) as SessionRecord;
+                      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+                      if (activeSessionId === updated.id) setActiveProjectId(project.id);
+                    }
+                  }}
+                  style={{ display: "grid", gap: 2 }}
+                >
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, minWidth: 0, width: "100%" }}>
                     <button type="button" aria-expanded={expanded} onClick={() => { setActiveProjectId(project.id); setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(project.id)) next.delete(project.id); else next.add(project.id); return next; }); }} style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, overflow: "hidden", padding: "6px 8px", border: 0, borderRadius: 6, background: activeProjectId === project.id ? (isLight ? "#eff6ff" : "rgba(255,255,255,0.06)") : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}>
                       <span aria-hidden="true" style={{ flex: "none", fontSize: 13 }}>📁</span>
@@ -2101,7 +2121,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     <button type="button" aria-label={`New chat in ${project.name}`} title="New chat" onClick={() => { setActiveProjectId(project.id); setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1, flex: "none" }}>+</button>
                   </div>
                   {expanded && projectSessions.map((session) => (
-                    <div key={session.id} className="session-row" style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: 20 }}>
+                    <div key={session.id} className="session-row" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", session.id)} style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: 20 }}>
                       <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 8px", borderRadius: 6, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#334155" : "#cbd5e1", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                       </button>
@@ -2123,7 +2143,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             return (
               <div style={{ display: "grid", gap: 2 }}>
                 {recentSessions.map((session) => (
-                  <div key={session.id} className="session-row" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <div key={session.id} className="session-row" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", session.id)} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                     <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 8px", borderRadius: 6, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#334155" : "#cbd5e1", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                     </button>
