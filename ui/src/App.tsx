@@ -950,6 +950,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
+          max_steps: activeProject?.target === "cloud" ? 12 : 50,
           reasoning_effort: reasoningSupported ? reasoningEffort : "auto",
         }),
       });
