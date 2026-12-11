@@ -392,7 +392,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [modelContextLimits, setModelContextLimits] = useState<Map<string, number>>(new Map());
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>(() => {
-    const match = window.location.pathname.match(/^\/workspace\/session\/([^/]+)/);
+    const match = window.location.pathname.match(/^\/(?:chat|workspace\/session)\/([^/]+)/);
     return match ? decodeURIComponent(match[1]) : "";
   });
   const [sessionFilter, setSessionFilter] = useState<string>("");
@@ -441,10 +441,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       url.pathname = "/projects";
       url.search = "";
     } else if (activeSessionId) {
-      url.pathname = `/workspace/session/${encodeURIComponent(activeSessionId)}`;
+      url.pathname = `/chat/${encodeURIComponent(activeSessionId)}`;
       url.search = "";
     } else {
-      url.pathname = "/workspace";
+      url.pathname = "/";
       url.search = "";
     }
     window.history.replaceState(null, "", url);
@@ -2738,20 +2738,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewConversationOpen(false); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="new-conversation-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 12 }}>
-              <div><h2 id="new-conversation-heading" style={{ margin: 0, fontSize: 22 }}>New conversation</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Choose a name, optional project, and execution target.</p></div>
+              <div><h2 id="new-conversation-heading" style={{ margin: 0, fontSize: 22 }}>New conversation</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Choose a name and execution target.</p></div>
               <button type="button" aria-label="Close new conversation" onClick={() => setNewConversationOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
             </div>
             <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>Conversation name<input autoFocus value={newConversationName} onChange={(event) => setNewConversationName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createSession(); }} placeholder="e.g. Investigate API timeouts" style={{ ...inputStyle, fontSize: 14 }} /></label>
             <div style={{ display: "grid", gap: 10, marginTop: 14, padding: 12, borderRadius: 10, background: isLight ? "#eff6ff" : "#172a46", border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
-              <label style={{ display: "grid", gap: 4 }}>
-                <strong>Project</strong>
-                <select value={activeProjectId} onChange={(e) => setActiveProjectId(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
-                  <option value="">None (Recent)</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </label>
               <label style={{ display: "grid", gap: 4 }}>
                 <strong>Execution</strong>
                 <select
