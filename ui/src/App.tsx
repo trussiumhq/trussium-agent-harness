@@ -1964,8 +1964,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .session-row > button:first-child { transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
         .session-row > button:first-child:hover { background: #eff6ff !important; border-color: #93c5fd !important; transform: translateX(1px); }
         .session-row > button:last-child:hover { background: #dbeafe !important; border-color: #60a5fa !important; color: #1d4ed8 !important; }
-        .session-row .session-row-action { display: none; }
-        .session-row:hover .session-row-action, .session-row:focus-within .session-row-action { display: inline-flex; align-items: center; justify-content: center; }
+        .session-row .session-row-action { display: none !important; }
+        .session-row:hover .session-row-action, .session-row:focus-within .session-row-action { display: inline-flex !important; align-items: center; justify-content: center; }
         .project-scope-button { transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
         .project-scope-button:hover { background: #eff6ff !important; border-color: #93c5fd !important; color: #1d4ed8 !important; transform: translateX(1px); }
           .empty-workbench-cards { grid-template-columns: 1fr !important; margin-top: 20px !important; }
