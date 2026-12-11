@@ -601,6 +601,7 @@ Error generating stack: `+l.message+`
         }
         [data-theme="dark"] button:not(.account-signin-btn) {
           background-color: rgba(255, 255, 255, 0.08) !important;
+          color: #f8fafc !important;
           backdrop-filter: blur(8px);
           transition: background-color 0.15s ease, border-color 0.15s ease;
         }
