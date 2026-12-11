@@ -1208,6 +1208,8 @@ def create_app(
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
     @app.get("/")
+    @app.get("/chat")
+    @app.get("/chat/{session_id}")
     @app.get("/workspace")
     @app.get("/workspace/session/{session_id}")
     @app.get("/projects")
