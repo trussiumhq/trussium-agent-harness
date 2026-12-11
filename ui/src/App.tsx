@@ -450,6 +450,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     window.history.replaceState(null, "", url);
   }, [tab, settingsOpen, settingsSection, activeSessionId]);
   const [settingsWidth, setSettingsWidth] = useState(480);
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState(300);
+  const [rightSidebarWidth, setRightSidebarWidth] = useState(340);
+  const leftDrag = useRef<{ startX: number; startWidth: number } | null>(null);
+  const rightDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const settingsDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const settingsClose = useRef<HTMLButtonElement>(null);
@@ -1416,7 +1420,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         height: "100vh",
         overflow: "hidden",
         display: "grid",
-        gridTemplateColumns: `${showLeftSidebar ? "300px " : ""}minmax(0, 1fr)${showRightBrowser && !settingsOpen ? " 340px" : ""}`,
+        gridTemplateColumns: `${showLeftSidebar ? `${leftSidebarWidth}px ` : ""}minmax(0, 1fr)${showRightBrowser && !settingsOpen ? ` ${rightSidebarWidth}px` : ""}`,
         gap: 0,
         padding: 0,
         boxSizing: "border-box",
@@ -2221,6 +2225,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </span>
           </button>
         </div>
+        <div
+          role="separator"
+          aria-label="Resize left sidebar"
+          aria-orientation="vertical"
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); leftDrag.current = { startX: e.clientX, startWidth: leftSidebarWidth }; }}
+          onPointerMove={(e) => { if (leftDrag.current) setLeftSidebarWidth(Math.max(220, Math.min(520, leftDrag.current.startWidth + e.clientX - leftDrag.current.startX))); }}
+          onPointerUp={() => { leftDrag.current = null; }}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, width: 5, cursor: "col-resize", zIndex: 5 }}
+        />
       </aside>}
 
       {showLeftSidebar && <button
@@ -3014,8 +3027,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         className="workbench-drawer workbench-drawer--right"
         aria-label="Internal browser"
         onKeyDown={handleBrowserEscape}
-        style={{ background: "#111113", borderLeft: "1px solid #27272a", padding: "0 12px 12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
+        style={{ position: "relative", background: "#111113", borderLeft: "1px solid #27272a", padding: "0 12px 12px", height: "100vh", boxSizing: "border-box", overflowY: "auto" }}
       >
+        <div
+          role="separator"
+          aria-label="Resize right sidebar"
+          aria-orientation="vertical"
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); rightDrag.current = { startX: e.clientX, startWidth: rightSidebarWidth }; }}
+          onPointerMove={(e) => { if (rightDrag.current) setRightSidebarWidth(Math.max(260, Math.min(640, rightDrag.current.startWidth + rightDrag.current.startX - e.clientX))); }}
+          onPointerUp={() => { rightDrag.current = null; }}
+          style={{ position: "absolute", top: 0, left: 0, bottom: 0, width: 5, cursor: "col-resize", zIndex: 5 }}
+        />
         <div className="workbench-browser-header">
           <strong>Internal Browser</strong>
           <div className="workbench-browser-actions">
