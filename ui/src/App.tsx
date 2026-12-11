@@ -3105,19 +3105,23 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </button>
           </div>
         </div>
-        <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
-          <input
-            value={browserUrl}
-            onChange={(e) => setBrowserUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void callBrowserApi("/api/browser/navigate", { url: browserUrl });
-            }}
-            placeholder="https://example.com"
-            style={{ ...inputStyle, flex: 1, fontSize: 12 }}
-          />
-          <button onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading} style={{ padding: "6px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 12 }}>
-            Go
-          </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
+          <button type="button" title="Back" aria-label="Browser back" onClick={() => void callBrowserApi("/api/browser/back", {})} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>←</button>
+          <button type="button" title="Forward" aria-label="Browser forward" onClick={() => void callBrowserApi("/api/browser/forward", {})} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>→</button>
+          <button type="button" title="Reload" aria-label="Browser reload" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>↻</button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "4px 10px", borderRadius: 999, border: `1px solid ${isLight ? "#cbd5e1" : "#334155"}`, background: isLight ? "#f1f5f9" : "#18181b" }}>
+            <span aria-hidden="true" style={{ fontSize: 12, color: "#94a3b8", flex: "none" }}>ⓘ</span>
+            <input
+              value={browserUrl}
+              onChange={(e) => setBrowserUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void callBrowserApi("/api/browser/navigate", { url: browserUrl });
+              }}
+              placeholder="https://example.com"
+              style={{ flex: 1, minWidth: 0, border: 0, outline: "none", background: "transparent", color: isLight ? "#0f172a" : "#f8fafc", fontSize: 12 }}
+            />
+          </div>
+          <button type="button" title="Open URL" aria-label="Open URL" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>↗</button>
         </div>
         <nav aria-label="Browser inspector sections" style={{ display: "flex", gap: 4, borderBottom: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, marginBottom: 10 }}>
           {["Current", "History", "Artifacts"].map((section, index) => <button key={section} type="button" aria-current={index === 0 ? "page" : undefined} style={{ flex: 1, padding: "7px 4px", border: 0, borderBottom: index === 0 ? "2px solid #2563eb" : "2px solid transparent", background: "transparent", color: index === 0 ? (isLight ? "#1d4ed8" : "#93c5fd") : (isLight ? "#64748b" : "#94a3b8"), fontSize: 11, cursor: "pointer" }}>{section}</button>)}
