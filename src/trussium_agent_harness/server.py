@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from trussium_agent_harness.harness_surface import HarnessSurface
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
@@ -55,6 +56,16 @@ from trussium_agent_harness.store import (
 
 class ProjectMemoryUpdate(BaseModel):
     content: str
+
+
+class ProjectSurfaceUpdate(BaseModel):
+    instructions: str | None = None
+    guardrails: str | None = None
+    lessons: str | None = None
+
+
+class ProjectLessonCreate(BaseModel):
+    lesson: str = Field(min_length=1, max_length=2000)
 
 
 class RunStartRequest(BaseModel):
@@ -675,6 +686,44 @@ def create_app(
     async def set_project_memory(project_id: str, payload: ProjectMemoryUpdate) -> dict[str, str]:
         content = active_store.set_project_memory(project_id, payload.content)
         return {"project_id": project_id, "content": content}
+
+    @app.get("/api/projects/{project_id}/surface")
+    async def get_project_surface(project_id: str) -> dict[str, str]:
+        project = active_store.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project_not_found")
+        snapshot = HarnessSurface(Path(project.folder_path)).load()
+        return {
+            "project_id": project_id,
+            "instructions": snapshot.instructions,
+            "guardrails": snapshot.guardrails,
+            "lessons": snapshot.lessons,
+        }
+
+    @app.put("/api/projects/{project_id}/surface")
+    async def set_project_surface(project_id: str, payload: ProjectSurfaceUpdate) -> dict[str, str]:
+        project = active_store.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project_not_found")
+        snapshot = HarnessSurface(Path(project.folder_path)).save(
+            instructions=payload.instructions,
+            guardrails=payload.guardrails,
+            lessons=payload.lessons,
+        )
+        return {
+            "project_id": project_id,
+            "instructions": snapshot.instructions,
+            "guardrails": snapshot.guardrails,
+            "lessons": snapshot.lessons,
+        }
+
+    @app.post("/api/projects/{project_id}/lessons", status_code=201)
+    async def append_project_lesson(project_id: str, payload: ProjectLessonCreate) -> dict[str, str]:
+        project = active_store.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project_not_found")
+        lessons = HarnessSurface(Path(project.folder_path)).append_lesson(payload.lesson)
+        return {"project_id": project_id, "lessons": lessons}
 
     @app.post("/api/sessions/{session_id}/fork", status_code=201)
     async def fork_session(session_id: str, title: str | None = None) -> SessionRecord:
