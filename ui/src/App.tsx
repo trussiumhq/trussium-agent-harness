@@ -2082,57 +2082,55 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           + New Conversation
         </button>
 
-        <div style={{ display: "flex", gap: 6 }}>
-          {(["workspace", "projects"] as Tab[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              style={{
-                flex: 1,
-                padding: "5px 6px",
-                borderRadius: 6,
-                border: "1px solid #334155",
-                background: tab === t ? "#1d4ed8" : "#0f172a",
-                color: "#fff",
-                cursor: "pointer",
-                fontSize: 11,
-                textTransform: "capitalize",
-              }}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-
         <div>
-          {sessionGroups.length > 0 ? (
-            <div className="session-preview-list" aria-label="Sessions grouped by project" style={{ display: "grid", gap: 10, marginTop: 8 }}>
-              {sessionGroups.map((group) => {
-                const expanded = sessionFilter.trim().length > 0 || expandedSessionGroups.has(group.key) || group.sessions.some((session) => session.id === activeSessionId);
-                return <section key={group.key} aria-label={`${group.label} sessions`} style={{ display: "grid", gap: 4 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8", marginBottom: 6, padding: "0 4px" }}>Projects ⌄</div>
+          <div className="session-preview-list" aria-label="Projects and conversations" style={{ display: "grid", gap: 4 }}>
+            {projects.map((project) => {
+              const projectSessions = visibleSessions.filter((s) => s.project_id === project.id);
+              const expanded = sessionFilter.trim().length > 0 || expandedSessionGroups.has(project.id) || projectSessions.some((s) => s.id === activeSessionId);
+              return (
+                <section key={project.id} aria-label={`${project.name} sessions`} style={{ display: "grid", gap: 2 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, minWidth: 0, width: "100%" }}>
-                    <button type="button" aria-expanded={expanded} onClick={() => setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, overflow: "hidden", padding: "5px 6px", border: 0, borderRadius: 6, background: "transparent", color: isLight ? "#475569" : "#94a3b8", cursor: "pointer", fontSize: 11, fontWeight: 700, textAlign: "left" }}>
-                      <span aria-hidden="true" style={{ display: "inline-block", width: 12, fontSize: 10, flex: "none" }}>{expanded ? "⌄" : "›"}</span>
-                      <span style={{ textTransform: "uppercase", letterSpacing: ".04em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{group.label}</span>
-                      {group.target && <span style={{ fontWeight: 400, textTransform: "none", opacity: 0.75, fontSize: 11, flex: "none" }}>({group.target})</span>}
+                    <button type="button" aria-expanded={expanded} onClick={() => { setActiveProjectId(project.id); setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(project.id)) next.delete(project.id); else next.add(project.id); return next; }); }} style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, overflow: "hidden", padding: "6px 8px", border: 0, borderRadius: 6, background: activeProjectId === project.id ? (isLight ? "#eff6ff" : "rgba(255,255,255,0.06)") : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}>
+                      <span aria-hidden="true" style={{ flex: "none", fontSize: 13 }}>📁</span>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{project.name}</span>
                     </button>
-                    <button type="button" aria-label={`New conversation in ${group.label}`} title={`New conversation in ${group.label}`} onClick={() => { setActiveProjectId(group.key === "__default__" ? "" : group.key); setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 15, lineHeight: 1, flex: "none" }}>+</button>
+                    <button type="button" aria-label={`New chat in ${project.name}`} title="New chat" onClick={() => { setActiveProjectId(project.id); setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1, flex: "none" }}>+</button>
                   </div>
-                  {expanded && group.sessions.map((session) => (
-                    <div key={session.id} className="session-row" style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, padding: "7px 10px", borderRadius: 7, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
-                        <span aria-hidden="true" style={{ opacity: 0.7, fontSize: 12, flex: "none" }}>💬</span>
+                  {expanded && projectSessions.map((session) => (
+                    <div key={session.id} className="session-row" style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: 20 }}>
+                      <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 8px", borderRadius: 6, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#334155" : "#cbd5e1", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                       </button>
-                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>✎</button>
-                      <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>{showArchivedSessions ? "↩" : "▱"}</button>
-                      {showArchivedSessions && <button type="button" className="session-row-action" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer", flex: "none" }}>×</button>}
+                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>✎</button>
+                      <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>{showArchivedSessions ? "↩" : "▱"}</button>
+                      {showArchivedSessions && <button type="button" className="session-row-action" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer", flex: "none" }}>×</button>}
                     </div>
                   ))}
-                </section>;
-              })}
-            </div>
-          ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>{sessionFilter.trim() ? "No conversations match this search." : "No conversations yet. Start a new one above."}</div>}
+                </section>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8", marginTop: 14, marginBottom: 4, padding: "0 4px" }}>Recents</div>
+          {(() => {
+            const recentSessions = visibleSessions.filter((s) => !s.project_id);
+            if (recentSessions.length === 0) {
+              return <div style={{ padding: "4px 8px", color: "#64748b", fontSize: 12 }}>No chats</div>;
+            }
+            return (
+              <div style={{ display: "grid", gap: 2 }}>
+                {recentSessions.map((session) => (
+                  <div key={session.id} className="session-row" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 8px", borderRadius: 6, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#334155" : "#cbd5e1", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
+                    </button>
+                    <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>✎</button>
+                    <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>{showArchivedSessions ? "↩" : "▱"}</button>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
         {tab === "projects" && (
