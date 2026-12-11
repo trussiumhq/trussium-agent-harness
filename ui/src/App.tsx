@@ -3013,6 +3013,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <article className="settings-account-card"><h4>Plan & usage</h4><p className="settings-muted">{authStatus.plan ? `${authStatus.plan} plan · Usage limits apply` : "Sign in to view plan usage"}</p><button type="button">View usage</button></article>
               <article className="settings-account-card"><h4>Session security</h4><p className="settings-muted">Local tokens are encrypted in browser storage.</p><button type="button">Sign out all sessions</button></article>
             </div>
+            <div style={{ display: "flex", gap: 14, marginTop: 14, fontSize: 12, color: "#94a3b8" }}>
+              <a href="https://trussiumhq.com/terms" target="_blank" rel="noreferrer" style={{ color: "#60a5fa", textDecoration: "none" }}>Terms of Service</a>
+              <a href="https://trussiumhq.com/privacy" target="_blank" rel="noreferrer" style={{ color: "#60a5fa", textDecoration: "none" }}>Privacy Policy</a>
+            </div>
           </section>}
             </div>
             <div className="settings-footer">
