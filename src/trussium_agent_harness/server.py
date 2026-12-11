@@ -735,6 +735,27 @@ def create_app(
         lessons = HarnessSurface(Path(project.folder_path)).append_lesson(payload.lesson)
         return {"project_id": project_id, "lessons": lessons}
 
+    @app.post("/api/system/pick-folders")
+    async def pick_folders() -> dict[str, list[str]]:
+        import subprocess
+        import sys
+
+        if sys.platform != "darwin":
+            return {"folders": []}
+        script = (
+            'set picked to choose folder with prompt "Select project folders" with multiple selections allowed\n'
+            'set out to ""\n'
+            'repeat with f in picked\n'
+            '  set out to out & POSIX path of f & linefeed\n'
+            'end repeat\n'
+            'return out'
+        )
+        proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        if proc.returncode != 0:
+            return {"folders": []}
+        folders = [line.rstrip("/") for line in proc.stdout.splitlines() if line.strip()]
+        return {"folders": folders}
+
     @app.post("/api/trace/refine")
     async def refine_trace(payload: TraceRefineRequest) -> dict[str, Any]:
         proposal = propose_from_trace(

@@ -2162,7 +2162,38 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <h2 id="new-project-heading" style={{ margin: 0, fontSize: 21 }}>New project</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Link a workspace folder and runtime settings.</p>
               <div style={{ display: "grid", gap: 10 }}>
                 <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Project name<input autoFocus placeholder="e.g. Cloud API" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, fontSize: 14 }} /></label>
-                <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Folder path<div style={{ display: "flex", gap: 6 }}><input placeholder="/workspace/project" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 13 }} /><button type="button" onClick={() => { const p = newPath.trim(); if (p) { setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p])); setNewPath(""); } }} style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}>+ Add</button></div></label>
+                <label style={{ display: "grid", gap: 5, fontSize: 12 }}>Folder path
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input placeholder="/workspace/project" value={newPath} onChange={(e) => setNewPath(e.target.value)} style={{ ...inputStyle, flex: 1, fontSize: 13 }} />
+                    <button type="button" onClick={() => { const p = newPath.trim(); if (p) { setNewFolders((prev) => (prev.includes(p) ? prev : [...prev, p])); setNewPath(""); } }} style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}>+ Add</button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`${API_BASE}/api/system/pick-folders`, { method: "POST" });
+                        if (res.ok) {
+                          const data = (await res.json()) as { folders?: string[] };
+                          const picked = data.folders || [];
+                          if (picked.length > 0) {
+                            setNewFolders((prev) => Array.from(new Set([...prev, ...picked])));
+                          }
+                        }
+                      }}
+                      style={{ padding: "6px 8px", borderRadius: 7, cursor: "pointer" }}
+                    >
+                      Browse...
+                    </button>
+                  </div>
+                </label>
+                {newFolders.length > 0 && (
+                  <div style={{ display: "grid", gap: 4 }}>
+                    {newFolders.map((folder) => (
+                      <div key={folder} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, padding: "4px 8px", borderRadius: 6, background: isLight ? "#f1f5f9" : "#1e293b", fontSize: 11 }}>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{folder}</span>
+                        <button type="button" aria-label={`Remove ${folder}`} onClick={() => setNewFolders((prev) => prev.filter((f) => f !== folder))} style={{ border: 0, background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13, padding: "0 4px" }}>×</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <select value={newTarget} onChange={(e) => setNewTarget(e.target.value as Target)} style={{ ...inputStyle, fontSize: 13 }}><option value="local">Local Host</option><option value="cloud">Trussium Cloud</option><option value="kubernetes">Kubernetes</option></select>
                 <select value={newCodingModel} onChange={(e) => setNewCodingModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Coding: Inherit Settings</option><option value="auto">Coding: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
                 <select value={newVisionModel} onChange={(e) => setNewVisionModel(e.target.value)} style={{ ...inputStyle, fontSize: 13 }}><option value="">Vision: Inherit Settings</option><option value="auto">Vision: auto</option>{availableModels.map((m) => <option key={m} value={m}>{m}</option>)}</select>
