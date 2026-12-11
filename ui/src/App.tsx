@@ -3155,7 +3155,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <div style={{ display: "grid", gap: 10 }}>
             <div style={{ padding: 14, borderRadius: 10, border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, background: isLight ? "#f4f8ff" : "#172a46" }}>
               <strong style={{ display: "block", marginBottom: 4, color: isLight ? "#0f172a" : "#e2e8f0" }}>Browser workspace</strong>
-              <span style={{ fontSize: 12, color: isLight ? "#64748b" : "#94a3b8" }}>Enter a URL above and click Go, or run a browser goal.</span>
+              <span style={{ fontSize: 12, color: isLight ? "#64748b" : "#94a3b8" }}>Enter a URL above and press Enter, or run a browser goal.</span>
             </div>
             <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#fbfdff" : "#172033", fontSize: 11 }}>
               <strong style={{ display: "block", marginBottom: 6 }}>Page info</strong>
