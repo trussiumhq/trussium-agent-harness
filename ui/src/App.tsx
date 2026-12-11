@@ -2738,15 +2738,37 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         <div className="settings-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewConversationOpen(false); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="new-conversation-heading" style={{ width: "min(460px, calc(100vw - 32px))", padding: 24, borderRadius: 16, background: isLight ? "#ffffff" : "#111827", border: `1px solid ${isLight ? "#bfdbfe" : "#334155"}`, boxShadow: "0 24px 60px rgba(15,23,42,.24)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 12 }}>
-              <div><h2 id="new-conversation-heading" style={{ margin: 0, fontSize: 22 }}>New conversation</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Choose a name and inherit the current workspace context.</p></div>
+              <div><h2 id="new-conversation-heading" style={{ margin: 0, fontSize: 22 }}>New conversation</h2><p style={{ margin: "6px 0 18px", color: isLight ? "#64748b" : "#94a3b8", fontSize: 13 }}>Choose a name, optional project, and execution target.</p></div>
               <button type="button" aria-label="Close new conversation" onClick={() => setNewConversationOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
             </div>
             <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>Conversation name<input autoFocus value={newConversationName} onChange={(event) => setNewConversationName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createSession(); }} placeholder="e.g. Investigate API timeouts" style={{ ...inputStyle, fontSize: 14 }} /></label>
-            <div style={{ display: "grid", gap: 8, marginTop: 14, padding: 12, borderRadius: 10, background: isLight ? "#eff6ff" : "#172a46", border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
-              <div><strong>Workspace:</strong> {workspaceName}</div>
-              <div><strong>Project:</strong> {activeProject?.name || "Default workspace"}</div>
-              <div><strong>Execution:</strong> {configuredTarget}</div>
-              <span style={{ color: isLight ? "#475569" : "#94a3b8" }}>The conversation inherits project and runtime settings. You can change them later.</span>
+            <div style={{ display: "grid", gap: 10, marginTop: 14, padding: 12, borderRadius: 10, background: isLight ? "#eff6ff" : "#172a46", border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
+              <label style={{ display: "grid", gap: 4 }}>
+                <strong>Project</strong>
+                <select value={activeProjectId} onChange={(e) => setActiveProjectId(e.target.value)} style={{ ...inputStyle, fontSize: 12 }}>
+                  <option value="">None (Recent)</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: "grid", gap: 4 }}>
+                <strong>Execution</strong>
+                <select
+                  value={activeProject?.target || "local"}
+                  onChange={(e) => {
+                    const nextTarget = e.target.value as "local" | "cloud" | "kubernetes";
+                    if (activeProject) {
+                      setProjects((prev) => prev.map((p) => (p.id === activeProject.id ? { ...p, target: nextTarget } : p)));
+                    }
+                  }}
+                  style={{ ...inputStyle, fontSize: 12 }}
+                >
+                  <option value="local">Local</option>
+                  <option value="cloud">Trussium Cloud</option>
+                  <option value="kubernetes">Kubernetes</option>
+                </select>
+              </label>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewConversationOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newConversationName.trim()} onClick={() => void createSession()} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newConversationName.trim() ? "pointer" : "default", opacity: newConversationName.trim() ? 1 : .5, fontWeight: 700 }}>Create conversation</button></div>
           </section>
