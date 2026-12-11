@@ -24,8 +24,10 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m venv .venv
-          .venv/bin/pip install -e ".[dev]" || .venv/bin/pip install -e . pytest
+          .venv/bin/pip install fastapi uvicorn httpx pydantic pytest python-multipart
       - name: Run Python tests
+        env:
+          PYTHONPATH: src
         run: .venv/bin/pytest -q
       - name: Build UI and run Playwright E2E
         working-directory: ui
