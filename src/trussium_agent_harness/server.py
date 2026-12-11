@@ -495,6 +495,34 @@ def create_app(
 
         return {"commands": [{"name": k, "description": v} for k, v in BUILTIN_COMMANDS.items()]}
 
+    async def _discover_cloudflare_models(cf_account_id: str, cf_api_token: str) -> tuple[list[str], set[str], set[str]]:
+        models: list[str] = []
+        image_models: set[str] = set()
+        stt_models: set[str] = set()
+        base_url = f"https://api.cloudflare.com/client/v4/accounts/{quote(cf_account_id, safe='')}/ai/models/search"
+        headers = {"Authorization": f"Bearer {cf_api_token}"}
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                for task in ("Text-to-Image", "Automatic Speech Recognition"):
+                    res = await client.get(base_url, params={"task": task, "per_page": 10}, headers=headers)
+                    if res.status_code >= 400:
+                        continue
+                    items = (res.json().get("result") or []) if res.headers.get("content-type", "").lower().startswith("application/json") else []
+                    names = [str(item.get("name") or "").strip() for item in items if isinstance(item, dict) and item.get("name")]
+                    if task == "Text-to-Image" and "@cf/black-forest-labs/flux-1-schnell" in names:
+                        names.remove("@cf/black-forest-labs/flux-1-schnell")
+                        names.insert(0, "@cf/black-forest-labs/flux-1-schnell")
+                    for name in names:
+                        if name not in models:
+                            models.append(name)
+                        if task == "Text-to-Image":
+                            image_models.add(name)
+                        else:
+                            stt_models.add(name)
+        except Exception:
+            return [], set(), set()
+        return models, image_models, stt_models
+
     @app.get("/api/models")
     async def list_models() -> dict[str, Any]:
         settings = active_store.get_settings()
@@ -530,13 +558,71 @@ def create_app(
         for model_name in byo_models:
             if model_name not in discovered:
                 discovered.append(model_name)
+        cf_account_id = (settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip()
+        cf_api_token = (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip()
+        cf_image_models: set[str] = set()
+        cf_stt_models: set[str] = set()
+        if cf_account_id and cf_api_token:
+            cf_models, cf_image_models, cf_stt_models = await _discover_cloudflare_models(cf_account_id, cf_api_token)
+            for cf_name in cf_models:
+                if cf_name not in discovered:
+                    discovered.append(cf_name)
+        model_capabilities: dict[str, dict[str, Any]] = {}
+        for m in discovered:
+            if m in cf_image_models:
+                model_capabilities[m] = {"chat": False, "code": False, "vision": False, "image_generation": True, "provider": "Cloudflare Workers AI"}
+            elif m in cf_stt_models:
+                model_capabilities[m] = {"chat": False, "code": False, "vision": False, "image_generation": False, "audio_stt": True, "provider": "Cloudflare Workers AI"}
+            else:
+                model_capabilities[m] = {"chat": True, "code": True, "vision": True, "image_generation": "image" in m.lower()}
         return {
             "models": discovered,
             "model_context_limits": reported_limits,
+            "model_capabilities": model_capabilities,
             "coding_model": settings.coding_model,
             "vision_model": settings.vision_model,
             "fallback_model": settings.fallback_model,
         }
+
+    @app.post("/api/image/generate")
+    async def generate_image(payload: dict[str, Any]) -> dict[str, Any]:
+        prompt = str(payload.get("prompt") or "").strip()
+        if not prompt:
+            raise HTTPException(status_code=422, detail="prompt_required")
+        settings = active_store.get_settings()
+        cf_account_id = (settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip()
+        cf_api_token = (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip()
+        if not (cf_account_id and cf_api_token):
+            raise HTTPException(status_code=503, detail="cf_credentials_missing")
+        req_model = str(payload.get("model") or "").strip()
+        cf_model = req_model if req_model.startswith("@cf/") and any(k in req_model.lower() for k in ("flux", "phoenix", "lucid", "stable-diffusion", "image")) else "@cf/black-forest-labs/flux-1-schnell"
+        cf_url = f"https://api.cloudflare.com/client/v4/accounts/{quote(cf_account_id, safe='')}/ai/run/{cf_model}"
+        async with httpx.AsyncClient(timeout=95.0) as client:
+            response = await client.post(cf_url, json={"prompt": prompt, "steps": 4}, headers={"Authorization": f"Bearer {cf_api_token}"})
+        if response.status_code >= 400:
+            raise HTTPException(status_code=response.status_code, detail=f"cf_image_failed: {response.text[:400]}")
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "application/json" in content_type:
+            img_b64 = (response.json().get("result") or {}).get("image")
+            if not img_b64:
+                raise HTTPException(status_code=502, detail="cf_image_failed: missing image")
+            media_type = "image/jpeg"
+        else:
+            img_b64 = base64.b64encode(response.content).decode("ascii")
+            media_type = (response.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
+        session_id = payload.get("session_id")
+        project_id = payload.get("project_id")
+        if not session_id:
+            session_id = active_store.create_session(project_id=project_id, title=prompt[:60]).id
+        record = active_store.create_run(project_id=project_id, goal=prompt, session_id=session_id)
+        answer = f"Generated image with `{cf_model}`:\n\n![Generated image](data:{media_type};base64,{img_b64})"
+        active_store.finish_run(record.id, status="finished", steps=1, final_answer=answer)
+        active_store.append_session_message(session_id, role="user", content=prompt, run_id=record.id)
+        active_store.append_session_message(
+            session_id, role="assistant", content=answer, run_id=record.id,
+            attachments=[{"name": f"generated-image.{media_type.split('/')[1] or 'jpg'}", "media_type": media_type, "data": img_b64}],
+        )
+        return {"provider": "cloudflare", "model": cf_model, "session_id": session_id, "image": {"image_data": img_b64, "image_media_type": media_type}}
 
     @app.get("/api/sessions")
     async def list_sessions() -> list[SessionRecord]:

@@ -66,6 +66,8 @@ class HarnessSettings(BaseModel):
     gemini_api_key: str = ""
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    cf_account_id: str = ""
+    cf_api_token: str = ""
     desktop_backend: DesktopBackend = "auto"
     screenshot_max_dim: int = Field(default=1024, ge=64, le=8192)
     approval_mode: ApprovalMode = "prompt"
@@ -209,7 +211,7 @@ class HarnessStore:
                 self._conn.execute(
                     "ALTER TABLE settings ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''"
                 )
-            for col in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
+            for col in ("gemini_api_key", "openai_api_key", "anthropic_api_key", "cf_account_id", "cf_api_token"):
                 if col not in cols:
                     self._conn.execute(
                         f"ALTER TABLE settings ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
@@ -319,7 +321,7 @@ class HarnessStore:
             row = self._conn.execute(
                 "SELECT trussium_url, mcp_sandbox_url, mcp_sandbox_token, coding_model, "
                 "vision_model, fallback_model, gemini_api_key, openai_api_key, anthropic_api_key, "
-                "desktop_backend, screenshot_max_dim, approval_mode "
+                "cf_account_id, cf_api_token, desktop_backend, screenshot_max_dim, approval_mode "
                 "FROM settings WHERE id = 1"
             ).fetchone()
         return HarnessSettings.model_validate(dict(row))
@@ -332,6 +334,7 @@ class HarnessStore:
                 SET trussium_url = ?, mcp_sandbox_url = ?, mcp_sandbox_token = ?,
                     coding_model = ?, vision_model = ?, fallback_model = ?,
                     gemini_api_key = ?, openai_api_key = ?, anthropic_api_key = ?,
+                    cf_account_id = ?, cf_api_token = ?,
                     desktop_backend = ?, screenshot_max_dim = ?, approval_mode = ?
                 WHERE id = 1
                 """,
@@ -345,6 +348,8 @@ class HarnessStore:
                     settings.gemini_api_key,
                     settings.openai_api_key,
                     settings.anthropic_api_key,
+                    settings.cf_account_id,
+                    settings.cf_api_token,
                     settings.desktop_backend,
                     settings.screenshot_max_dim,
                     settings.approval_mode,
