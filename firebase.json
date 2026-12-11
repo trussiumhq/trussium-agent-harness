@@ -1,7 +1,7 @@
 {
   "hosting": {
     "site": "trussium-app",
-    "public": "ui/dist",
+    "public": "src/trussium_agent_harness/static",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
       {
