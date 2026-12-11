@@ -1957,6 +1957,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .session-row > button:first-child { transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
         .session-row > button:first-child:hover { background: #eff6ff !important; border-color: #93c5fd !important; transform: translateX(1px); }
         .session-row > button:last-child:hover { background: #dbeafe !important; border-color: #60a5fa !important; color: #1d4ed8 !important; }
+        .session-row .session-row-action { display: none; }
+        .session-row:hover .session-row-action, .session-row:focus-within .session-row-action { display: inline-flex; align-items: center; justify-content: center; }
         .project-scope-button { transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
         .project-scope-button:hover { background: #eff6ff !important; border-color: #93c5fd !important; color: #1d4ed8 !important; transform: translateX(1px); }
           .empty-workbench-cards { grid-template-columns: 1fr !important; margin-top: 20px !important; }
@@ -2137,9 +2139,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                         <span style={{ color: isLight ? "#64748b" : "#94a3b8", flex: "none", fontSize: 10 }}>{new Date(session.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
                       </button>
-                      <button type="button" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>✎</button>
-                      <button type="button" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer" }}>{showArchivedSessions ? "↩" : "▱"}</button>
-                      {showArchivedSessions && <button type="button" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer" }}>×</button>}
+                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>✎</button>
+                      <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>{showArchivedSessions ? "↩" : "▱"}</button>
+                      {showArchivedSessions && <button type="button" className="session-row-action" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 26, height: 26, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer", flex: "none" }}>×</button>}
                     </div>
                   ))}
                 </section>;
@@ -2147,53 +2149,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           ) : <div style={{ marginTop: 8, padding: "10px 8px", borderRadius: 8, border: "1px dashed #cbd8e8", color: "#64748b", fontSize: 11 }}>{sessionFilter.trim() ? "No conversations match this search." : "No conversations yet. Start a new one above."}</div>}
         </div>
-
-        {tab === "workspace" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ fontSize: 11, color: "#94a3b8" }}>Projects</div>
-            <button
-              type="button"
-              className="project-scope-button"
-              ref={defaultWorkspaceControl}
-              aria-pressed={activeProjectId === ""}
-              onClick={() => selectProject("")}
-              style={{
-                textAlign: "left",
-                padding: "6px 8px",
-                borderRadius: 6,
-                border: "1px solid #334155",
-                background: activeProjectId === "" ? "#1e293b" : "#0f172a",
-                color: "#e2e8f0",
-                cursor: "pointer",
-                fontSize: 12,
-              }}
-            >
-              Default workspace
-            </button>
-            {projects.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="project-scope-button"
-                ref={activeProjectId === p.id ? selectedProjectControl : undefined}
-                aria-pressed={activeProjectId === p.id}
-                onClick={() => selectProject(p.id)}
-                style={{
-                  textAlign: "left",
-                  padding: "6px 8px",
-                  borderRadius: 6,
-                  border: `1px solid ${activeProjectId === p.id ? "#3b82f6" : "#334155"}`,
-                  background: activeProjectId === p.id ? "#1d4ed8" : "#0f172a",
-                  color: "#fff",
-                  cursor: "pointer",
-                  fontSize: 12,
-                }}
-              >
-                {p.name} <span style={{ fontSize: 10, opacity: 0.8 }}>({p.target})</span>
-              </button>
-            ))}
-          </div>
-        )}
 
         {tab === "projects" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
