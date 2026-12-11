@@ -38,3 +38,31 @@ jobs:
           npm run build
           npx playwright install --with-deps chromium
           npm run test:e2e
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build hosted UI
+        working-directory: ui
+        env:
+          VITE_API_BASE: https://trussiumhq.com
+        run: |
+          npm ci
+          npm run build
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/637338867233/locations/global/workloadIdentityPools/github-actions/providers/trussium-agent-harness
+          service_account: firebase-adminsdk-fbsvc@trussium-cloud-2026.iam.gserviceaccount.com
+      - name: Deploy to Firebase Hosting (trussium-app)
+        run: npx firebase-tools deploy --only hosting:trussium-app --project trussium-cloud-2026
