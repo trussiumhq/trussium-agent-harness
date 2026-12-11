@@ -31,6 +31,8 @@ jobs:
         run: .venv/bin/pytest -q
       - name: Build UI and run Playwright E2E
         working-directory: ui
+        env:
+          PYTHONPATH: ../src
         run: |
           npm ci
           npm run build
