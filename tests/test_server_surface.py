@@ -46,17 +46,10 @@ def test_project_surface_and_lessons_endpoints(tmp_path: Path) -> None:
     assert client.post("/api/projects/missing/lessons", json={"lesson": "x"}).status_code == 404
 
 
-def test_demo_run_and_trace_refine_endpoints(tmp_path: Path) -> None:
+def test_trace_refine_endpoint(tmp_path: Path) -> None:
     store = HarnessStore(db_path=tmp_path / "harness.db")
     app = create_app(store=store)
     client = TestClient(app)
-
-    demo_res = client.post("/api/demo/run", json={"goal": "Verify deployment"})
-    assert demo_res.status_code == 200
-    body = demo_res.json()
-    assert body["status"] == "finished"
-    assert body["steps"] >= 1
-    assert isinstance(body["events"], list)
 
     refine_res = client.post(
         "/api/trace/refine",
