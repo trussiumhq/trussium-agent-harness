@@ -888,10 +888,29 @@ def create_app(
                     if payload.project_id
                     else []
                 )
-                if project_memory.strip() or project_folders:
+                surface = (
+                    HarnessSurface(Path(project.folder_path)).load()
+                    if project is not None
+                    else None
+                )
+                if (
+                    project_memory.strip()
+                    or project_folders
+                    or (
+                        surface is not None
+                        and (surface.instructions.strip() or surface.guardrails.strip() or surface.lessons.strip())
+                    )
+                ):
                     from trussium_agent_harness.loop import DEFAULT_SYSTEM_PROMPT
 
                     extra_sections: list[str] = []
+                    if surface is not None:
+                        if surface.instructions.strip():
+                            extra_sections.append(f"Project instructions:\n{surface.instructions.strip()}")
+                        if surface.guardrails.strip():
+                            extra_sections.append(f"Project guardrails:\n{surface.guardrails.strip()}")
+                        if surface.lessons.strip():
+                            extra_sections.append(f"Project lessons:\n{surface.lessons.strip()}")
                     if project_folders:
                         folder_lines = [f"- {f.label}: {f.path}" for f in project_folders]
                         extra_sections.append("[Project Folders]\n" + "\n".join(folder_lines))
