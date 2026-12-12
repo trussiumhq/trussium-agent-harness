@@ -382,6 +382,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [browserUrl, setBrowserUrl] = useState("https://example.com");
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
+  const [viewportCursor, setViewportCursor] = useState<{ xPct: number; yPct: number } | null>(null);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const [liveStream, setLiveStream] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -1308,6 +1309,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const scaleY = (img.naturalHeight || rect.height) / rect.height;
     const x = Math.max(0, Math.round((e.clientX - rect.left) * scaleX));
     const y = Math.max(0, Math.round((e.clientY - rect.top) * scaleY));
+    setViewportCursor({
+      xPct: Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)),
+      yPct: Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)),
+    });
     void callBrowserApi("/api/browser/click", { x, y });
   }
 
@@ -3344,13 +3349,33 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         {browserError && <div style={{ fontSize: 11, color: "#f87171", marginBottom: 6 }}>{browserError}</div>}
         {previewSrc ? (
           <div>
-            <img
-              src={previewSrc}
-              alt="Live agent viewport"
-              onClick={(e) => void handleViewportClick(e)}
-              title="Click anywhere on the viewport to click in the browser"
-              style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
-            />
+            <div style={{ position: "relative" }}>
+              <img
+                src={previewSrc}
+                alt="Live agent viewport"
+                onClick={(e) => void handleViewportClick(e)}
+                title="Click anywhere on the viewport to click in the browser"
+                style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
+              />
+              {viewportCursor && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    left: `${viewportCursor.xPct}%`,
+                    top: `${viewportCursor.yPct}%`,
+                    width: 14,
+                    height: 14,
+                    borderRadius: "50%",
+                    border: "2px solid #3b82f6",
+                    background: "rgba(59, 130, 246, 0.28)",
+                    transform: "translate(-50%, -50%)",
+                    pointerEvents: "none",
+                    boxShadow: "0 0 0 2px rgba(255,255,255,0.7)",
+                  }}
+                />
+              )}
+            </div>
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
               <input
                 value={browserTypeText}
