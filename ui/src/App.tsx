@@ -1,7 +1,6 @@
 import { TaskProgress } from "./TaskProgress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { CapabilityCatalog } from "./CapabilityCatalog";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 import { decodeProviderTelemetry, type ProviderTelemetry } from "./ProviderTelemetry";
@@ -2362,7 +2361,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   </div>
                 )}
               </div>
-              <CapabilityCatalog isLight={isLight} />
             </div>
             <div className="workbench-header-agents">
               {Object.values(subagents).map((sub) => (
