@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to package (for example v0.48.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build the hosted UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Assemble release artifacts
+        id: package
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$REF_TAG}"
+          version="${tag#v}"
+          test -n "$version"
+          root="trussium-agent-harness-${version}"
+          mkdir -p "artifacts/$root/ui" "artifacts/$root/source"
+          git archive --format=tar.gz --prefix="$root/source/" "$tag" > "artifacts/$root-source.tar.gz"
+          cp -R ui/dist/. "artifacts/$root/ui/"
+          cp docs/SELF_HOSTED_DEPLOYMENT.md "artifacts/$root/"
+          cp firebase.json "artifacts/$root/"
+          tar -czf "artifacts/$root-hosted-ui.tar.gz" -C artifacts "$root/ui" "$root/SELF_HOSTED_DEPLOYMENT.md" "$root/firebase.json"
+          (cd artifacts && zip -qr "$root-hosted-ui.zip" "$root/ui" "$root/SELF_HOSTED_DEPLOYMENT.md" "$root/firebase.json")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* \
+              --title "Trussium Agent Harness $TAG" \
+              --generate-notes
+          fi

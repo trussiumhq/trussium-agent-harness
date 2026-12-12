@@ -81,3 +81,16 @@ agents.example.com {
     reverse_proxy 127.0.0.1:8787
 }
 ```
+## Downloading the latest build
+
+Releases are published from version tags by GitHub Actions. Always use the
+[latest release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest)
+instead of hard-coding a version. Each release includes:
+
+- a source archive for running the harness locally;
+- a hosted-UI archive (`.tar.gz` and `.zip`) containing the built UI and hosting configuration.
+
+The hosted UI is platform-independent. The harness runtime is Python-based, so
+install it from the source archive on macOS, Linux, or Windows with Python 3.12+
+and the dependencies listed below.
+
