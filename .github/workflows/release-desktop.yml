@@ -86,6 +86,27 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
+      - name: Publish stable platform asset name
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          if [[ "${{ matrix.platform }}" == "macos" ]]; then
+            source_file="$(find ui/src-tauri/target -type f -name '*.dmg' -print -quit)"
+            cp "$source_file" release-assets/Trussium-Agent-Harness-macos-universal.dmg
+          elif [[ "${{ matrix.platform }}" == "windows" ]]; then
+            source_file="$(find ui/src-tauri/target -type f -name '*.msi' -print -quit)"
+            cp "$source_file" release-assets/Trussium-Agent-Harness-windows-x64.msi
+          else
+            appimage="$(find ui/src-tauri/target -type f -name '*.AppImage' -print -quit)"
+            deb="$(find ui/src-tauri/target -type f -name '*.deb' -print -quit)"
+            cp "$appimage" release-assets/Trussium-Agent-Harness-linux-x64.AppImage
+            cp "$deb" release-assets/Trussium-Agent-Harness-linux-x64.deb
+          fi
+          gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
+
       - name: Generate checksums
         shell: bash
         run: |
