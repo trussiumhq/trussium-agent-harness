@@ -2903,7 +2903,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
       {spaceOpen && (
         <div className="settings-overlay settings-inline" onMouseDown={(e) => { if (e.target === e.currentTarget) setSpaceOpen(false); }}>
-          <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="space-heading" style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
+          <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="space-heading" style={{ "--settings-width": `${settingsWidth}px`, display: "flex", flexDirection: "column" } as React.CSSProperties}>
             <header className="settings-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "16px 20px 10px" }}>
               <h2 id="space-heading" style={{ margin: 0, fontSize: 18 }}>Space</h2>
               <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
@@ -2968,7 +2968,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <button key={f} type="button" onClick={() => { setSpaceTab("artifacts"); setSpaceFilter(f); }} style={{ padding: "4px 10px", borderRadius: 6, border: 0, background: spaceTab === "artifacts" && spaceFilter === f ? "rgba(255,255,255,0.12)" : "transparent", fontSize: 12, cursor: "pointer", textTransform: "capitalize" }}>{f}</button>
                 ))}
               </div>
-              <button type="button" onClick={() => setSpaceTab(spaceTab === "brain" ? "artifacts" : "brain")} style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid #334155", background: spaceTab === "brain" ? "#2563eb" : "transparent", fontSize: 11, cursor: "pointer" }}>Shared Brain</button>
+              <button type="button" onClick={() => setSpaceTab(spaceTab === "brain" ? "artifacts" : "brain")} style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid #334155", background: spaceTab === "brain" ? "#2563eb" : "transparent", fontSize: 11, cursor: "pointer", whiteSpace: "nowrap", flex: "none" }}>Shared Brain</button>
             </div>
             <div style={{ padding: "0 20px 20px", display: "grid", gap: 14, overflowY: "auto", flex: 1 }}>
               {spaceTab === "artifacts" ? (() => {
