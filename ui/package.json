@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "tauri": "tauri",
+    "tauri:build": "npm run build && tauri build",
     "preview": "vite preview",
     "test:e2e": "playwright test"
   },

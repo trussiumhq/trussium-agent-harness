@@ -1,0 +1,20 @@
+[package]
+name = "trussium-agent-harness"
+version = "0.48.3"
+description = "Trussium Agent Harness desktop application"
+authors = ["Trussium"]
+edition = "2021"
+
+[lib]
+name = "trussium_agent_harness_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+default = ["custom-protocol"]
