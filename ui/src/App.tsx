@@ -2059,29 +2059,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           if (scopeOpenedSidebar.current) closeLeftSidebar();
           else restoreScopeFocus();
         }}
-        style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px 12px 12px 60px", display: "flex", flexDirection: "column", gap: 12, height: "100vh", boxSizing: "border-box", overflowY: "auto", position: "relative" }}
+        style={{ background: "#111113", borderRight: "1px solid #27272a", padding: "12px", display: "flex", flexDirection: "column", gap: 10, height: "100vh", boxSizing: "border-box", overflowY: "auto", position: "relative" }}
       >
-        <nav aria-label="Primary navigation" className="workbench-icon-rail" style={{ position: "absolute", inset: "0 auto 0 0", width: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "14px 0", boxSizing: "border-box", borderRight: "1px solid #27272a" }}>
-          {[
-            { label: "Conversations", icon: "chat", active: tab === "workspace" && !activeSessionId, action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
-            { label: "Sessions", icon: "clock", active: Boolean(activeSessionId), action: () => { setTab("workspace"); document.querySelector<HTMLInputElement>('input[placeholder="Search conversations..."]')?.focus(); } },
-            { label: "Projects", icon: "folder", active: tab === "projects", action: () => setTab("projects") },
-            { label: "Run agent", icon: "spark", active: Boolean(goal.trim()) || isRunActive, action: () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent goal"]')?.focus() },
-            { label: "Browser tools", icon: "browser", active: showRightBrowser, action: () => transitionBrowserPanel(true) },
-            { label: "Settings", icon: "gear", active: settingsOpen, action: () => setSettingsOpen(true) },
-          ].map((item) => (
-            <button key={item.label} type="button" aria-label={item.label} aria-current={item.active ? "page" : undefined} title={item.label} onClick={item.action} className={item.active ? "workbench-icon-rail-button workbench-icon-rail-button--active" : "workbench-icon-rail-button"} style={{ width: 34, height: 34, padding: 0, borderRadius: 9, border: "1px solid transparent", display: "grid", placeItems: "center", cursor: "pointer", color: item.active ? "#2563eb" : "#64748b", background: item.active ? "#dbeafe" : "transparent" }}>
-              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                {item.icon === "chat" && <><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.7 8.7 0 0 1-3.2-.6L4 20l1.5-3.4A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11h.01M12 11h.01M16 11h.01" /></>}
-                {item.icon === "clock" && <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>}
-                {item.icon === "folder" && <><path d="M3.5 6.5h6l1.7 2h9.3v8.7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6.5Z" /><path d="M3.5 6.5v-1a2 2 0 0 1 2-2h3l1.7 2" /></>}
-                {item.icon === "spark" && <><path d="m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4L12 3Z" /><path d="m19 16 .6 2.4L22 19l-2.4.6L19 22l-.6-2.4L16 19l2.4-.6L19 16Z" /></>}
-                {item.icon === "browser" && <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M7 6.5h.01M10 6.5h.01" /></>}
-                {item.icon === "gear" && <><circle cx="12" cy="12" r="3" /><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" /></>}
-              </svg>
-            </button>
-          ))}
-        </nav>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
@@ -2109,6 +2088,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         >
           + New Conversation
         </button>
+
+        <nav aria-label="Primary navigation" style={{ display: "grid", gap: 2 }}>
+          <button type="button" onClick={() => transitionBrowserPanel(!showRightBrowser)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: showRightBrowser ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
+            <span aria-hidden="true">🌐</span>
+            <span>Browser tools</span>
+          </button>
+          <button type="button" onClick={() => setSettingsOpen(true)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: settingsOpen ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
+            <span aria-hidden="true">⚙️</span>
+            <span>Settings</span>
+          </button>
+        </nav>
 
         <div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, padding: "0 4px" }}>
