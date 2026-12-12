@@ -1,6 +1,10 @@
 name: Desktop unsigned preview
 
 on:
+  push:
+    paths:
+      - "ui/**"
+      - ".github/workflows/desktop-preview.yml"
   workflow_dispatch:
 
 permissions:
