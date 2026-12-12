@@ -1,0 +1,64 @@
+name: Desktop unsigned preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos
+            bundles: dmg
+            args: --target universal-apple-darwin
+          - os: windows-latest
+            platform: windows
+            bundles: msi
+            args: ""
+          - os: ubuntu-22.04
+            platform: linux
+            bundles: appimage,deb
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build unsigned preview
+        working-directory: ui
+        run: |
+          npm ci
+          npm run tauri:build -- --bundles ${{ matrix.bundles }} ${{ matrix.args }}
+      - name: Verify preview artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          find ui/src-tauri/target -type f -print
+          if [[ "${{ matrix.platform }}" == "macos" ]]; then find ui/src-tauri/target -name '*.dmg' -print -quit | grep -q .; fi
+          if [[ "${{ matrix.platform }}" == "windows" ]]; then find ui/src-tauri/target -name '*.msi' -print -quit | grep -q .; fi
+          if [[ "${{ matrix.platform }}" == "linux" ]]; then find ui/src-tauri/target -name '*.AppImage' -print -quit | grep -q .; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-preview-${{ matrix.platform }}
+          path: |
+            ui/src-tauri/target/**/*.dmg
+            ui/src-tauri/target/**/*.msi
+            ui/src-tauri/target/**/*.AppImage
+            ui/src-tauri/target/**/*.deb
+          if-no-files-found: error
