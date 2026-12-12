@@ -451,6 +451,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, [tab, settingsOpen, settingsSection, activeSessionId]);
   const [settingsWidth, setSettingsWidth] = useState(480);
   const [spaceOpen, setSpaceOpen] = useState(false);
+  const [spaceTab, setSpaceTab] = useState<"artifacts" | "brain">("artifacts");
   const [surfaceInstructions, setSurfaceInstructions] = useState("");
   const [surfaceGuardrails, setSurfaceGuardrails] = useState("");
   const [surfaceLessons, setSurfaceLessons] = useState("");
@@ -2899,13 +2900,33 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <div>
                 <h2 id="space-heading" style={{ margin: 0, fontSize: 20 }}>Space</h2>
                 <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>
-                  {activeProject ? `Shared Brain for ${activeProject.name}` : "Select a project to edit its Shared Brain"}
+                  {activeProject ? `${activeProject.name} · Artifacts & Shared Brain` : "Artifacts & Shared Brain"}
                 </p>
               </div>
               <button type="button" aria-label="Close Space" onClick={() => setSpaceOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
             </header>
+            <div style={{ display: "flex", gap: 6, padding: "0 20px 12px" }}>
+              <button type="button" onClick={() => setSpaceTab("artifacts")} style={{ flex: 1, padding: "6px 10px", borderRadius: 7, border: "1px solid #334155", background: spaceTab === "artifacts" ? "#2563eb" : "transparent", color: "#f8fafc", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Artifacts</button>
+              <button type="button" onClick={() => setSpaceTab("brain")} style={{ flex: 1, padding: "6px 10px", borderRadius: 7, border: "1px solid #334155", background: spaceTab === "brain" ? "#2563eb" : "transparent", color: "#f8fafc", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Shared Brain</button>
+            </div>
             <div style={{ padding: "0 20px 20px", display: "grid", gap: 14, overflowY: "auto", flex: 1 }}>
-              {!activeProjectId ? (
+              {spaceTab === "artifacts" ? (
+                <div style={{ display: "grid", gap: 10 }}>
+                  {sessionMessages.filter((m) => /\/api\/artifacts\/|!\[.*\]\(.*\)/.test(m.content)).length === 0 ? (
+                    <div style={{ padding: 16, borderRadius: 10, border: "1px dashed #334155", color: "#94a3b8", fontSize: 12 }}>
+                      No artifacts yet. Generated images, files, and exported outputs from runs will appear here.
+                    </div>
+                  ) : (
+                    sessionMessages
+                      .filter((m) => /\/api\/artifacts\/|!\[.*\]\(.*\)/.test(m.content))
+                      .map((m) => (
+                        <div key={m.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "rgba(255,255,255,0.03)", fontSize: 12, color: "#cbd5e1", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                          {m.content}
+                        </div>
+                      ))
+                  )}
+                </div>
+              ) : !activeProjectId ? (
                 <div style={{ padding: 14, borderRadius: 10, border: "1px dashed #334155", color: "#94a3b8", fontSize: 12 }}>
                   Open or select a Project in the sidebar to view and edit its `.trussium/instructions.md`, `guardrails.md`, and `lessons.md`.
                 </div>
