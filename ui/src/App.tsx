@@ -2091,16 +2091,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <span style={{ fontSize: 11, color: "#94a3b8" }}>{isTauri ? "Desktop" : "Web"}</span>
         </div>
 
-        <button
-          type="button"
-          className="account-signin-btn"
-          onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
-          style={{ width: "100%", padding: "9px 10px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, textAlign: "center" }}
-        >
-          + New Conversation
-        </button>
-
         <nav aria-label="Primary navigation" style={{ display: "grid", gap: 2 }}>
+          <button
+            type="button"
+            aria-label="+ New Conversation"
+            onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}
+          >
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+            <span>New Conversation</span>
+          </button>
           <button
             type="button"
             onClick={async () => {
