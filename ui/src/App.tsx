@@ -2099,7 +2099,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}
           >
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
-            <span>New Conversation</span>
+            <span>New run</span>
           </button>
           <button
             type="button"
