@@ -94,3 +94,6 @@ The hosted UI is platform-independent. The harness runtime is Python-based, so
 install it from the source archive on macOS, Linux, or Windows with Python 3.12+
 and the dependencies listed below.
 
+Native installer signing and release setup is documented in
+[RELEASE_SIGNING.md](RELEASE_SIGNING.md).
+
