@@ -88,6 +88,17 @@ jobs:
           set -euo pipefail
           find ui/src-tauri/target/release/bundle -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 sha256sum > SHA256SUMS-${{ matrix.platform }}.txt
 
+      - name: Sign checksum manifest
+        if: matrix.platform == 'linux'
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_GPG_PRIVATE_KEY"
+          printf '%s' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --armor --detach-sign --output SHA256SUMS-${{ matrix.platform }}.txt.asc SHA256SUMS-${{ matrix.platform }}.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: checksums-${{ matrix.platform }}
@@ -97,8 +108,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
-        run: gh release upload "${GITHUB_REF_NAME}" "SHA256SUMS-${{ matrix.platform }}.txt" --clobber
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" "SHA256SUMS-${{ matrix.platform }}.txt" --clobber
+          if [[ -f "SHA256SUMS-${{ matrix.platform }}.txt.asc" ]]; then
+            gh release upload "${GITHUB_REF_NAME}" "SHA256SUMS-${{ matrix.platform }}.txt.asc" --clobber
+          fi
 
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: SHA256SUMS-${{ matrix.platform }}.txt
+          subject-path: "ui/src-tauri/target/release/bundle/**/*"

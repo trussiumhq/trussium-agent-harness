@@ -10,6 +10,7 @@ Configure these GitHub Actions secrets before creating a release tag:
 | --- | --- |
 | macOS | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` |
 | Windows | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` |
+| Linux checksum signature | `RELEASE_GPG_PRIVATE_KEY` |
 | Tauri updater metadata | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
 
 Use a Developer ID Application certificate and Apple notarization credentials
