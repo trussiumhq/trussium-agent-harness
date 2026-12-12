@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -67,3 +67,37 @@ jobs:
             ui/src-tauri/target/**/*.AppImage
             ui/src-tauri/target/**/*.deb
           if-no-files-found: error
+
+  publish-preview:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unsigned-preview-*
+          path: preview-artifacts
+          merge-multiple: false
+      - name: Prepare uniquely named assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p preview-assets
+          for dir in preview-artifacts/unsigned-preview-*; do
+            platform="${dir##*-}"
+            find "$dir" -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' \) -print0 |
+              while IFS= read -r -d '' file; do
+                cp "$file" "preview-assets/trussium-agent-harness-unsigned-${platform}-$(basename "$file")"
+              done
+          done
+          test "$(find preview-assets -type f | wc -l)" -ge 4
+      - name: Publish unsigned preview release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-preview
+          target_commitish: ${{ github.sha }}
+          name: Trussium Agent Harness unsigned preview
+          prerelease: true
+          make_latest: false
+          body: |
+            Unsigned preview builds for testing only. These installers are not code-signed or notarized and are not linked from the production download page.
+          files: preview-assets/*
