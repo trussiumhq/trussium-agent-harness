@@ -1320,7 +1320,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body ?? {}),
       });
-      const data = (await res.json()) as { url?: string; image_data?: string; image_media_type?: string; detail?: string };
+      const text = await res.text();
+      let data: { url?: string; image_data?: string; image_media_type?: string; detail?: string } = {};
+      try {
+        data = text ? (JSON.parse(text) as typeof data) : {};
+      } catch {
+        data = { detail: res.ok ? "Invalid JSON response" : `Browser service error (${res.status})` };
+      }
       if (!res.ok) {
         setBrowserError(data.detail ?? `Browser request failed (${res.status})`);
         return;
