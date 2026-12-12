@@ -93,6 +93,12 @@ jobs:
           name: checksums-${{ matrix.platform }}
           path: SHA256SUMS-${{ matrix.platform }}.txt
 
+      - name: Upload checksums to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: gh release upload "${GITHUB_REF_NAME}" "SHA256SUMS-${{ matrix.platform }}.txt" --clobber
+
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: SHA256SUMS-${{ matrix.platform }}.txt
