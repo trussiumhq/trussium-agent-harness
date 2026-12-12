@@ -450,6 +450,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     window.history.replaceState(null, "", url);
   }, [tab, settingsOpen, settingsSection, activeSessionId]);
   const [settingsWidth, setSettingsWidth] = useState(480);
+  const [spaceOpen, setSpaceOpen] = useState(false);
+  const [surfaceInstructions, setSurfaceInstructions] = useState("");
+  const [surfaceGuardrails, setSurfaceGuardrails] = useState("");
+  const [surfaceLessons, setSurfaceLessons] = useState("");
+  const [surfaceSaving, setSurfaceSaving] = useState(false);
+  const [surfaceStatus, setSurfaceStatus] = useState("");
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(300);
   const [rightSidebarWidth, setRightSidebarWidth] = useState(340);
   const leftDrag = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -2090,6 +2096,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </button>
 
         <nav aria-label="Primary navigation" style={{ display: "grid", gap: 2 }}>
+          <button
+            type="button"
+            onClick={async () => {
+              setSpaceOpen(true);
+              setSurfaceStatus("");
+              if (activeProjectId) {
+                const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(activeProjectId)}/surface`);
+                if (res.ok) {
+                  const data = (await res.json()) as { instructions: string; guardrails: string; lessons: string };
+                  setSurfaceInstructions(data.instructions || "");
+                  setSurfaceGuardrails(data.guardrails || "");
+                  setSurfaceLessons(data.lessons || "");
+                }
+              }
+            }}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: spaceOpen ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}
+          >
+            <span aria-hidden="true">🗂️</span>
+            <span>Space</span>
+          </button>
           <button type="button" onClick={() => transitionBrowserPanel(!showRightBrowser)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: showRightBrowser ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
             <span aria-hidden="true">🌐</span>
             <span>Browser tools</span>
@@ -2863,6 +2889,70 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}><button type="button" onClick={() => setNewConversationOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, cursor: "pointer" }}>Cancel</button><button type="button" disabled={!newConversationName.trim()} onClick={() => void createSession()} style={{ padding: "9px 16px", borderRadius: 8, border: 0, background: "#2563eb", color: "#fff", cursor: newConversationName.trim() ? "pointer" : "default", opacity: newConversationName.trim() ? 1 : .5, fontWeight: 700 }}>Create conversation</button></div>
           </section>
+        </div>
+      )}
+
+      {spaceOpen && (
+        <div className="settings-overlay settings-inline" onMouseDown={(e) => { if (e.target === e.currentTarget) setSpaceOpen(false); }}>
+          <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="space-heading" style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
+            <header className="settings-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 20px 12px" }}>
+              <div>
+                <h2 id="space-heading" style={{ margin: 0, fontSize: 20 }}>Space</h2>
+                <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>
+                  {activeProject ? `Shared Brain for ${activeProject.name}` : "Select a project to edit its Shared Brain"}
+                </p>
+              </div>
+              <button type="button" aria-label="Close Space" onClick={() => setSpaceOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
+            </header>
+            <div style={{ padding: "0 20px 20px", display: "grid", gap: 14, overflowY: "auto", flex: 1 }}>
+              {!activeProjectId ? (
+                <div style={{ padding: 14, borderRadius: 10, border: "1px dashed #334155", color: "#94a3b8", fontSize: 12 }}>
+                  Open or select a Project in the sidebar to view and edit its `.trussium/instructions.md`, `guardrails.md`, and `lessons.md`.
+                </div>
+              ) : (
+                <>
+                  <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
+                    <strong>Instructions (.trussium/instructions.md)</strong>
+                    <textarea rows={5} value={surfaceInstructions} onChange={(e) => setSurfaceInstructions(e.target.value)} placeholder="Project conventions, commands, and workflows..." style={{ ...inputStyle, fontSize: 12, fontFamily: "monospace" }} />
+                  </label>
+                  <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
+                    <strong>Guardrails (.trussium/guardrails.md)</strong>
+                    <textarea rows={4} value={surfaceGuardrails} onChange={(e) => setSurfaceGuardrails(e.target.value)} placeholder="Safety rules and constraints..." style={{ ...inputStyle, fontSize: 12, fontFamily: "monospace" }} />
+                  </label>
+                  <label style={{ display: "grid", gap: 6, fontSize: 12, color: isLight ? "#334155" : "#cbd5e1" }}>
+                    <strong>Lessons Learned (.trussium/lessons.md)</strong>
+                    <textarea rows={4} value={surfaceLessons} onChange={(e) => setSurfaceLessons(e.target.value)} placeholder="Lessons captured from past runs..." style={{ ...inputStyle, fontSize: 12, fontFamily: "monospace" }} />
+                  </label>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <span style={{ fontSize: 12, color: "#94a3b8" }}>{surfaceStatus}</span>
+                    <button
+                      type="button"
+                      className="account-signin-btn"
+                      disabled={surfaceSaving}
+                      onClick={async () => {
+                        setSurfaceSaving(true);
+                        setSurfaceStatus("");
+                        const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(activeProjectId)}/surface`, {
+                          method: "PUT",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            instructions: surfaceInstructions,
+                            guardrails: surfaceGuardrails,
+                            lessons: surfaceLessons,
+                          }),
+                        });
+                        setSurfaceSaving(false);
+                        setSurfaceStatus(res.ok ? "Saved" : "Save failed");
+                      }}
+                      style={{ padding: "8px 14px", borderRadius: 8, border: 0, cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+                    >
+                      {surfaceSaving ? "Saving..." : "Save Space"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
         </div>
       )}
 
