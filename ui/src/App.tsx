@@ -450,6 +450,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, [tab, settingsOpen, settingsSection, activeSessionId]);
   const [settingsWidth, setSettingsWidth] = useState(480);
   const [spaceOpen, setSpaceOpen] = useState(false);
+  const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [spaceTab, setSpaceTab] = useState<"artifacts" | "brain">("artifacts");
   const [spaceFilter, setSpaceFilter] = useState<"all" | "star" | "shared">("all");
   const [spaceSearch, setSpaceSearch] = useState("");
@@ -2758,14 +2759,33 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           />
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 10, flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button
-                type="button"
-                title="New conversation"
-                onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
-                style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-              >
-                +
-              </button>
+              <div style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  title="Add context"
+                  aria-label="Add context"
+                  onClick={() => setComposerPlusOpen((v) => !v)}
+                  style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+                >
+                  +
+                </button>
+                {composerPlusOpen && (
+                  <div style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: 8, width: 210, borderRadius: 10, border: "1px solid #334155", background: "#111827", boxShadow: "0 16px 36px rgba(0,0,0,0.45)", zIndex: 30, display: "grid", padding: 6, gap: 2 }}>
+                    <button type="button" onClick={() => { setComposerPlusOpen(false); document.getElementById("space-file-input")?.click(); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", border: 0, borderRadius: 7, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                      <span>Add files or photos</span>
+                    </button>
+                    <button type="button" onClick={async () => { setComposerPlusOpen(false); setSpaceOpen(true); const r = await fetch(`${API_BASE}/api/space/items${activeProjectId ? `?project_id=${encodeURIComponent(activeProjectId)}` : ""}`); if (r.ok) setSpaceItems(await r.json()); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", border: 0, borderRadius: 7, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                      <span>Add files from Space</span>
+                    </button>
+                    <button type="button" onClick={() => { setComposerPlusOpen(false); setNewProjectOpen(true); }} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "7px 10px", border: 0, borderRadius: 7, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                      <span>Add to project</span><span aria-hidden="true">›</span>
+                    </button>
+                    <button type="button" onClick={() => { setComposerPlusOpen(false); setSettingsSection("general"); setSettingsOpen(true); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", border: 0, borderRadius: 7, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                      <span>Environment variables</span>
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 title="Capture browser screenshot"
