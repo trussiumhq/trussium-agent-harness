@@ -749,6 +749,15 @@ def create_app(
         lessons = HarnessSurface(Path(project.folder_path)).append_lesson(payload.lesson)
         return {"project_id": project_id, "lessons": lessons}
 
+    @app.post("/api/system/open-external")
+    async def open_external_url(payload: dict[str, str]) -> dict[str, bool]:
+        import webbrowser
+
+        url = (payload.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="invalid_url")
+        return {"opened": webbrowser.open(url)}
+
     @app.post("/api/system/pick-folders")
     async def pick_folders() -> dict[str, list[str]]:
         import subprocess
