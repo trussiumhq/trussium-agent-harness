@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find ui/src-tauri/target/release/bundle -type f -print
+          find ui/src-tauri/target -type f -print
           if [[ "${{ matrix.platform }}" == "macos" ]]; then find ui/src-tauri/target -name '*.dmg' -print -quit | grep -q .; fi
           if [[ "${{ matrix.platform }}" == "windows" ]]; then find ui/src-tauri/target -name '*.msi' -print -quit | grep -q .; fi
           if [[ "${{ matrix.platform }}" == "linux" ]]; then find ui/src-tauri/target -name '*.AppImage' -print -quit | grep -q .; fi
