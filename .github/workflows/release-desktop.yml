@@ -48,15 +48,19 @@ jobs:
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
           if [[ "${{ matrix.platform }}" == "macos" ]]; then
-            test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_ID" && test -n "$APPLE_PASSWORD"
+            test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_CERTIFICATE_PASSWORD" && test -n "$APPLE_SIGNING_IDENTITY" && test -n "$APPLE_ID" && test -n "$APPLE_PASSWORD" && test -n "$APPLE_TEAM_ID"
           elif [[ "${{ matrix.platform }}" == "windows" ]]; then
-            test -n "$WINDOWS_CERTIFICATE"
+            test -n "$WINDOWS_CERTIFICATE" && test -n "$WINDOWS_CERTIFICATE_PASSWORD"
           fi
 
       - name: Build and sign installer
@@ -86,7 +90,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find ui/src-tauri/target/release/bundle -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 sha256sum > SHA256SUMS-${{ matrix.platform }}.txt
+          find ui/src-tauri/target -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 sha256sum > SHA256SUMS-${{ matrix.platform }}.txt
 
       - name: Sign checksum manifest
         if: matrix.platform == 'linux'
@@ -116,4 +120,4 @@ jobs:
 
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: "ui/src-tauri/target/release/bundle/**/*"
+          subject-path: "ui/src-tauri/target/**/*"
