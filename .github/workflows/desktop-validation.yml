@@ -1,0 +1,56 @@
+name: Desktop build validation
+
+on:
+  pull_request:
+    paths:
+      - "ui/**"
+      - ".github/workflows/desktop-*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macos
+            args: --target universal-apple-darwin
+          - os: windows-latest
+            platform: windows
+            args: ""
+          - os: ubuntu-22.04
+            platform: linux
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build unsigned desktop bundle
+        working-directory: ui
+        run: |
+          npm ci
+          npm run tauri:build -- --bundles ${{ matrix.platform == 'macos' && 'dmg' || matrix.platform == 'windows' && 'msi' || 'appimage,deb' }} ${{ matrix.args }}
+      - name: Verify expected bundle exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          find ui/src-tauri/target/release/bundle -type f -print
+          if [[ "${{ matrix.platform }}" == "macos" ]]; then find ui/src-tauri/target -name '*.dmg' -print -quit | grep -q .; fi
+          if [[ "${{ matrix.platform }}" == "windows" ]]; then find ui/src-tauri/target -name '*.msi' -print -quit | grep -q .; fi
+          if [[ "${{ matrix.platform }}" == "linux" ]]; then find ui/src-tauri/target -name '*.AppImage' -print -quit | grep -q .; fi
