@@ -22,8 +22,8 @@ This guide covers deploying **Trussium Agent Harness** and its companion service
 git clone https://github.com/trussiumhq/trussium-agent-harness.git
 cd trussium-agent-harness
 uv venv .venv
-source .venv/bin/activate
-uv pip install -e .
+uv pip install --python .venv/bin/python fastapi uvicorn httpx pydantic python-multipart websockets \
+  git+https://github.com/trussiumhq/trussium-python.git
 
 # Optional: rebuild the static UI bundle
 cd ui && npm ci && npm run build && cd ..
@@ -58,7 +58,8 @@ ollama pull qwen3-vl:2b
 ```bash
 cd /path/to/trussium-agent-harness
 TRUSSIUM_HARNESS_DB=/var/lib/trussium/harness.db \
-  .venv/bin/python -m trussium_agent_harness.cli ui --host 127.0.0.1 --port 8787
+  PYTHONPATH=src .venv/bin/uvicorn trussium_agent_harness.server:create_app \
+  --factory --host 127.0.0.1 --port 8787
 ```
 
 - Chat history, projects, and settings are stored in SQLite at `$TRUSSIUM_HARNESS_DB` (defaults to `~/.trussium/harness.db`).
