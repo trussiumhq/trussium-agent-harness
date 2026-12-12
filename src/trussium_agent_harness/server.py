@@ -76,6 +76,20 @@ class TraceRefineRequest(BaseModel):
     events: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class SpaceItemCreate(BaseModel):
+    project_id: str | None = None
+    name: str = Field(min_length=1, max_length=260)
+    kind: str = "file"  # "file" | "folder" | "link"
+    url: str | None = None
+    content_b64: str | None = None
+
+
+class SpaceItemUpdate(BaseModel):
+    project_id: str | None = None
+    starred: bool | None = None
+    shared: bool | None = None
+
+
 class RunStartRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=8000)
     project_id: str | None = None
@@ -755,6 +769,80 @@ def create_app(
             return {"folders": []}
         folders = [line.rstrip("/") for line in proc.stdout.splitlines() if line.strip()]
         return {"folders": folders}
+
+    def _space_dir(project_id: str | None) -> Path:
+        if project_id:
+            project = active_store.get_project(project_id)
+            if project is not None and project.folder_path:
+                d = Path(project.folder_path) / ".trussium" / "space"
+                d.mkdir(parents=True, exist_ok=True)
+                return d
+        d = Path.home() / ".trussium" / "space"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _load_space_items(space_dir: Path) -> list[dict[str, Any]]:
+        meta = space_dir / "space_items.json"
+        if not meta.exists():
+            return []
+        try:
+            return json.loads(meta.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+
+    def _save_space_items(space_dir: Path, items: list[dict[str, Any]]) -> None:
+        (space_dir / "space_items.json").write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+    @app.get("/api/space/items")
+    async def list_space_items(project_id: str | None = None) -> list[dict[str, Any]]:
+        return _load_space_items(_space_dir(project_id))
+
+    @app.post("/api/space/items", status_code=201)
+    async def create_space_item(payload: SpaceItemCreate) -> dict[str, Any]:
+        import uuid
+
+        space_dir = _space_dir(payload.project_id)
+        items = _load_space_items(space_dir)
+        item_id = f"sp-{uuid.uuid4().hex[:8]}"
+        if payload.kind == "folder":
+            (space_dir / Path(payload.name).name).mkdir(parents=True, exist_ok=True)
+        elif payload.kind == "file" and payload.content_b64:
+            (space_dir / Path(payload.name).name).write_bytes(base64.b64decode(payload.content_b64))
+        item = {
+            "id": item_id,
+            "name": payload.name,
+            "kind": payload.kind,
+            "url": payload.url,
+            "starred": False,
+            "shared": False,
+        }
+        items.insert(0, item)
+        _save_space_items(space_dir, items)
+        return item
+
+    @app.patch("/api/space/items/{item_id}")
+    async def update_space_item(item_id: str, payload: SpaceItemUpdate) -> dict[str, Any]:
+        space_dir = _space_dir(payload.project_id)
+        items = _load_space_items(space_dir)
+        for item in items:
+            if item["id"] == item_id:
+                if payload.starred is not None:
+                    item["starred"] = payload.starred
+                if payload.shared is not None:
+                    item["shared"] = payload.shared
+                _save_space_items(space_dir, items)
+                return item
+        raise HTTPException(status_code=404, detail="space_item_not_found")
+
+    @app.delete("/api/space/items/{item_id}")
+    async def delete_space_item(item_id: str, project_id: str | None = None) -> dict[str, bool]:
+        space_dir = _space_dir(project_id)
+        items = _load_space_items(space_dir)
+        filtered = [i for i in items if i["id"] != item_id]
+        if len(filtered) == len(items):
+            raise HTTPException(status_code=404, detail="space_item_not_found")
+        _save_space_items(space_dir, filtered)
+        return {"deleted": True}
 
     @app.post("/api/trace/refine")
     async def refine_trace(payload: TraceRefineRequest) -> dict[str, Any]:

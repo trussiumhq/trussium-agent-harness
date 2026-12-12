@@ -452,6 +452,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [settingsWidth, setSettingsWidth] = useState(480);
   const [spaceOpen, setSpaceOpen] = useState(false);
   const [spaceTab, setSpaceTab] = useState<"artifacts" | "brain">("artifacts");
+  const [spaceFilter, setSpaceFilter] = useState<"all" | "star" | "shared">("all");
+  const [spaceSearch, setSpaceSearch] = useState("");
+  const [spaceAddMenuOpen, setSpaceAddMenuOpen] = useState(false);
+  const [spaceItems, setSpaceItems] = useState<Array<{ id: string; name: string; kind: string; url?: string | null; starred: boolean; shared: boolean }>>([]);
   const [surfaceInstructions, setSurfaceInstructions] = useState("");
   const [surfaceGuardrails, setSurfaceGuardrails] = useState("");
   const [surfaceLessons, setSurfaceLessons] = useState("");
@@ -2102,6 +2106,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             onClick={async () => {
               setSpaceOpen(true);
               setSurfaceStatus("");
+              const itemsRes = await fetch(`${API_BASE}/api/space/items${activeProjectId ? `?project_id=${encodeURIComponent(activeProjectId)}` : ""}`);
+              if (itemsRes.ok) {
+                setSpaceItems((await itemsRes.json()) as Array<{ id: string; name: string; kind: string; url?: string | null; starred: boolean; shared: boolean }>);
+              }
               if (activeProjectId) {
                 const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(activeProjectId)}/surface`);
                 if (res.ok) {
@@ -2896,37 +2904,118 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       {spaceOpen && (
         <div className="settings-overlay settings-inline" onMouseDown={(e) => { if (e.target === e.currentTarget) setSpaceOpen(false); }}>
           <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="space-heading" style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
-            <header className="settings-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 20px 12px" }}>
-              <div>
-                <h2 id="space-heading" style={{ margin: 0, fontSize: 20 }}>Space</h2>
-                <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>
-                  {activeProject ? `${activeProject.name} · Artifacts & Shared Brain` : "Artifacts & Shared Brain"}
-                </p>
+            <header className="settings-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "16px 20px 10px" }}>
+              <h2 id="space-heading" style={{ margin: 0, fontSize: 18 }}>Space</h2>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
+                <input
+                  value={spaceSearch}
+                  onChange={(e) => setSpaceSearch(e.target.value)}
+                  placeholder="Search files"
+                  style={{ ...inputStyle, width: 130, fontSize: 11, padding: "5px 8px" }}
+                />
+                <button
+                  type="button"
+                  className="account-signin-btn"
+                  onClick={() => setSpaceAddMenuOpen((v) => !v)}
+                  style={{ padding: "5px 10px", borderRadius: 7, border: 0, fontSize: 11, fontWeight: 600, cursor: "pointer" }}
+                >
+                  + Add files ⌄
+                </button>
+                {spaceAddMenuOpen && (
+                  <div style={{ position: "absolute", top: "100%", right: 32, marginTop: 4, width: 150, borderRadius: 8, border: "1px solid #334155", background: "#111827", boxShadow: "0 12px 30px rgba(0,0,0,0.4)", zIndex: 20, display: "grid", padding: 4 }}>
+                    <button type="button" onClick={async () => {
+                      setSpaceAddMenuOpen(false);
+                      const name = window.prompt("Folder name");
+                      if (!name?.trim()) return;
+                      const res = await fetch(`${API_BASE}/api/space/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, name: name.trim(), kind: "folder" }) });
+                      if (res.ok) { const item = await res.json(); setSpaceItems((p) => [item, ...p]); }
+                    }} style={{ padding: "6px 8px", border: 0, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer", borderRadius: 5 }}>New folder</button>
+                    <button type="button" onClick={() => {
+                      setSpaceAddMenuOpen(false);
+                      document.getElementById("space-file-input")?.click();
+                    }} style={{ padding: "6px 8px", border: 0, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer", borderRadius: 5 }}>Upload files</button>
+                    <button type="button" onClick={async () => {
+                      setSpaceAddMenuOpen(false);
+                      const url = window.prompt("Link URL (https://...)");
+                      if (!url?.trim()) return;
+                      const res = await fetch(`${API_BASE}/api/space/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, name: url.trim(), kind: "link", url: url.trim() }) });
+                      if (res.ok) { const item = await res.json(); setSpaceItems((p) => [item, ...p]); }
+                    }} style={{ padding: "6px 8px", border: 0, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer", borderRadius: 5 }}>Add link</button>
+                  </div>
+                )}
+                <button type="button" aria-label="Close Space" onClick={() => setSpaceOpen(false)} style={{ fontSize: 18, padding: "2px 8px", borderRadius: 8, cursor: "pointer" }}>×</button>
               </div>
-              <button type="button" aria-label="Close Space" onClick={() => setSpaceOpen(false)} style={{ fontSize: 20, padding: "2px 9px", borderRadius: 8, cursor: "pointer" }}>×</button>
             </header>
-            <div style={{ display: "flex", gap: 6, padding: "0 20px 12px" }}>
-              <button type="button" onClick={() => setSpaceTab("artifacts")} style={{ flex: 1, padding: "6px 10px", borderRadius: 7, border: "1px solid #334155", background: spaceTab === "artifacts" ? "#2563eb" : "transparent", color: "#f8fafc", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Artifacts</button>
-              <button type="button" onClick={() => setSpaceTab("brain")} style={{ flex: 1, padding: "6px 10px", borderRadius: 7, border: "1px solid #334155", background: spaceTab === "brain" ? "#2563eb" : "transparent", color: "#f8fafc", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Shared Brain</button>
+            <input
+              id="space-file-input"
+              type="file"
+              multiple
+              style={{ display: "none" }}
+              onChange={async (e) => {
+                const files = Array.from(e.target.files || []);
+                for (const file of files) {
+                  const buf = await file.arrayBuffer();
+                  const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+                  const res = await fetch(`${API_BASE}/api/space/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, name: file.name, kind: "file", content_b64: b64 }) });
+                  if (res.ok) { const item = await res.json(); setSpaceItems((p) => [item, ...p]); }
+                }
+                e.target.value = "";
+              }}
+            />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, padding: "0 20px 10px" }}>
+              <div style={{ display: "flex", gap: 4 }}>
+                {(["all", "star", "shared"] as const).map((f) => (
+                  <button key={f} type="button" onClick={() => { setSpaceTab("artifacts"); setSpaceFilter(f); }} style={{ padding: "4px 10px", borderRadius: 6, border: 0, background: spaceTab === "artifacts" && spaceFilter === f ? "rgba(255,255,255,0.12)" : "transparent", fontSize: 12, cursor: "pointer", textTransform: "capitalize" }}>{f}</button>
+                ))}
+              </div>
+              <button type="button" onClick={() => setSpaceTab(spaceTab === "brain" ? "artifacts" : "brain")} style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid #334155", background: spaceTab === "brain" ? "#2563eb" : "transparent", fontSize: 11, cursor: "pointer" }}>Shared Brain</button>
             </div>
             <div style={{ padding: "0 20px 20px", display: "grid", gap: 14, overflowY: "auto", flex: 1 }}>
-              {spaceTab === "artifacts" ? (
-                <div style={{ display: "grid", gap: 10 }}>
-                  {sessionMessages.filter((m) => /\/api\/artifacts\/|!\[.*\]\(.*\)/.test(m.content)).length === 0 ? (
-                    <div style={{ padding: 16, borderRadius: 10, border: "1px dashed #334155", color: "#94a3b8", fontSize: 12 }}>
-                      No artifacts yet. Generated images, files, and exported outputs from runs will appear here.
+              {spaceTab === "artifacts" ? (() => {
+                const filtered = spaceItems
+                  .filter((i) => (spaceFilter === "star" ? i.starred : spaceFilter === "shared" ? i.shared : true))
+                  .filter((i) => !spaceSearch.trim() || i.name.toLowerCase().includes(spaceSearch.trim().toLowerCase()));
+                if (filtered.length === 0) {
+                  return (
+                    <div
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        for (const file of Array.from(e.dataTransfer.files || [])) {
+                          const buf = await file.arrayBuffer();
+                          const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+                          const res = await fetch(`${API_BASE}/api/space/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, name: file.name, kind: "file", content_b64: b64 }) });
+                          if (res.ok) { const item = await res.json(); setSpaceItems((p) => [item, ...p]); }
+                        }
+                      }}
+                      style={{ minHeight: 220, borderRadius: 12, border: "1px dashed #334155", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 24, textAlign: "center" }}
+                    >
+                      <div style={{ fontSize: 13, fontWeight: 600, color: "#e2e8f0" }}>No files yet</div>
+                      <div style={{ fontSize: 11, color: "#94a3b8" }}>Drag files here or click to upload</div>
+                      <button type="button" onClick={() => document.getElementById("space-file-input")?.click()} style={{ marginTop: 4, padding: "6px 12px", borderRadius: 7, border: "1px solid #334155", fontSize: 12, cursor: "pointer" }}>+ Upload files</button>
                     </div>
-                  ) : (
-                    sessionMessages
-                      .filter((m) => /\/api\/artifacts\/|!\[.*\]\(.*\)/.test(m.content))
-                      .map((m) => (
-                        <div key={m.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "rgba(255,255,255,0.03)", fontSize: 12, color: "#cbd5e1", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                          {m.content}
+                  );
+                }
+                return (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    {filtered.map((item) => (
+                      <div key={item.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 10px", borderRadius: 8, border: "1px solid #334155", background: "rgba(255,255,255,0.03)", fontSize: 12 }}>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.kind === "folder" ? "📁 " : item.kind === "link" ? "🔗 " : "📄 "}{item.name}</span>
+                        <div style={{ display: "flex", gap: 4, flex: "none" }}>
+                          <button type="button" title="Star" onClick={async () => {
+                            const res = await fetch(`${API_BASE}/api/space/items/${encodeURIComponent(item.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, starred: !item.starred }) });
+                            if (res.ok) { const u = await res.json(); setSpaceItems((p) => p.map((x) => (x.id === u.id ? u : x))); }
+                          }} style={{ padding: "2px 6px", border: 0, borderRadius: 5, cursor: "pointer", fontSize: 12 }}>{item.starred ? "★" : "☆"}</button>
+                          <button type="button" title="Delete" onClick={async () => {
+                            const res = await fetch(`${API_BASE}/api/space/items/${encodeURIComponent(item.id)}${activeProjectId ? `?project_id=${encodeURIComponent(activeProjectId)}` : ""}`, { method: "DELETE" });
+                            if (res.ok) setSpaceItems((p) => p.filter((x) => x.id !== item.id));
+                          }} style={{ padding: "2px 6px", border: 0, borderRadius: 5, cursor: "pointer", fontSize: 12 }}>×</button>
                         </div>
-                      ))
-                  )}
-                </div>
-              ) : !activeProjectId ? (
+                      </div>
+                    ))}
+                  </div>
+                );
+              })() : !activeProjectId ? (
                 <div style={{ padding: 14, borderRadius: 10, border: "1px dashed #334155", color: "#94a3b8", fontSize: 12 }}>
                   Open or select a Project in the sidebar to view and edit its `.trussium/instructions.md`, `guardrails.md`, and `lessons.md`.
                 </div>
