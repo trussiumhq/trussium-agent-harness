@@ -2919,6 +2919,23 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </div>
       )}
 
+      <input
+        id="space-file-input"
+        type="file"
+        multiple
+        style={{ display: "none" }}
+        onChange={async (e) => {
+          const files = Array.from(e.target.files || []);
+          for (const file of files) {
+            const buf = await file.arrayBuffer();
+            const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+            const res = await fetch(`${API_BASE}/api/space/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, name: file.name, kind: "file", content_b64: b64 }) });
+            if (res.ok) { const item = await res.json(); setSpaceItems((p) => [item, ...p]); }
+          }
+          e.target.value = "";
+        }}
+      />
+
       {spaceOpen && (
         <div className="settings-overlay settings-inline" onMouseDown={(e) => { if (e.target === e.currentTarget) setSpaceOpen(false); }}>
           <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="space-heading" style={{ "--settings-width": `${settingsWidth}px`, display: "flex", flexDirection: "column" } as React.CSSProperties}>
@@ -2964,22 +2981,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <button type="button" aria-label="Close Space" onClick={() => setSpaceOpen(false)} style={{ fontSize: 18, padding: "2px 8px", borderRadius: 8, cursor: "pointer" }}>×</button>
               </div>
             </header>
-            <input
-              id="space-file-input"
-              type="file"
-              multiple
-              style={{ display: "none" }}
-              onChange={async (e) => {
-                const files = Array.from(e.target.files || []);
-                for (const file of files) {
-                  const buf = await file.arrayBuffer();
-                  const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
-                  const res = await fetch(`${API_BASE}/api/space/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: activeProjectId || null, name: file.name, kind: "file", content_b64: b64 }) });
-                  if (res.ok) { const item = await res.json(); setSpaceItems((p) => [item, ...p]); }
-                }
-                e.target.value = "";
-              }}
-            />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, padding: "0 20px 10px" }}>
               <div style={{ display: "flex", gap: 4 }}>
                 {(["all", "star", "shared"] as const).map((f) => (
