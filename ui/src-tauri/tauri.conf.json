@@ -15,6 +15,7 @@
   },
   "bundle": {
     "active": true,
+    "icon": ["icons/icon.svg"],
     "targets": ["dmg", "msi", "appimage", "deb"]
   }
 }
