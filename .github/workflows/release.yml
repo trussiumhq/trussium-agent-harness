@@ -64,10 +64,12 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           set -euo pipefail
+          mapfile -t assets < <(find artifacts -maxdepth 1 -type f -print)
+          test "${#assets[@]}" -gt 0
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/* --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
           else
-            gh release create "$TAG" artifacts/* \
+            gh release create "$TAG" "${assets[@]}" \
               --title "Trussium Agent Harness $TAG" \
               --generate-notes
           fi
