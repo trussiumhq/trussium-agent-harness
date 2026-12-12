@@ -2113,15 +2113,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             }}
             style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: spaceOpen ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}
           >
-            <span aria-hidden="true">🗂️</span>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
             <span>Space</span>
           </button>
           <button type="button" onClick={() => transitionBrowserPanel(!showRightBrowser)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: showRightBrowser ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
-            <span aria-hidden="true">🌐</span>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg>
             <span>Browser tools</span>
           </button>
           <button type="button" onClick={() => setSettingsOpen(true)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: settingsOpen ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
-            <span aria-hidden="true">⚙️</span>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"/></svg>
             <span>Settings</span>
           </button>
         </nav>
