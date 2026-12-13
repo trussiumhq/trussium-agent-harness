@@ -44,26 +44,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - name: Require release signing configuration
-        shell: bash
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [[ "${{ matrix.platform }}" == "macos" ]]; then
-            test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_CERTIFICATE_PASSWORD" && test -n "$APPLE_SIGNING_IDENTITY" && test -n "$APPLE_ID" && test -n "$APPLE_PASSWORD" && test -n "$APPLE_TEAM_ID"
-          elif [[ "${{ matrix.platform }}" == "windows" ]]; then
-            test -n "$WINDOWS_CERTIFICATE" && test -n "$WINDOWS_CERTIFICATE_PASSWORD"
-          fi
-
-      - name: Build and sign installer
+      - name: Build installer
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,8 +62,8 @@ jobs:
           projectPath: ui
           tagName: ${{ github.ref_name }}
           releaseName: "Trussium Agent Harness ${{ github.ref_name }}"
-          releaseBody: "Signed native installers. Verify SHA256SUMS and the GitHub build attestation before installing."
-          releaseDraft: true
+          releaseBody: "Native installers for macOS, Windows, and Linux. These builds are currently unsigned; verify the SHA256 manifests and GitHub build provenance before installing."
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
 
@@ -114,13 +95,15 @@ jobs:
           find ui/src-tauri/target -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 sha256sum > SHA256SUMS-${{ matrix.platform }}.txt
 
       - name: Sign checksum manifest
-        if: matrix.platform == 'linux'
         env:
           RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$RELEASE_GPG_PRIVATE_KEY"
+          if [[ -z "$RELEASE_GPG_PRIVATE_KEY" ]]; then
+            echo "GPG signing key is not configured; publishing the checksum manifest without a detached signature."
+            exit 0
+          fi
           printf '%s' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --import
           gpg --batch --armor --detach-sign --output SHA256SUMS-${{ matrix.platform }}.txt.asc SHA256SUMS-${{ matrix.platform }}.txt
 
