@@ -433,7 +433,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, [enabledModels, workspaceModel]);
   const [reasoningEffort, setReasoningEffort] = useState<"auto" | "low" | "medium" | "high" | "xhigh">("auto");
   const [showLeftSidebar, setShowLeftSidebar] = useState(
-    () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
+    () => typeof window === "undefined" || !window.matchMedia("(max-width: 960px)").matches,
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -665,14 +665,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setCachedRunSteps({ scope: composerScope, runs: saved.runs });
   }, [activeSessionId, composerScope]);
 
-  const [isLight, setIsLight] = useState<boolean>(() =>
+  const [themeMode, setThemeMode] = useState<"system" | "light" | "dark">(() => {
+    const saved = typeof window !== "undefined" ? localStorage.getItem("trussium_theme_mode") : null;
+    return saved === "light" || saved === "dark" ? saved : "system";
+  });
+  const [systemIsLight, setSystemIsLight] = useState<boolean>(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
   );
+  const isLight = themeMode === "system" ? systemIsLight : themeMode === "light";
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia("(prefers-color-scheme: light)");
-    const onChange = (e: MediaQueryListEvent) => setIsLight(e.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemIsLight(e.matches);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -1997,6 +2002,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .workbench-drawer--left, .workbench-drawer--right { position: fixed !important; top: 0; bottom: 0; z-index: 40 !important; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
           .workbench-drawer--left { left: 0; width: min(300px, 88vw); }
           .workbench-drawer--right { right: 0; width: min(560px, 94vw); }
+          .workbench-shell[data-scope-sidebar="open"] .workbench-browser-toggle { visibility: hidden; }
         }
         @media (max-width: 700px) {
           .run-scope-summary { gap: 4px; }
@@ -2022,11 +2028,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .settings-resize { display: none; }
           .settings-content { padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); }
           .settings-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-          .workbench-header, .workbench-header-summary {
-            flex-wrap: wrap;
-            white-space: normal !important;
-            overflow-wrap: anywhere;
-          }
+          .workbench-header { height: auto !important; min-height: 50px; padding-block: 8px !important; }
+          .workbench-header-summary { flex-wrap: wrap !important; white-space: normal !important; overflow: visible !important; overflow-wrap: anywhere; padding-right: var(--browser-toggle-space); }
+          .workbench-header-summary > strong { flex-basis: 100%; line-height: 1.25; }
+          .workbench-header-summary > div { max-width: 100%; }
           .workbench-composer { width: calc(100% - 12px) !important; }
           .workbench-header { padding-inline: 14px !important; }
           .workbench-header-summary { font-size: 18px !important; }
@@ -2196,24 +2201,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         @media (max-width: 700px) {
           .workbench-composer { padding: 10px 12px 12px !important; }
           .workbench-composer .composer-goal-input { min-height: 84px; }
-          .composer-toolbar { grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; }
+          .composer-toolbar { grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
           .composer-toolbar .composer-quick-actions { grid-column: 1; grid-row: 1; }
-          .composer-toolbar .run-model-menu { grid-column: 2 / 4; grid-row: 1; width: 100%; }
+          .composer-toolbar .run-model-menu { grid-column: 1 / 3; grid-row: 2; width: 100%; }
           .composer-toolbar .run-model-menu .run-option-popover { left: auto; right: 0; max-height: min(680px, calc(100dvh - 240px)); overflow-x: hidden; }
           .composer-toolbar .run-model-menu .run-option-model-label > span:first-child { overflow-wrap: anywhere; }
           .composer-toolbar .run-model-menu .run-option-capabilities { flex-wrap: wrap; }
-          .composer-toolbar .run-reasoning-menu { grid-column: 1; grid-row: 2; }
+          .composer-toolbar .run-reasoning-menu { grid-column: 1 / 3; grid-row: 3; width: 100%; }
           .composer-toolbar .run-reasoning-menu .run-option-popover { left: 0; right: auto; }
           .composer-toolbar .run-option-trigger { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
           .composer-toolbar .run-option-trigger strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-          .composer-toolbar .run-details-control { grid-column: 2; grid-row: 2; }
-          .composer-toolbar .composer-submit-button, .composer-toolbar .composer-stop-button { grid-column: 3; grid-row: 2; }
+          .composer-toolbar .run-details-control { grid-column: 1; grid-row: 4; justify-self: start; }
+          .composer-toolbar .composer-submit-button, .composer-toolbar .composer-stop-button { grid-column: 2; grid-row: 4; }
           .composer-toolbar .run-details-control > summary { white-space: nowrap; }
-        }
-        @media (max-width: 360px) {
-          .composer-toolbar .run-reasoning-menu { grid-column: 1 / 4; grid-row: 2; justify-self: start; }
-          .composer-toolbar .run-details-control { grid-column: 1 / 3; grid-row: 3; justify-self: stretch; }
-          .composer-toolbar .composer-submit-button, .composer-toolbar .composer-stop-button { grid-column: 3; grid-row: 3; }
         }
         .workbench-shell[data-theme] .session-row-action { display: inline-flex !important; align-items: center; justify-content: center; width: 28px !important; height: 28px !important; border-radius: 7px !important; border-color: ${isLight ? "#cbd8e8" : "#405470"} !important; background: ${isLight ? "#fff" : "#17243a"} !important; opacity: 0; pointer-events: none; }
         .session-row:hover .session-row-action, .session-row:focus-within .session-row-action { opacity: 1; pointer-events: auto; }
@@ -3309,6 +3309,23 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : "Manage your Trussium account, plan, and security settings."}</p>
             </div>
             {settingsSection === "general" && <>
+            <h3 className="settings-section-title">Appearance</h3>
+            <div className="settings-row">
+              <div><strong>Theme</strong><p>Choose System, Light, or Dark mode.</p></div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {(["system", "light", "dark"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={themeMode === mode ? "account-signin-btn" : undefined}
+                    onClick={() => { setThemeMode(mode); localStorage.setItem("trussium_theme_mode", mode); }}
+                    style={{ padding: "6px 12px", borderRadius: 7, border: `1px solid ${themeMode === mode ? "#3b82f6" : "#334155"}`, background: themeMode === mode ? "#2563eb" : "transparent", cursor: "pointer", fontSize: 12, textTransform: "capitalize" }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
             <h3 id="settings-general" className="settings-section-title">Workspace & connections</h3>
             <label className="settings-general-field">TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
             <label className="settings-general-field" style={{ fontSize: 11 }}>MCP_SANDBOX_URL<input value={settings.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings, mcp_sandbox_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
