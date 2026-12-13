@@ -465,6 +465,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, [tab, settingsOpen, settingsSection, activeSessionId]);
   const [settingsWidth, setSettingsWidth] = useState(480);
   const [spaceOpen, setSpaceOpen] = useState(false);
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [spaceTab, setSpaceTab] = useState<"artifacts" | "brain">("artifacts");
   const [spaceFilter, setSpaceFilter] = useState<"all" | "star" | "shared">("all");
@@ -2353,10 +2355,36 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   </div>
                   {expanded && projectSessions.map((session) => (
                     <div key={session.id} className="session-row session-row--nested" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", session.id)} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                      <button className="session-row-select" type="button" aria-current={activeSessionId === session.id ? "page" : undefined} onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "7px 8px", border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
-                      </button>
-                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind="rename" /></button>
+                      {renamingSessionId === session.id ? (
+                        <input
+                          autoFocus
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={async (e) => {
+                            if (e.key === "Escape") { setRenamingSessionId(null); return; }
+                            if (e.key === "Enter") {
+                              const nextTitle = renameDraft.trim();
+                              setRenamingSessionId(null);
+                              if (!nextTitle || nextTitle === session.title) return;
+                              const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(session.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: nextTitle }) });
+                              if (res.ok) { const u = (await res.json()) as SessionRecord; setSessions((p) => p.map((s) => (s.id === u.id ? u : s))); }
+                            }
+                          }}
+                          onBlur={async () => {
+                            const nextTitle = renameDraft.trim();
+                            setRenamingSessionId(null);
+                            if (!nextTitle || nextTitle === session.title) return;
+                            const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(session.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: nextTitle }) });
+                            if (res.ok) { const u = (await res.json()) as SessionRecord; setSessions((p) => p.map((s) => (s.id === u.id ? u : s))); }
+                          }}
+                          style={{ ...inputStyle, flex: 1, minWidth: 0, fontSize: 12, padding: "4px 8px" }}
+                        />
+                      ) : (
+                        <button className="session-row-select" type="button" aria-current={activeSessionId === session.id ? "page" : undefined} onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "7px 8px", border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
+                        </button>
+                      )}
+                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setRenamingSessionId(session.id); setRenameDraft(session.title); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind="rename" /></button>
                       <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind={showArchivedSessions ? "restore" : "archive"} /></button>
                       {showArchivedSessions && <button type="button" className="session-row-action" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer", flex: "none" }}>×</button>}
                     </div>
