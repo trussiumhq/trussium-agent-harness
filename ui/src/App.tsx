@@ -2469,7 +2469,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "0 18px 12px" }}>
           <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", height: 50, minHeight: 50, boxSizing: "border-box", padding: 0, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
-            <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
+            <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden", flexWrap: "nowrap", whiteSpace: "nowrap" }}>
               {!showLeftSidebar && (
                 <button
                   type="button"
