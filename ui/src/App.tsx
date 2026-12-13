@@ -2468,7 +2468,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "0 18px 12px" }}>
-          <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "10px 0", borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
+          <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", height: 50, padding: 0, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
             <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
@@ -3078,7 +3078,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         title={showRightBrowser ? "Close browser panel" : "Open browser panel"}
         onClick={() => transitionBrowserPanel(!showRightBrowser)}
         onKeyDown={handleBrowserEscape}
-        style={{ width: 28, height: 28, padding: 0, borderRadius: 7, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+        style={{ width: 26, height: 26, padding: 0, borderRadius: 7, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
       >
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
           <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
