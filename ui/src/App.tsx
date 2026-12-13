@@ -1963,6 +1963,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
         .settings-account-card { display: grid; gap: 10px; padding: 16px; border: 1px solid #dbe5f1; border-radius: 12px; background: #fff; }
         .settings-account-card h4 { margin: 0; color: #0f172a; }
+        [data-theme="dark"] .settings-account-hero { background: linear-gradient(135deg, #172554, #0f172a); border-color: #1e3a8a; }
+        [data-theme="dark"] .settings-account-hero h3, [data-theme="dark"] .settings-account-card h4 { color: #f8fafc; }
+        [data-theme="dark"] .settings-account-hero p, [data-theme="dark"] .settings-muted { color: #94a3b8; }
+        [data-theme="dark"] .settings-account-card { background: #0f172a; border-color: #1e293b; }
         .settings-account-card button { justify-self: start; border: 1px solid #93c5fd; color: #1d4ed8; background: #eff6ff; border-radius: 8px; padding: 7px 10px; cursor: pointer; }
         .settings-provider-card > div { display: flex; justify-content: space-between; align-items: center; }
         .settings-provider-card p { min-height: 34px; margin: 8px 0; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 11px; }
