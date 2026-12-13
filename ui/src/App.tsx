@@ -222,6 +222,12 @@ function closeDisclosureOnEscape(event: React.KeyboardEvent<HTMLDetailsElement>)
   event.currentTarget.querySelector("summary")?.focus();
 }
 
+function SessionActionIcon({ kind }: { kind: "rename" | "archive" | "restore" }) {
+  if (kind === "rename") return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m4 20 4.4-1 10.7-10.7a2.1 2.1 0 0 0-3-3L5.4 16 4 20Z"/><path d="m14.7 6.7 3 3"/></svg>;
+  if (kind === "restore") return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>;
+  return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>;
+}
+
 const cardStyle: React.CSSProperties = {
   background: "#18181b",
   border: "1px solid #27272a",
@@ -379,7 +385,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
-  const [browserUrl, setBrowserUrl] = useState("https://example.com");
+  const [browserUrl, setBrowserUrl] = useState("");
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
   const [viewportCursor, setViewportCursor] = useState<{ xPct: number; yPct: number } | null>(null);
@@ -408,6 +414,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionRead = useRef({ sessionId: "", generation: 0 });
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+  const [executionTargets, setExecutionTargets] = useState<Record<string, Target>>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("trussium_execution_targets") || "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch {
+      return {};
+    }
+  });
   const [modelSearch, setModelSearch] = useState("");
   const [modelCapabilityFilter, setModelCapabilityFilter] = useState<"all" | "chat" | "image" | "vision" | "local">("all");
   const [openModelGroups, setOpenModelGroups] = useState<Record<string, boolean>>({ Google: true, Cloudflare: false, Local: false, Other: false });
@@ -485,6 +499,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const visibleRunActive = isRunActive && visibleLiveSteps?.runId === runId;
   const scopeDisclosure = useRef<HTMLDetailsElement>(null);
   const runOptionsMenu = useRef<HTMLDetailsElement>(null);
+  const reasoningMenu = useRef<HTMLDetailsElement>(null);
   const defaultWorkspaceControl = useRef<HTMLButtonElement>(null);
   const selectedProjectControl = useRef<HTMLButtonElement>(null);
   const conversationControl = useRef<HTMLInputElement>(null);
@@ -495,9 +510,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
   useEffect(() => {
     const closeRunOptionsOnOutsidePointer = (event: PointerEvent) => {
-      const menu = runOptionsMenu.current;
-      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
-        menu.open = false;
+      for (const menu of [runOptionsMenu.current, reasoningMenu.current]) {
+        if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
       }
     };
     document.addEventListener("pointerdown", closeRunOptionsOnOutsidePointer);
@@ -538,6 +552,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     requestedScopeFocus.current = target;
     if (target === "workspace") setTab("workspace");
     setShowLeftSidebar(true);
+  }
+
+  function selectExecutionTarget(target: Target) {
+    const next = { ...executionTargets, [composerScope]: target };
+    setExecutionTargets(next);
+    try { window.localStorage.setItem("trussium_execution_targets", JSON.stringify(next)); } catch { /* Runs still use the selected target for this page. */ }
+    if (scopeDisclosure.current) scopeDisclosure.current.open = false;
   }
 
   function restoreScopeFocus() {
@@ -924,6 +945,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   }
 
+  async function changeComposerApprovalMode(nextMode: string) {
+    if (!settings || nextMode === settings.approval_mode) return;
+    const previous = settings;
+    const updated = { ...settings, approval_mode: nextMode };
+    setSettings(updated);
+    try {
+      const res = await fetch(`${API_BASE}/api/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updated),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setSettings((await res.json()) as Settings);
+      setSubmissionMessage(null);
+    } catch {
+      setSettings(previous);
+      setSubmissionMessage("Could not save the approval mode. The previous setting was restored.");
+    }
+  }
+
   function submitComposer(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const draft = latestGoal.current;
@@ -959,10 +1000,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         body: JSON.stringify({
           goal: submittedGoal,
           project_id: activeProjectId || null,
+          target: selectedTarget,
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
-          max_steps: activeProject?.target === "cloud" ? 12 : 50,
+          max_steps: selectedTarget === "cloud" ? 12 : 50,
           reasoning_effort: reasoningSupported ? reasoningEffort : "auto",
         }),
       });
@@ -1414,7 +1456,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   })().values());
   const workspaceName = activeProject?.name ?? "Default workspace";
   const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
-  const configuredTarget = activeProject?.target === "kubernetes" ? "Kubernetes" : activeProject?.target === "cloud" ? "Trussium Cloud" : "Local";
+  const savedTarget = executionTargets[composerScope];
+  const selectedTarget: Target = savedTarget === "local" || savedTarget === "cloud" || savedTarget === "kubernetes"
+    ? savedTarget : activeProject?.target || "local";
+  const configuredTarget = selectedTarget === "kubernetes" ? "Kubernetes" : selectedTarget === "cloud" ? "Trussium Cloud" : "Local";
   const approvalMode = approvalModeLabel(settings?.approval_mode);
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
@@ -1429,7 +1474,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       className="workbench-shell"
       onClick={(event) => {
         const target = event.target as HTMLElement;
-        if (!target.closest(".run-option-menu")) runOptionsMenu.current?.removeAttribute("open");
+        if (!target.closest(".run-option-menu")) {
+          runOptionsMenu.current?.removeAttribute("open");
+          reasoningMenu.current?.removeAttribute("open");
+        }
+        if (!target.closest(".composer-attachment-control")) setComposerPlusOpen(false);
+        if (!target.closest(".space-add-control")) setSpaceAddMenuOpen(false);
       }}
       data-scope-sidebar={showLeftSidebar ? "open" : "closed"}
       data-browser-open={showRightBrowser ? "true" : "false"}
@@ -2071,6 +2121,110 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           color: #0f172a !important;
           border-color: #cbd5e1 !important;
         }
+        .primary-nav { padding: 5px; border-radius: 12px; background: ${isLight ? "#eef3f9" : "#17243a"}; }
+        .workbench-shell[data-theme] .primary-nav-button { min-height: 36px; padding: 8px 10px !important; font-size: 12px !important; font-weight: 600; }
+        .workbench-shell[data-theme="light"] .primary-nav-button { background: transparent !important; color: #334155 !important; }
+        .workbench-shell[data-theme="light"] .primary-nav-button:hover { background: #e0ebfb !important; }
+        .workbench-shell[data-theme="light"] .primary-nav-button[aria-current="page"] { background: #dbeafe !important; color: #1d4ed8 !important; }
+        .workbench-shell[data-theme="dark"] .primary-nav-button { background: transparent !important; color: #cbd5e1 !important; }
+        .workbench-shell[data-theme="dark"] .primary-nav-button[aria-current="page"] { background: #1d3b66 !important; color: #bfdbfe !important; }
+        .sidebar-session-search { display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid ${isLight ? "#cbd8e8" : "#405470"}; border-radius: 9px; background: ${isLight ? "#fff" : "#17243a"}; color: ${isLight ? "#64748b" : "#94a3b8"}; }
+        .sidebar-session-search:focus-within { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
+        .sidebar-session-search input { width: 100%; min-width: 0; height: 34px; padding: 0 !important; border: 0 !important; outline: 0; background: transparent !important; font-size: 12px; }
+        .browser-panel-intro { margin: -1px 0 12px; color: ${isLight ? "#64748b" : "#a5b4c8"}; font-size: 12px; line-height: 1.45; }
+        .browser-panel-section { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 11px 0 8px; padding-top: 12px; border-top: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; }
+        .browser-panel-section strong { font-size: 12px; }
+        .browser-panel-status { font-size: 11px; color: ${isLight ? "#475569" : "#a5b4c8"}; }
+        .browser-panel-empty { padding: 20px 16px; border: 1px dashed ${isLight ? "#a9c5e8" : "#49658a"}; border-radius: 12px; background: ${isLight ? "#f4f8ff" : "#14243d"}; }
+        .browser-panel-empty strong { display: block; margin-bottom: 6px; color: ${isLight ? "#172b4d" : "#e2e8f0"}; font-size: 14px; }
+        .browser-panel-empty p { margin: 0; color: ${isLight ? "#526780" : "#a5b4c8"}; font-size: 12px; line-height: 1.5; }
+        .browser-panel-empty p + p { margin-top: 9px; }
+        .workbench-shell .attachment-menu { border: 1px solid ${isLight ? "#bfd2ea" : "#405470"} !important; background: ${isLight ? "#fff" : "#142238"} !important; box-shadow: 0 16px 36px rgba(15,23,42,.18) !important; }
+        .workbench-shell[data-theme="light"] .attachment-menu button { background: transparent !important; color: #1e293b !important; }
+        .workbench-shell[data-theme="light"] .attachment-menu button:hover { background: #e8f1ff !important; color: #1d4ed8 !important; }
+        .workbench-shell[data-theme="dark"] .attachment-menu button { background: transparent !important; color: #e2e8f0 !important; }
+        .workbench-shell[data-theme="dark"] .attachment-menu button:hover { background: #203b60 !important; }
+        .sidebar-section-heading { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 5px; color: ${isLight ? "#526780" : "#a5b4c8"}; font-size: 12px; font-weight: 700; }
+        .sidebar-section-heading--recents { margin-top: 18px; padding-top: 15px; border-top: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; }
+        .workbench-shell[data-theme] .sidebar-add-button { width: 28px !important; height: 28px !important; border: 1px solid transparent !important; border-radius: 8px !important; background: transparent !important; color: ${isLight ? "#526780" : "#a5b4c8"} !important; font-size: 18px !important; }
+        .workbench-shell[data-theme] .sidebar-add-button:hover { border-color: #93c5fd !important; background: ${isLight ? "#e8f1ff" : "#1d3b66"} !important; color: ${isLight ? "#1d4ed8" : "#bfdbfe"} !important; }
+        .sidebar-project-row { min-height: 38px; border-radius: 9px; }
+        .workbench-shell[data-theme="light"] .sidebar-project-button { background: transparent !important; color: #24344d !important; }
+        .workbench-shell[data-theme="dark"] .sidebar-project-button { background: transparent !important; color: #dbeafe !important; }
+        .workbench-shell[data-theme] .sidebar-project-button:hover, .workbench-shell[data-theme] .sidebar-project-button[aria-current="page"] { background: ${isLight ? "#e8f1ff" : "#1d3b66"} !important; }
+        .sidebar-project-chevron { flex: none; width: 12px; color: ${isLight ? "#64748b" : "#a5b4c8"}; font-size: 12px; }
+        .session-row { min-height: 36px; border-radius: 8px; }
+        .session-row--nested { margin-left: 18px; padding-left: 4px !important; }
+        .workbench-shell[data-theme] .session-row-select { min-height: 34px; border-radius: 7px !important; background: transparent !important; color: ${isLight ? "#334155" : "#d2def0"} !important; }
+        .workbench-shell[data-theme="light"] .session-row-select:hover { background: #eef5ff !important; }
+        .workbench-shell[data-theme="light"] .session-row-select[aria-current="page"] { background: #dbeafe !important; color: #173c7e !important; border-left-color: #2563eb !important; font-weight: 700; }
+        .workbench-shell[data-theme="dark"] .session-row-select[aria-current="page"] { background: #1d3b66 !important; color: #eff6ff !important; border-left-color: #60a5fa !important; font-weight: 700; }
+        .workbench-composer { padding: 14px 16px 16px !important; border-radius: 16px !important; }
+        .workbench-composer .run-scope { margin-bottom: 12px; }
+        .workbench-composer .run-scope-summary { min-height: 34px; padding: 4px 9px; border-radius: 10px; }
+        .workbench-composer .run-scope-indicators { gap: 6px; }
+        .workbench-composer .composer-goal-input { display: block; min-height: 100px; padding: 12px 14px !important; border: 1px solid ${isLight ? "#cbd8e8" : "#405470"} !important; border-radius: 10px; background: ${isLight ? "#fff" : "#172033"} !important; color: ${isLight ? "#0f172a" : "#f8fafc"} !important; line-height: 1.5; }
+        .workbench-composer .composer-goal-input:focus { outline: none; border-color: #3b82f6 !important; box-shadow: 0 0 0 3px rgba(59,130,246,.14); }
+        .composer-toolbar { align-items: center; margin-top: 12px !important; }
+        .workbench-shell[data-theme] .composer-icon-button { width: 34px !important; height: 34px !important; border: 1px solid ${isLight ? "#cbd8e8" : "#405470"} !important; background: ${isLight ? "#f5f8fc" : "#17243a"} !important; color: ${isLight ? "#1e293b" : "#dbeafe"} !important; }
+        .workbench-shell[data-theme] .composer-icon-button:hover { border-color: #93c5fd !important; background: ${isLight ? "#e8f1ff" : "#1d3b66"} !important; }
+        .workbench-shell[data-theme] .composer-submit-button:not(:disabled) { min-height: 36px !important; padding: 7px 16px !important; border-radius: 9px !important; border-color: #2563eb !important; background: #2563eb !important; color: #fff !important; }
+        .workbench-shell[data-theme] .composer-submit-button:hover:not(:disabled) { background: #1d4ed8 !important; }
+        .workbench-composer .run-option-trigger { min-height: 36px; }
+        .composer-scope-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+        .composer-scope-controls .run-scope { margin: 0; }
+        .composer-scope-controls .run-scope-intent { display: none !important; }
+        .composer-scope-controls .run-scope-summary { min-height: 36px; padding: 6px 11px; border: 1px solid ${isLight ? "#cbd8e8" : "#405470"}; background: ${isLight ? "#fff" : "#172033"}; }
+        .composer-scope-controls .run-scope-indicators > span { padding: 0; background: transparent; font-size: 12px; }
+        .composer-scope-controls .run-scope-panel { inline-size: 270px; max-inline-size: min(86vw, 300px); }
+        .composer-target-options { display: grid; gap: 3px; flex: 1 0 100%; min-width: 0; margin: 0; padding: 0 0 7px; border: 0; border-bottom: 1px solid var(--details-border); }
+        .composer-target-options legend { padding: 0 0 6px; color: var(--details-text); font-size: 11px; font-weight: 700; }
+        .workbench-shell[data-theme] .composer-target-options button { padding: 7px 9px; border: 0 !important; border-radius: 7px; background: transparent !important; color: var(--details-text) !important; font-size: 12px; text-align: left; cursor: pointer; }
+        .workbench-shell[data-theme] .composer-target-options button:hover, .workbench-shell[data-theme] .composer-target-options button[aria-pressed="true"] { background: ${isLight ? "#dbeafe" : "#1e3a63"} !important; color: ${isLight ? "#1d4ed8" : "#bfdbfe"} !important; }
+        .composer-approval-control { position: relative; display: inline-flex; align-items: center; gap: 12px; min-height: 36px; padding: 6px 11px; box-sizing: border-box; border: 1px solid ${isLight ? "#cbd8e8" : "#405470"}; border-radius: 10px; background: ${isLight ? "#fff" : "#172033"}; color: ${isLight ? "#0f172a" : "#f8fafc"}; font-size: 12px; cursor: pointer; }
+        .composer-approval-control::after { content: ""; width: 6px; height: 6px; border-right: 1px solid; border-bottom: 1px solid; transform: rotate(45deg); margin: -3px 2px 0 0; }
+        .composer-approval-control:focus-within { outline: 2px solid #3b82f6; outline-offset: 2px; }
+        .composer-approval-control select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+        .composer-approval-control select:disabled { cursor: default; }
+        .composer-toolbar { display: grid !important; grid-template-columns: auto auto auto minmax(0, 1fr) auto auto; justify-content: stretch !important; }
+        .composer-toolbar .run-model-actions { display: contents !important; }
+        .composer-toolbar .run-model-menu { grid-column: 2; justify-self: start; min-width: 0; }
+        .composer-toolbar .run-reasoning-menu { grid-column: 3; justify-self: start; min-width: 0; }
+        .composer-toolbar .run-reasoning-menu .run-option-popover { width: min(230px, calc(100vw - 32px)); left: auto; right: 0; }
+        .composer-toolbar .run-details-control { grid-column: 5; justify-self: end; }
+        .composer-toolbar .composer-submit-button, .composer-toolbar .composer-stop-button { grid-column: 6; justify-self: end; }
+        @media (max-width: 700px) {
+          .workbench-composer { padding: 10px 12px 12px !important; }
+          .workbench-composer .composer-goal-input { min-height: 84px; }
+          .composer-toolbar { grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; }
+          .composer-toolbar .composer-quick-actions { grid-column: 1; grid-row: 1; }
+          .composer-toolbar .run-model-menu { grid-column: 2 / 4; grid-row: 1; width: 100%; }
+          .composer-toolbar .run-model-menu .run-option-popover { left: auto; right: 0; max-height: min(680px, calc(100dvh - 240px)); overflow-x: hidden; }
+          .composer-toolbar .run-model-menu .run-option-model-label > span:first-child { overflow-wrap: anywhere; }
+          .composer-toolbar .run-model-menu .run-option-capabilities { flex-wrap: wrap; }
+          .composer-toolbar .run-reasoning-menu { grid-column: 1; grid-row: 2; }
+          .composer-toolbar .run-reasoning-menu .run-option-popover { left: 0; right: auto; }
+          .composer-toolbar .run-option-trigger { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+          .composer-toolbar .run-option-trigger strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .composer-toolbar .run-details-control { grid-column: 2; grid-row: 2; }
+          .composer-toolbar .composer-submit-button, .composer-toolbar .composer-stop-button { grid-column: 3; grid-row: 2; }
+          .composer-toolbar .run-details-control > summary { white-space: nowrap; }
+        }
+        @media (max-width: 360px) {
+          .composer-toolbar .run-reasoning-menu { grid-column: 1 / 4; grid-row: 2; justify-self: start; }
+          .composer-toolbar .run-details-control { grid-column: 1 / 3; grid-row: 3; justify-self: stretch; }
+          .composer-toolbar .composer-submit-button, .composer-toolbar .composer-stop-button { grid-column: 3; grid-row: 3; }
+        }
+        .workbench-shell[data-theme] .session-row-action { display: inline-flex !important; align-items: center; justify-content: center; width: 28px !important; height: 28px !important; border-radius: 7px !important; border-color: ${isLight ? "#cbd8e8" : "#405470"} !important; background: ${isLight ? "#fff" : "#17243a"} !important; opacity: 0; pointer-events: none; }
+        .session-row:hover .session-row-action, .session-row:focus-within .session-row-action { opacity: 1; pointer-events: auto; }
+        @media (hover: none) { .workbench-shell[data-theme] .session-row-action { opacity: 1; pointer-events: auto; } }
+        .space-items-scroll { align-content: start; }
+        .space-empty-state { width: min(100%, 560px); min-height: 220px; justify-self: center; align-self: start; margin-top: clamp(24px, 8vh, 80px); box-sizing: border-box; border: 1px dashed ${isLight ? "#9bbbe3" : "#49658a"} !important; background: ${isLight ? "#f8fbff" : "#14243d"}; }
+        .space-empty-state strong { color: ${isLight ? "#16294a" : "#f8fafc"}; font-size: 16px; }
+        .space-empty-state p { max-width: 380px; margin: 0; color: ${isLight ? "#526780" : "#a5b4c8"}; font-size: 12px; line-height: 1.5; }
+        .space-empty-state-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: ${isLight ? "#e5f0ff" : "#1d3b66"}; color: ${isLight ? "#2563eb" : "#93c5fd"}; font-size: 22px; }
+        .workbench-shell[data-theme="light"] .space-filter-button[aria-pressed="true"] { background: #dbeafe !important; color: #1d4ed8 !important; }
+        .workbench-shell[data-theme="dark"] .space-filter-button[aria-pressed="true"] { background: #1d3b66 !important; color: #bfdbfe !important; }
       `}</style>
       {/* LEFT SIDEBAR: New Conversation, Local/Cloud, Projects, Settings */}
       {showLeftSidebar && <aside
@@ -2102,8 +2256,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <span style={{ fontSize: 11, color: "#94a3b8" }}>{isTauri ? "Desktop" : "Web"}</span>
         </div>
 
-        <nav aria-label="Primary navigation" style={{ display: "grid", gap: 2 }}>
+        <nav className="primary-nav" aria-label="Primary navigation" style={{ display: "grid", gap: 2 }}>
           <button
+            className="primary-nav-button"
             type="button"
             aria-label="+ New Conversation"
             onClick={() => { setNewConversationName(""); setNewConversationOpen(true); }}
@@ -2113,6 +2268,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <span>New run</span>
           </button>
           <button
+            className="primary-nav-button"
+            aria-current={spaceOpen ? "page" : undefined}
             type="button"
             onClick={async () => {
               setSpaceOpen(true);
@@ -2136,20 +2293,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
             <span>Space</span>
           </button>
-          <button type="button" onClick={() => transitionBrowserPanel(!showRightBrowser)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: showRightBrowser ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
+          <button className="primary-nav-button" type="button" aria-current={showRightBrowser ? "page" : undefined} onClick={() => transitionBrowserPanel(!showRightBrowser)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: showRightBrowser ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg>
             <span>Browser tools</span>
           </button>
-          <button type="button" onClick={() => setSettingsOpen(true)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: settingsOpen ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
+          <button className="primary-nav-button" type="button" aria-current={settingsOpen ? "page" : undefined} onClick={() => setSettingsOpen(true)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: 0, borderRadius: 7, background: settingsOpen ? "rgba(255,255,255,0.08)" : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, textAlign: "left" }}>
             <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"/></svg>
             <span>Settings</span>
           </button>
         </nav>
 
+        <label className="sidebar-session-search">
+          <span aria-hidden="true">⌕</span>
+          <input type="search" aria-label="Search conversations" placeholder="Search conversations" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)} />
+        </label>
+
         <div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, padding: "0 4px" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8" }}>Projects ⌄</span>
-            <button type="button" aria-label="New project" title="New project" onClick={() => setNewProjectOpen(true)} style={{ width: 20, height: 20, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>+</button>
+          <div className="sidebar-section-heading">
+            <span>Projects</span>
+            <button className="sidebar-add-button" type="button" aria-label="New project" title="New project" onClick={() => setNewProjectOpen(true)} style={{ padding: 0, cursor: "pointer", lineHeight: 1 }}>+</button>
           </div>
           <div className="session-preview-list" aria-label="Projects and conversations" style={{ display: "grid", gap: 4 }}>
             {projects.map((project) => {
@@ -2177,20 +2339,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   }}
                   style={{ display: "grid", gap: 2 }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, minWidth: 0, width: "100%" }}>
-                    <button type="button" aria-expanded={expanded} onClick={() => { setActiveProjectId(project.id); setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(project.id)) next.delete(project.id); else next.add(project.id); return next; }); }} style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, overflow: "hidden", padding: "6px 8px", border: 0, borderRadius: 6, background: activeProjectId === project.id ? (isLight ? "#eff6ff" : "rgba(255,255,255,0.06)") : "transparent", color: isLight ? "#1e293b" : "#e2e8f0", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}>
+                  <div className="sidebar-project-row" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4, minWidth: 0, width: "100%" }}>
+                    <button className="sidebar-project-button" type="button" aria-expanded={expanded} aria-current={activeProjectId === project.id ? "page" : undefined} onClick={() => { setActiveProjectId(project.id); setExpandedSessionGroups((current) => { const next = new Set(current); if (next.has(project.id)) next.delete(project.id); else next.add(project.id); return next; }); }} style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, overflow: "hidden", padding: "8px", border: 0, borderRadius: 8, cursor: "pointer", fontSize: 12, fontWeight: 600, textAlign: "left" }}>
+                      <span className="sidebar-project-chevron" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
                       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flex: "none", opacity: 0.8 }}><path d="M3.5 6.5h6l1.7 2h9.3v8.7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6.5Z"/><path d="M3.5 6.5v-1a2 2 0 0 1 2-2h3l1.7 2"/></svg>
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{project.name}</span>
                     </button>
-                    <button type="button" aria-label={`New chat in ${project.name}`} title="New chat" onClick={() => { setActiveProjectId(project.id); setNewConversationName(""); setNewConversationOpen(true); }} style={{ width: 22, height: 22, padding: 0, border: 0, borderRadius: 5, background: "transparent", color: isLight ? "#64748b" : "#94a3b8", cursor: "pointer", fontSize: 14, lineHeight: 1, flex: "none" }}>+</button>
+                    <button className="sidebar-add-button" type="button" aria-label={`New chat in ${project.name}`} title="New chat" onClick={() => { setActiveProjectId(project.id); setNewConversationName(""); setNewConversationOpen(true); }} style={{ padding: 0, cursor: "pointer", lineHeight: 1, flex: "none" }}>+</button>
                   </div>
                   {expanded && projectSessions.map((session) => (
-                    <div key={session.id} className="session-row" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", session.id)} style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: 20 }}>
-                      <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 8px", borderRadius: 6, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#334155" : "#cbd5e1", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                    <div key={session.id} className="session-row session-row--nested" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", session.id)} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <button className="session-row-select" type="button" aria-current={activeSessionId === session.id ? "page" : undefined} onClick={() => { setActiveSessionId(session.id); setActiveProjectId(session.project_id || ""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "7px 8px", border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                       </button>
-                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>✎</button>
-                      <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>{showArchivedSessions ? "↩" : "▱"}</button>
+                      <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind="rename" /></button>
+                      <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind={showArchivedSessions ? "restore" : "archive"} /></button>
                       {showArchivedSessions && <button type="button" className="session-row-action" aria-label={`Delete ${session.title}`} title="Delete permanently" onClick={() => void deleteSession(session.id)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #fca5a5", background: "transparent", color: "#dc2626", cursor: "pointer", flex: "none" }}>×</button>}
                     </div>
                   ))}
@@ -2198,7 +2361,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               );
             })}
           </div>
-          <div style={{ fontSize: 11, fontWeight: 600, color: isLight ? "#64748b" : "#94a3b8", marginTop: 14, marginBottom: 4, padding: "0 4px" }}>Recents</div>
+          <div className="sidebar-section-heading sidebar-section-heading--recents">Recents</div>
           {(() => {
             const recentSessions = visibleSessions.filter((s) => !s.project_id);
             if (recentSessions.length === 0) {
@@ -2208,11 +2371,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <div style={{ display: "grid", gap: 2 }}>
                 {recentSessions.map((session) => (
                   <div key={session.id} className="session-row" draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", session.id)} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                    <button type="button" onClick={() => { setActiveSessionId(session.id); setActiveProjectId(""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "5px 8px", borderRadius: 6, border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", background: activeSessionId === session.id ? (isLight ? "#e8f1ff" : "rgba(255, 255, 255, 0.08)") : "transparent", color: isLight ? "#334155" : "#cbd5e1", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
+                    <button className="session-row-select" type="button" aria-current={activeSessionId === session.id ? "page" : undefined} onClick={() => { setActiveSessionId(session.id); setActiveProjectId(""); }} style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "7px 8px", border: 0, borderLeft: activeSessionId === session.id ? "3px solid #3b82f6" : "3px solid transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.title}</span>
                     </button>
-                    <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>✎</button>
-                    <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}>{showArchivedSessions ? "↩" : "▱"}</button>
+                    <button type="button" className="session-row-action" aria-label={`Rename ${session.title}`} title="Rename session" onClick={() => { setActiveSessionId(session.id); void renameActiveSession(session.id); }} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind="rename" /></button>
+                    <button type="button" className="session-row-action" aria-label={`${showArchivedSessions ? "Restore" : "Archive"} ${session.title}`} title={showArchivedSessions ? "Restore session" : "Archive session"} onClick={() => void updateSessionArchive(session.id, !showArchivedSessions)} style={{ width: 24, height: 24, padding: 0, borderRadius: 6, border: "1px solid #cbd8e8", background: "transparent", color: isLight ? "#475569" : "#cbd5e1", cursor: "pointer", flex: "none" }}><SessionActionIcon kind={showArchivedSessions ? "restore" : "archive"} /></button>
                   </div>
                 ))}
               </div>
@@ -2304,8 +2467,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
       {/* CENTER: Chat-like Conversation & Compact Dropdowns */}
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
-        <div style={{ flex: 1, overflowY: "auto", padding: "12px 18px" }}>
-          <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", marginTop: -12, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
+        <div style={{ flex: 1, overflowY: "auto", padding: "0 18px 12px" }}>
+          <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", padding: "10px 0", borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
             <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {!showLeftSidebar && (
                 <button
@@ -2472,7 +2635,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                     {showProgressAfterMessage && (
                       <TaskProgress
-                        maxSteps={activeProject?.target === "cloud" ? 12 : 50}
+                        maxSteps={selectedTarget === "cloud" ? 12 : 50}
                         events={cachedProgress?.events ?? (isCurrentRun ? events : [])}
                         elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : (isCurrentRun ? runTiming?.elapsedMs ?? 0 : 0)}
                         isActive={isCurrentRun && visibleRunActive}
@@ -2641,8 +2804,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           className="workbench-composer"
           aria-label="Run composer"
           onSubmit={submitComposer}
-          style={{ position: "relative", maxWidth: 960, width: "calc(100% - 48px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
+          style={{ position: "relative", maxWidth: 1120, width: "calc(100% - 32px)", margin: "0 auto 14px auto", boxSizing: "border-box", background: isLight ? "#ffffff" : "#202024", border: isLight ? "1px solid #cbd5e1" : "1px solid #27272a", borderRadius: 14, padding: "12px 14px" }}
         >
+          <div className="composer-scope-controls">
           <details
             className="run-scope"
             data-approval-required={pendingApproval ? "true" : "false"}
@@ -2651,7 +2815,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           >
             <summary
               className="run-scope-summary"
-              aria-label={`Run scope: workspace ${workspaceName}, conversation ${conversationName}, configured execution target ${configuredTarget} (not model location), approval mode ${approvalMode}`}
+              aria-label={`Execution: ${configuredTarget}. Choose an execution target, workspace, or conversation. This is not the model location.`}
             >
               <span className="run-scope-summary-content" aria-hidden="true">
                 <span className="run-scope-intent">
@@ -2660,12 +2824,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <span className="run-scope-name">{conversationName}</span>
                 </span>
                 <span className="run-scope-indicators">
-                  <span className="run-scope-target" title="Configured execution target, not the model’s location">Execution: {configuredTarget}</span>
-                  <span className="run-scope-mode">Approval: {approvalMode}</span>
+                  <span className="run-scope-target" title="Configured execution target, not the model’s location">Execution: <strong>{configuredTarget}</strong></span>
                 </span>
               </span>
             </summary>
             <div className="run-scope-panel" role="group" aria-label="Change run scope">
+              <fieldset className="composer-target-options">
+                <legend>Execution target for this run</legend>
+                {([['local', 'Local'], ['cloud', 'Trussium Cloud'], ['kubernetes', 'Kubernetes']] as const).map(([target, label]) => (
+                  <button key={target} type="button" aria-pressed={selectedTarget === target} onClick={() => selectExecutionTarget(target)}>{label}{selectedTarget === target ? ' ✓' : ''}</button>
+                ))}
+              </fieldset>
               {activeSession && (
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: isLight ? "#334155" : "#cbd5e1", marginBottom: 8 }}>
                   <span>Project</span>
@@ -2697,6 +2866,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
             </div>
           </details>
+          <label className="composer-approval-control" title="Approval mode for agent runs">
+            <span>Approval: <strong>{approvalMode}</strong></span>
+            <select aria-label="Approval mode" value={settings?.approval_mode || "prompt"} disabled={!settings} onChange={(event) => void changeComposerApprovalMode(event.target.value)}>
+              <option value="prompt">Ask first</option>
+              <option value="auto">Automatic</option>
+              <option value="deny_side_effects">Deny side effects</option>
+            </select>
+          </label>
+          </div>
           {goal.startsWith("/") && !goal.includes(" ") && (
             <div
               role="listbox"
@@ -2745,6 +2923,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           )}
           <textarea
+            className="composer-goal-input"
             aria-label="Agent goal"
             aria-describedby={showEmptyWorkbench ? "workbench-goal-guidance" : undefined}
             rows={2}
@@ -2768,10 +2947,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               fontFamily: "inherit",
             }}
           />
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 10, flexWrap: "wrap" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <div style={{ position: "relative" }}>
+          <div className="composer-toolbar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, gap: 10, flexWrap: "wrap" }}>
+            <div className="composer-quick-actions" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div className="composer-attachment-control" style={{ position: "relative" }}>
                 <button
+                  className="composer-icon-button"
                   type="button"
                   title="Add context"
                   aria-label="Add context"
@@ -2781,7 +2961,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   +
                 </button>
                 {composerPlusOpen && (
-                  <div style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: 8, width: 210, borderRadius: 10, border: "1px solid #334155", background: "#111827", boxShadow: "0 16px 36px rgba(0,0,0,0.45)", zIndex: 30, display: "grid", padding: 6, gap: 2 }}>
+                  <div className="attachment-menu" style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: 8, width: 210, borderRadius: 10, border: "1px solid #334155", background: "#111827", boxShadow: "0 16px 36px rgba(0,0,0,0.45)", zIndex: 30, display: "grid", padding: 6, gap: 2 }}>
                     <button type="button" onClick={() => { setComposerPlusOpen(false); document.getElementById("space-file-input")?.click(); }} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", border: 0, borderRadius: 7, background: "transparent", textAlign: "left", fontSize: 12, cursor: "pointer" }}>
                       <span>Add files or photos</span>
                     </button>
@@ -2798,6 +2978,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 )}
               </div>
               <button
+                className="composer-icon-button"
                 type="button"
                 title="Capture browser screenshot"
                 onClick={() => void callBrowserApi("/api/browser/screenshot", { full_page: false })}
@@ -2807,8 +2988,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </button>
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-              <details ref={runOptionsMenu} className="run-option-menu run-option-menu--grouped" title="Model and reasoning settings">
-                <summary aria-label="Run settings" className="run-option-trigger"><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span className="run-option-divider" aria-hidden="true" /> <span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
+              <details ref={runOptionsMenu} className="run-option-menu run-model-menu" title="Model settings" onKeyDown={closeDisclosureOnEscape}>
+                <summary aria-label="Model settings" className="run-option-trigger" onClick={() => reasoningMenu.current?.removeAttribute("open")}><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">
                   <div className="run-option-section-title">Model</div>
                   <input className="run-option-search" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models…" aria-label="Search models" />
@@ -2819,7 +3000,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     <button type="button" className="run-option-group-header" onClick={() => setOpenModelGroups((current) => ({ ...current, [group]: !current[group] }))}><span>{group === "Cloudflare" ? "☁" : group === "Local" ? "⌂" : group === "Google" ? "G" : "▱"}</span><span>{group === "Cloudflare" ? "Cloudflare Workers AI" : group === "Google" ? "Google Gemini" : group}{` (${models.length})`}</span><span>{openModelGroups[group] ? "⌃" : "⌄"}</span></button>
                     {openModelGroups[group] && models.map((model) => <button key={model} type="button" className={`run-option-model-row${workspaceModel === model ? " is-selected" : ""}`} onClick={() => setWorkspaceModel(model)}><span aria-hidden="true">▱</span><span className="run-option-model-label"><span>{model}</span><span className="run-option-capabilities">{modelCapabilityItems(model).map((capability) => <small key={capability}>{capability}</small>)}</span></span>{workspaceModel === model && <strong className="run-option-check" aria-label="Selected">✓</strong>}</button>)}
                   </div>)}
-                  <div className="run-option-separator" />
+                </div>
+              </details>
+              <details ref={reasoningMenu} className="run-option-menu run-reasoning-menu" title="Reasoning settings" onKeyDown={closeDisclosureOnEscape}>
+                <summary aria-label="Reasoning settings" className="run-option-trigger" onClick={() => runOptionsMenu.current?.removeAttribute("open")}><span aria-hidden="true">◉</span><span>Reasoning</span><strong>{reasoningSupported ? (reasoningEffort === "auto" ? "Auto" : reasoningEffort[0].toUpperCase() + reasoningEffort.slice(1)) : "Not available"}</strong><span aria-hidden="true">⌄</span></summary>
+                <div className="run-option-popover">
                   <div className="run-option-section-title">Reasoning</div>
                   {!reasoningSupported && <div className="run-option-disabled-note">Not supported by {selectedModel}</div>}
                   {(["auto", "low", "medium", "high", "xhigh"] as const).map((value) => (
@@ -2850,6 +3035,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </details>
               {isRunActive && !goal.trim() ? (
                 <button
+                  className="composer-stop-button"
                   type="button"
                   aria-label={currentStop?.phase === "sending" ? "Sending stop request" : stopPending ? "Stopping" : "Stop Agent"}
                   aria-disabled={stopPending}
@@ -2861,6 +3047,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </button>
               ) : (
                 <button
+                  className="composer-submit-button"
                   type="submit"
                   aria-label={isSubmitting ? "Starting run" : isRunActive ? "Queue message" : "Run Agent"}
                   title={isSubmitting ? "Waiting for the run request" : isRunActive ? "Queue message" : "Send"}
@@ -2891,8 +3078,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         title={showRightBrowser ? "Close browser panel" : "Open browser panel"}
         onClick={() => transitionBrowserPanel(!showRightBrowser)}
         onKeyDown={handleBrowserEscape}
+        style={{ width: 28, height: 28, padding: 0, borderRadius: 7, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
       >
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
           <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
           <line x1="10.5" y1="2.5" x2="10.5" y2="13.5" />
         </svg>
@@ -2961,14 +3149,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 />
                 <button
                   type="button"
-                  className="account-signin-btn"
+                  className="account-signin-btn space-add-control"
                   onClick={() => setSpaceAddMenuOpen((v) => !v)}
                   style={{ padding: "5px 10px", borderRadius: 7, border: 0, fontSize: 11, fontWeight: 600, cursor: "pointer" }}
                 >
                   + Add files ⌄
                 </button>
                 {spaceAddMenuOpen && (
-                  <div style={{ position: "absolute", top: "100%", right: 32, marginTop: 4, width: 150, borderRadius: 8, border: "1px solid #334155", background: "#111827", boxShadow: "0 12px 30px rgba(0,0,0,0.4)", zIndex: 20, display: "grid", padding: 4 }}>
+                  <div className="attachment-menu space-add-control" style={{ position: "absolute", top: "100%", right: 32, marginTop: 4, width: 150, borderRadius: 8, border: "1px solid #334155", background: "#111827", boxShadow: "0 12px 30px rgba(0,0,0,0.4)", zIndex: 20, display: "grid", padding: 4 }}>
                     <button type="button" onClick={async () => {
                       setSpaceAddMenuOpen(false);
                       const name = window.prompt("Folder name");
@@ -2995,12 +3183,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, padding: "0 20px 10px" }}>
               <div style={{ display: "flex", gap: 4 }}>
                 {(["all", "star", "shared"] as const).map((f) => (
-                  <button key={f} type="button" onClick={() => { setSpaceTab("artifacts"); setSpaceFilter(f); }} style={{ padding: "4px 10px", borderRadius: 6, border: 0, background: spaceTab === "artifacts" && spaceFilter === f ? "rgba(255,255,255,0.12)" : "transparent", fontSize: 12, cursor: "pointer", textTransform: "capitalize" }}>{f}</button>
+                  <button key={f} className="space-filter-button" type="button" aria-pressed={spaceTab === "artifacts" && spaceFilter === f} onClick={() => { setSpaceTab("artifacts"); setSpaceFilter(f); }} style={{ padding: "4px 10px", borderRadius: 6, border: 0, background: spaceTab === "artifacts" && spaceFilter === f ? "rgba(255,255,255,0.12)" : "transparent", fontSize: 12, cursor: "pointer", textTransform: "capitalize" }}>{f}</button>
                 ))}
               </div>
               <button type="button" onClick={() => setSpaceTab(spaceTab === "brain" ? "artifacts" : "brain")} style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid #334155", background: spaceTab === "brain" ? "#2563eb" : "transparent", fontSize: 11, cursor: "pointer", whiteSpace: "nowrap", flex: "none" }}>Shared Brain</button>
             </div>
-            <div style={{ padding: "0 20px 20px", display: "grid", gap: 14, overflowY: "auto", flex: 1 }}>
+            <div className="space-items-scroll" style={{ padding: "0 20px 20px", display: "grid", gap: 14, overflowY: "auto", flex: 1 }}>
               {spaceTab === "artifacts" ? (() => {
                 const filtered = spaceItems
                   .filter((i) => (spaceFilter === "star" ? i.starred : spaceFilter === "shared" ? i.shared : true))
@@ -3008,6 +3196,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 if (filtered.length === 0) {
                   return (
                     <div
+                      className="space-empty-state"
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={async (e) => {
                         e.preventDefault();
@@ -3020,9 +3209,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       }}
                       style={{ minHeight: 220, borderRadius: 12, border: "1px dashed #334155", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 24, textAlign: "center" }}
                     >
-                      <div style={{ fontSize: 13, fontWeight: 600, color: "#e2e8f0" }}>No files yet</div>
-                      <div style={{ fontSize: 11, color: "#94a3b8" }}>Drag files here or click to upload</div>
-                      <button type="button" onClick={() => document.getElementById("space-file-input")?.click()} style={{ marginTop: 4, padding: "6px 12px", borderRadius: 7, border: "1px solid #334155", fontSize: 12, cursor: "pointer" }}>+ Upload files</button>
+                      <span className="space-empty-state-icon" aria-hidden="true">▤</span>
+                      <strong>{spaceSearch.trim() || spaceFilter !== "all" ? "No matching files" : "Keep files close to your runs"}</strong>
+                      <p>{spaceSearch.trim() || spaceFilter !== "all" ? "Try another search or filter to find a file in this Space." : "Upload files for this workspace, or drag them here to add them to Space."}</p>
+                      {spaceSearch.trim() || spaceFilter !== "all" ? <button type="button" onClick={() => { setSpaceSearch(""); setSpaceFilter("all"); }} style={{ marginTop: 4, padding: "6px 12px", borderRadius: 7, fontSize: 12, cursor: "pointer" }}>Show all files</button> : <button type="button" onClick={() => document.getElementById("space-file-input")?.click()} style={{ marginTop: 4, padding: "6px 12px", borderRadius: 7, border: "1px solid #334155", fontSize: 12, cursor: "pointer" }}>+ Upload files</button>}
                     </div>
                   );
                 }
@@ -3109,7 +3299,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button ref={settingsClose} type="button" aria-label="Close settings" onClick={() => { setSettingsOpen(false); settingsTrigger.current?.focus(); }} style={{ fontSize: 20, border: "1px solid #475569", borderRadius: 8, padding: "4px 10px", color: "#cbd5e1", cursor: "pointer" }}>×</button>
             </header>
             <nav className="settings-tabs" aria-label="Settings sections">
-              {[["settings-general", "General", "⚙"], ["settings-providers", "Providers", "♆"], ["settings-models", "Models", "▱"], ["settings-runtime", "Runtime", "▷"], ["settings-account", "Account", "♙"]].map(([id, label, icon]) => <button key={id} type="button" onClick={() => { setSettingsSection(label.toLowerCase() as typeof settingsSection); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${settingsSection === label.toLowerCase() ? "#93c5fd" : "#cbd5e1"}`, borderRadius: 999, padding: "7px 12px", background: settingsSection === label.toLowerCase() ? "#dbeafe" : "#eef2f7", color: settingsSection === label.toLowerCase() ? "#1d4ed8" : "#334155", cursor: "pointer", fontSize: 12, transition: "background .15s ease, border-color .15s ease, color .15s ease" }}><span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>{icon}</span>{label}</button>)}
+              {[["settings-general", "General", "⚙"], ["settings-providers", "Providers", "♆"], ["settings-models", "Models", "▱"], ["settings-runtime", "Runtime", "▷"], ["settings-account", "Account", "♙"]].map(([id, label, icon]) => <button key={id} type="button" aria-current={settingsSection === label.toLowerCase() ? "page" : undefined} onClick={() => { setSettingsSection(label.toLowerCase() as typeof settingsSection); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${settingsSection === label.toLowerCase() ? "#93c5fd" : "#cbd5e1"}`, borderRadius: 999, padding: "7px 12px", background: settingsSection === label.toLowerCase() ? "#dbeafe" : "#eef2f7", color: settingsSection === label.toLowerCase() ? "#1d4ed8" : "#334155", cursor: "pointer", fontSize: 12, transition: "background .15s ease, border-color .15s ease, color .15s ease" }}><span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>{icon}</span>{label}</button>)}
             </nav>
             <div className="settings-content">{settingsSection === "general" && <UiBuildInfo build={uiBuild} />}
         {settings && (
@@ -3287,7 +3477,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           style={{ position: "absolute", top: 0, left: 0, bottom: 0, width: 5, cursor: "col-resize", zIndex: 5 }}
         />
         <div className="workbench-browser-header">
-          <strong>Internal Browser</strong>
+          <strong>Browser tools</strong>
           <div className="workbench-browser-actions">
             {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
               <button
@@ -3325,28 +3515,29 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </button>
           </div>
         </div>
+        <p className="browser-panel-intro">See the page an agent is using, inspect its result, or take control when a run pauses.</p>
         <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
           <button type="button" title="Back" aria-label="Browser back" onClick={() => void callBrowserApi("/api/browser/back", {})} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>←</button>
           <button type="button" title="Forward" aria-label="Browser forward" onClick={() => void callBrowserApi("/api/browser/forward", {})} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>→</button>
-          <button type="button" title="Reload" aria-label="Browser reload" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>↻</button>
+          <button type="button" title="Reload" aria-label="Browser reload" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading || !browserUrl.trim()} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>↻</button>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "4px 10px", borderRadius: 999, border: `1px solid ${isLight ? "#cbd5e1" : "#334155"}`, background: isLight ? "#f1f5f9" : "#18181b" }}>
             <span aria-hidden="true" style={{ fontSize: 12, color: "#94a3b8", flex: "none" }}>ⓘ</span>
             <input
+              aria-label="Browser URL"
               value={browserUrl}
               onChange={(e) => setBrowserUrl(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void callBrowserApi("/api/browser/navigate", { url: browserUrl });
               }}
-              placeholder="https://example.com"
+              placeholder="Enter a URL"
               style={{ flex: 1, minWidth: 0, border: 0, outline: "none", background: "transparent", color: isLight ? "#0f172a" : "#f8fafc", fontSize: 12 }}
             />
           </div>
+          <button type="button" aria-label="Go to URL" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading || !browserUrl.trim()} style={{ padding: "5px 9px", borderRadius: 7, border: "1px solid #3b82f6", background: "#2563eb", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Go</button>
           <button type="button" title="Open in external browser" aria-label="Open in external browser" onClick={async () => { const u = browserUrl.trim(); if (!u) return; const res = await fetch(`${API_BASE}/api/system/open-external`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u }) }); if (!res.ok) window.open(u, "_blank", "noopener,noreferrer"); }} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>
         </div>
-        <nav aria-label="Browser inspector sections" style={{ display: "flex", gap: 4, borderBottom: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, marginBottom: 10 }}>
-          {["Current", "History", "Artifacts"].map((section, index) => <button key={section} type="button" aria-current={index === 0 ? "page" : undefined} style={{ flex: 1, padding: "7px 4px", border: 0, borderBottom: index === 0 ? "2px solid #2563eb" : "2px solid transparent", background: "transparent", color: index === 0 ? (isLight ? "#1d4ed8" : "#93c5fd") : (isLight ? "#64748b" : "#94a3b8"), fontSize: 11, cursor: "pointer" }}>{section}</button>)}
-        </nav>
-        {browserError && <div style={{ fontSize: 11, color: "#f87171", marginBottom: 6 }}>{browserError}</div>}
+        <div className="browser-panel-section"><strong>Current page</strong><span className="browser-panel-status" role="status">{browserLoading ? "Loading…" : previewSrc ? (liveStream ? "Live view" : "Last capture") : "No page loaded"}</span></div>
+        {browserError && <div role="alert" style={{ fontSize: 11, color: isLight ? "#b91c1c" : "#fca5a5", marginBottom: 6 }}>{browserError}</div>}
         {previewSrc ? (
           <div>
             <div style={{ position: "relative" }}>
@@ -3392,15 +3583,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
           </div>
         ) : (
-          <div style={{ display: "grid", gap: 10 }}>
-            <div style={{ padding: 14, borderRadius: 10, border: `1px solid ${isLight ? "#bfdbfe" : "#3b5d8d"}`, background: isLight ? "#f4f8ff" : "#172a46" }}>
-              <strong style={{ display: "block", marginBottom: 4, color: isLight ? "#0f172a" : "#e2e8f0" }}>Browser workspace</strong>
-              <span style={{ fontSize: 12, color: isLight ? "#64748b" : "#94a3b8" }}>Enter a URL above and press Enter, or run a browser goal.</span>
-            </div>
-            <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${isLight ? "#dbe5f1" : "#334155"}`, background: isLight ? "#fbfdff" : "#172033", fontSize: 11 }}>
-              <strong style={{ display: "block", marginBottom: 6 }}>Page info</strong>
-              <div style={{ display: "grid", gridTemplateColumns: "70px 1fr", gap: 5, color: isLight ? "#64748b" : "#94a3b8" }}><span>Status</span><span>Ready</span><span>URL</span><span>Not loaded</span></div>
-            </div>
+          <div className="browser-panel-empty">
+            <strong>Give the agent a page to work with</strong>
+            <p>Enter a URL above to open a page here. The agent’s browser view appears in this panel during browser tasks.</p>
+            <p>When a run needs your input, use Take Control to interact with the page, then resume the run.</p>
           </div>
         )}
       </aside>}
