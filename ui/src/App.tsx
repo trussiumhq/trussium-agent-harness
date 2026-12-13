@@ -1994,7 +1994,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
         @media (max-width: 960px) {
           .workbench-shell { grid-template-columns: minmax(0, 1fr) !important; }
-          .workbench-drawer--left, .workbench-drawer--right { position: absolute; top: 0; bottom: 0; z-index: 40; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
+          .workbench-drawer--left, .workbench-drawer--right { position: fixed !important; top: 0; bottom: 0; z-index: 40 !important; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
           .workbench-drawer--left { left: 0; width: min(300px, 88vw); }
           .workbench-drawer--right { right: 0; width: min(560px, 94vw); }
         }
@@ -2469,7 +2469,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       <main className="workbench-main" style={{ background: isLight ? "#f8fafc" : "#18181b", display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", boxSizing: "border-box" }}>
         <div style={{ flex: 1, overflowY: "auto", padding: "0 18px 12px" }}>
           <div className="workbench-header" style={{ position: "sticky", top: 0, zIndex: 20, background: isLight ? "#f8fafc" : "#141416", height: 50, minHeight: 50, boxSizing: "border-box", padding: 0, borderBottom: isLight ? "1px solid #e2e8f0" : "1px solid #27272a", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 12 }}>
-            <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div className="workbench-header-summary" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
               {!showLeftSidebar && (
                 <button
                   type="button"
