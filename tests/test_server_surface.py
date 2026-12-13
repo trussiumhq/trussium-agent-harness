@@ -1,8 +1,11 @@
 from pathlib import Path
+from threading import Event
 
 from fastapi.testclient import TestClient
 
 from trussium_agent_harness.server import create_app
+from trussium_agent_harness.config import DEFAULT_CLOUD_TRUSSIUM_URL
+from trussium_agent_harness.loop import AgentRunResult
 from trussium_agent_harness.store import HarnessStore
 
 
@@ -82,9 +85,9 @@ def test_start_run_injects_harness_surface_into_system_prompt(tmp_path: Path) ->
 
         def run(
             self, _goal: str, history: object = None, system_prompt: str = ""
-        ) -> dict[str, object]:
+        ) -> AgentRunResult:
             captured["system_prompt"] = system_prompt
-            return {"status": "finished", "steps": 1, "final_answer": "ok"}
+            return AgentRunResult(status="finished", steps=1, final_answer="ok")
 
         def close(self) -> None:
             pass
@@ -126,3 +129,43 @@ def test_start_run_injects_harness_surface_into_system_prompt(tmp_path: Path) ->
     assert "Project instructions:\nAlways run pytest." in prompt
     assert "Project guardrails:\nNever skip failing tests." in prompt
     assert "Project lessons:\n- Check static build before push." in prompt
+
+
+def test_run_target_override_routes_without_changing_project(tmp_path: Path) -> None:
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    project_dir = tmp_path / "workspace"
+    project_dir.mkdir()
+    observed = Event()
+    runtime_urls: list[str] = []
+
+    class FakeHarness:
+        def set_pause_hook(self, _hook: object) -> None:
+            pass
+
+        def set_cancel_checker(self, _checker: object) -> None:
+            pass
+
+        def set_subagent_cancel_checker(self, _checker: object) -> None:
+            pass
+
+        def run(self, _goal: str, history: object = None, system_prompt: str = "") -> AgentRunResult:
+            return AgentRunResult(status="finished", steps=1, final_answer="ok")
+
+        def close(self) -> None:
+            pass
+
+    def fake_factory(config: object, _prompt_fn: object, _emit: object) -> FakeHarness:
+        runtime_urls.append(config.trussium_url)  # type: ignore[attr-defined]
+        observed.set()
+        return FakeHarness()
+
+    client = TestClient(create_app(store=store, harness_factory=fake_factory))
+    created = client.post("/api/projects", json={"name": "demo", "folder_path": str(project_dir), "target": "local"})
+    project_id = created.json()["id"]
+
+    response = client.post("/api/runs", json={"goal": "Check route", "project_id": project_id, "target": "cloud"})
+    assert response.status_code == 201
+    assert observed.wait(2)
+    assert runtime_urls == [DEFAULT_CLOUD_TRUSSIUM_URL]
+    assert store.get_project(project_id).target == "local"  # type: ignore[union-attr]
+    assert client.post("/api/runs", json={"goal": "Check route", "target": "invalid"}).status_code == 422

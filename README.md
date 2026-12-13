@@ -1,6 +1,23 @@
 # Trussium Agent Harness
 
+<p align="center"><img src="https://raw.githubusercontent.com/trussiumhq/trussiumhq.github.io/main/content/assets/trussium-logo.svg" alt="Trussium logo" width="104"></p>
+
+<p align="center"><strong>A local-first workspace for working with AI agents through Trussium.</strong></p>
+
+<p align="center"><a href="https://trussiumhq.github.io/agent-harness/">Trussium harness documentation</a> · <a href="https://trussiumhq.com/download">Downloads</a> · <a href="https://github.com/trussiumhq/trussium-agent-harness/releases">Releases</a></p>
+
 Trussium Agent Harness is the chat and agent workspace for Trussium. It provides projects and sessions, model and provider settings, run progress, tool approvals, and a web UI. The Python service stores local data in SQLite and serves the built React UI. The Tauri project in `ui/src-tauri/` wraps that UI for desktop builds.
+
+## What it provides
+
+- A persistent workspace for projects, conversations, and run history.
+- Model discovery and routing across configured cloud providers, local Ollama models, and the Trussium runtime.
+- Optional image attachments, vision model selection, and rendered Markdown/code responses.
+- Live run status, step and usage reporting, approval prompts, cancellation, and run detail history.
+- A local MCP sandbox connection for filesystem and command tools, with approval behavior controlled by the harness and sandbox.
+- Browser based and Tauri desktop UI builds. The desktop wrapper connects to the harness service; it does not bundle the Python backend or model services.
+
+The harness is the interaction and orchestration layer. The Trussium runtime performs model inference and policy controlled execution; MCP sandbox and Ollama are separate optional services.
 
 ## Run from source
 

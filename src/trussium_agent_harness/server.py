@@ -33,6 +33,7 @@ from trussium_agent_harness.config import (
     DEFAULT_K8S_SANDBOX_URL,
     DEFAULT_K8S_TRUSSIUM_URL,
     HarnessConfig,
+    RuntimeTarget,
 )
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
 from trussium_agent_harness.model_discovery import (
@@ -93,6 +94,7 @@ class SpaceItemUpdate(BaseModel):
 class RunStartRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=8000)
     project_id: str | None = None
+    target: RuntimeTarget | None = None
     session_id: str | None = None
     coding_model: str | None = None
     vision_model: str | None = None
@@ -916,12 +918,13 @@ def create_app(
 
         trussium_url = settings.trussium_url
         sandbox_url = settings.mcp_sandbox_url
-        if project is not None and project.target == "kubernetes":
+        execution_target = payload.target or (project.target if project is not None else "local")
+        if execution_target == "kubernetes":
             if trussium_url == "http://127.0.0.1:9000":
                 trussium_url = DEFAULT_K8S_TRUSSIUM_URL
             if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
                 sandbox_url = DEFAULT_K8S_SANDBOX_URL
-        elif project is not None and project.target == "cloud":
+        elif execution_target == "cloud":
             if trussium_url == "http://127.0.0.1:9000":
                 trussium_url = DEFAULT_CLOUD_TRUSSIUM_URL
             if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
@@ -1207,6 +1210,16 @@ def create_app(
             }
         except HTTPException:
             raise
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Browser tools are unavailable. Check the MCP Sandbox connection in Settings.",
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Browser service rejected the request (HTTP {exc.response.status_code}). Check MCP Sandbox settings.",
+            ) from exc
         except (RuntimeError, OSError, ValueError) as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:
