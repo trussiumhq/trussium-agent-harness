@@ -2311,7 +2311,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         <label className="sidebar-session-search">
           <span aria-hidden="true">⌕</span>
-          <input type="search" aria-label="Search conversations" placeholder="Search conversations" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)} />
+          <input type="search" aria-label="Search conversations" placeholder="Search conversations" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)} style={{ color: isLight ? "#0f172a" : "#f8fafc" }} />
         </label>
 
         <div>
