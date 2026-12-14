@@ -30,3 +30,19 @@ The service must be running before `trussium chat`; it can use the local
 runtime, Ollama, configured provider keys, or a cloud runtime according to the
 harness Settings. The terminal UI does not bypass approval controls, and it
 does not automatically commit, push, delete, or run destructive operations.
+
+## Shared configuration
+
+The CLI reads and writes the same `/api/settings` record used by the web UI.
+Changes made in either interface are therefore visible to the other:
+
+```bash
+trussium config show
+trussium config set coding_model gemini-3.5-flash-lite
+trussium config set approval_mode prompt
+trussium config set gemini_api_key   # prompts without echoing the key
+```
+
+Inside `trussium chat`, `/settings` displays the shared settings with secrets
+redacted, and `/set KEY VALUE` updates them. API keys should be entered using
+the interactive prompt rather than putting them in shell history.
