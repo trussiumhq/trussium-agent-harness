@@ -51,6 +51,18 @@ The `trussium` command defaults to `127.0.0.1:8787`; use `trussium serve
 --host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
 environment. `trussium --help` lists the available commands.
 
+For a Claude Code-style terminal workflow inside a repository, start the
+service and run:
+
+```bash
+cd path/to/repository
+trussium chat
+```
+
+The terminal UI reuses the web harness API, keeps a session, shows run
+progress, includes Git branch/status context, and asks before approved tools
+execute. See [the terminal UI guide](docs/CLI.md) for commands and setup.
+
 The native desktop app is intentionally not bundled into the Python wheel.
 DMG, MSI, AppImage, and DEB packages contain the desktop shell and are
 platform-specific; install those from the [downloads page](https://trussiumhq.com/download).
