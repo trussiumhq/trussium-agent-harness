@@ -54,7 +54,11 @@ environment. `trussium --help` lists the available commands.
 The native desktop app is intentionally not bundled into the Python wheel.
 DMG, MSI, AppImage, and DEB packages contain the desktop shell and are
 platform-specific; install those from the [downloads page](https://trussiumhq.com/download).
-Running `trussium desktop` opens that page. Keeping the Python service and
+Running `trussium desktop` opens that page. `trussium desktop install` can
+download the latest stable installer for the current operating system, verify
+it against the published SHA-256 manifest when available, and launch the
+native installer. It never installs prerelease or unsigned preview artifacts.
+Keeping the Python service and
 desktop shell separate keeps `pip install` small and preserves the existing
 self-hosted and local-runtime workflows.
 
