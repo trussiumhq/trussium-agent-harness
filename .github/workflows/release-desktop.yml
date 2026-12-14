@@ -28,6 +28,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set desktop version from release tag
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_VERSION#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must be a semantic version such as v1.2.3: $RELEASE_VERSION" >&2
+            exit 1
+          fi
+          VERSION="$version" node -e 'const fs=require("fs"); const p="ui/src-tauri/tauri.conf.json"; const c=JSON.parse(fs.readFileSync(p,"utf8")); c.version=process.env.VERSION; fs.writeFileSync(p, JSON.stringify(c,null,2)+"\n");'
+          echo "Building Trussium Agent Harness version $version"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20

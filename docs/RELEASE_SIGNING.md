@@ -32,6 +32,11 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
+The tag is the source of truth for the desktop application version. The release
+workflow strips the leading `v`, validates the semantic version, and writes it
+to the Tauri configuration before building. Do not edit the Tauri version for a
+release by hand.
+
 The workflow builds on native macOS, Windows, and Linux runners, signs the
 artifacts, generates SHA-256 checksum files, adds build provenance attestations,
 and uploads the results to the GitHub release. A failed signing or verification
