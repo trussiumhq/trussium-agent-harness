@@ -80,7 +80,44 @@ jobs:
             cp "$appimage" release-assets/Trussium-Agent-Harness-linux-x64.AppImage
             cp "$deb" release-assets/Trussium-Agent-Harness-linux-x64.deb
           fi
-          gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
+          # Windows is signed by SignPath before it is published. macOS remains
+          # a preview until Apple Developer ID signing and notarization are added.
+          if [[ "${{ matrix.platform }}" != "windows" ]]; then
+            gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
+          fi
+
+      - name: Upload Windows installer for SignPath
+        if: matrix.platform == 'windows'
+        id: upload-unsigned-windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: trussium-agent-harness-windows-unsigned
+          path: release-assets/Trussium-Agent-Harness-windows-x64.msi
+          if-no-files-found: error
+
+      - name: Sign Windows installer with SignPath
+        if: matrix.platform == 'windows'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-windows
+
+      - name: Publish signed Windows installer
+        if: matrix.platform == 'windows'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          signed_file="$(find signed-windows -type f -name '*.msi' -print -quit)"
+          test -n "$signed_file"
+          cp "$signed_file" release-assets/Trussium-Agent-Harness-windows-x64.msi
+          gh release upload "${GITHUB_REF_NAME}" release-assets/Trussium-Agent-Harness-windows-x64.msi --clobber
 
       - name: Generate checksums
         shell: bash

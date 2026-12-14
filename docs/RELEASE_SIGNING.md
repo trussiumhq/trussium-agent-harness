@@ -1,21 +1,29 @@
 # Native release signing
 
-The desktop release workflow intentionally stops before publishing installers
-unless signing credentials are configured in the repository. This prevents the
-download page from advertising unverified binaries.
+The desktop release workflow publishes production installers only after the
+required signing and verification steps succeed. The macOS artifact remains a
+preview until Apple Developer ID signing and notarization are configured.
 
 Configure these GitHub Actions secrets before creating a release tag:
 
 | Platform | Required secrets |
 | --- | --- |
 | macOS | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` |
-| Windows | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` |
+| Windows | `SIGNPATH_API_TOKEN` |
 | Linux checksum signature | `RELEASE_GPG_PRIVATE_KEY` |
 | Tauri updater metadata | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
 
 Use a Developer ID Application certificate and Apple notarization credentials
-for macOS. Use a trusted Authenticode certificate for Windows. Store values only
-as encrypted GitHub Actions secrets; never commit certificates or private keys.
+for macOS. Windows production signing is configured through SignPath
+Foundation. Add these repository variables for the SignPath project:
+`SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, and
+`SIGNPATH_SIGNING_POLICY_SLUG`. Store the SignPath API token only as the
+encrypted `SIGNPATH_API_TOKEN` secret. Never commit certificates or private
+keys.
+
+SignPath eligibility and enrollment are handled at
+[signpath.org](https://signpath.org/). The project must be accepted and the
+GitHub repository connected before a tagged release can sign Windows output.
 
 After secrets are configured, push a semantic version tag:
 
