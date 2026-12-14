@@ -13,6 +13,10 @@ import sys
 import urllib.request
 import webbrowser
 from pathlib import Path
+import subprocess
+import textwrap
+
+import httpx
 
 
 def _version() -> str:
@@ -83,6 +87,99 @@ def _download_desktop(download_page: str, *, preview: bool = False) -> int:
     return 0
 
 
+def _repository_context() -> str:
+    """Return compact Git context so terminal prompts are repository-aware."""
+    root = Path.cwd()
+    try:
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"], capture_output=True, text=True, check=True
+        ).stdout.strip() or "detached HEAD"
+        status = subprocess.run(
+            ["git", "status", "--short"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        files = "\n".join(status.splitlines()[:30]) or "clean"
+        return f"[Repository context]\nPath: {root}\nBranch: {branch}\nChanges:\n{files}"
+    except (OSError, subprocess.CalledProcessError):
+        return f"[Working directory]\nPath: {root}"
+
+
+def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
+    """Run a small terminal UI over the same run/session APIs as the web app."""
+    base_url = base_url.rstrip("/")
+    with httpx.Client(base_url=base_url, timeout=30.0) as client:
+        try:
+            client.get("/health/live").raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Harness is not reachable at {base_url}: {exc}") from exc
+        session = client.post(
+            "/api/sessions", json={"project_id": project_id, "title": Path.cwd().name}
+        )
+        session.raise_for_status()
+        session_id = session.json()["id"]
+        print(f"Trussium terminal · session {session_id[:8]} · {Path.cwd()}")
+        print("Commands: /help, /status, /model <name>, /exit")
+        selected_model = model
+        while True:
+            try:
+                prompt = input("\nYou › ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if not prompt:
+                continue
+            if prompt in {"/exit", "/quit"}:
+                return 0
+            if prompt == "/help":
+                print("/status shows Git context; /model <name> changes the selected model; /exit quits.")
+                continue
+            if prompt == "/status":
+                print(_repository_context())
+                continue
+            if prompt.startswith("/model "):
+                selected_model = prompt.split(None, 1)[1].strip() or None
+                print(f"Model: {selected_model or 'harness default'}")
+                continue
+            goal = textwrap.dedent(f"""\
+                {prompt}
+
+                {_repository_context()}
+                Work in the current repository when the task requires file or Git changes.
+                Ask for approval before destructive commands or external side effects.
+            """)
+            payload = {"goal": goal, "session_id": session_id, "project_id": project_id}
+            if selected_model:
+                payload["coding_model"] = selected_model
+            run = client.post("/api/runs", json=payload)
+            run.raise_for_status()
+            run_id = run.json()["id"]
+            print("\nTrussium is working…")
+            with client.stream("GET", f"/api/runs/{run_id}/events", timeout=None) as stream:
+                for line in stream.iter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    event = json.loads(line[6:])
+                    kind = event.get("type")
+                    if kind == "approval_required":
+                        answer = input(
+                            f"Approve tool {event.get('tool', 'unknown')}? [y/N] "
+                        ).strip().lower()
+                        client.post(
+                            f"/api/runs/{run_id}/approve",
+                            json={"approved": answer in {"y", "yes"}},
+                        ).raise_for_status()
+                    elif kind in {"progress", "step", "status"}:
+                        message = event.get("message") or event.get("text")
+                        if message:
+                            print(f"  {message}")
+                    elif kind == "error":
+                        print(f"Error: {event.get('message', 'run failed')}")
+            messages = client.get(f"/api/sessions/{session_id}/messages")
+            messages.raise_for_status()
+            assistant = [m for m in messages.json() if m.get("role") == "assistant"]
+            if assistant:
+                print(f"\n{assistant[-1].get('content', '')}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="trussium",
@@ -94,6 +191,14 @@ def main(argv: list[str] | None = None) -> int:
     serve = subparsers.add_parser("serve", help="serve the web harness locally")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8787)
+
+    chat = subparsers.add_parser(
+        "chat",
+        help="interactive terminal UI for the current repository",
+    )
+    chat.add_argument("--url", default="http://127.0.0.1:8787", help="harness service URL")
+    chat.add_argument("--project-id", default=None)
+    chat.add_argument("--model", default=None, help="model override for this terminal session")
 
     desktop = subparsers.add_parser(
         "desktop",
@@ -108,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
     desktop.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
 
     args = parser.parse_args(argv)
+    if args.command == "chat":
+        return _chat(args.url, project_id=args.project_id, model=args.model)
     if args.command == "desktop" and args.action == "install":
         return _download_desktop(args.download_page, preview=args.preview)
     if args.command == "desktop":
