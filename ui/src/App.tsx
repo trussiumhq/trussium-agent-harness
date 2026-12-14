@@ -1,6 +1,7 @@
 import { TaskProgress } from "./TaskProgress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { UiBuildInfo, type UiBuild } from "./UiBuildInfo";
 import { OneOffRunResult, outcomeFromRunEvent, type OneOffRunOutcome } from "./OneOffRunResult";
 import { decodeProviderTelemetry, type ProviderTelemetry } from "./ProviderTelemetry";
@@ -437,10 +438,31 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   );
   const [showRightBrowser, setShowRightBrowser] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState("");
+  const [updatesEnabled, setUpdatesEnabled] = useState(() => window.localStorage.getItem("trussium_updates_enabled") !== "false");
+  const [automaticUpdates, setAutomaticUpdates] = useState(() => window.localStorage.getItem("trussium_updates_automatic") !== "false");
   const [settingsSection, setSettingsSection] = useState<"general" | "providers" | "models" | "runtime" | "account">(() => {
     const section = window.location.pathname.split("/")[2];
     return section === "providers" || section === "models" || section === "runtime" || section === "account" ? section : "general";
   });
+  const checkForUpdates = async () => {
+    if (!isTauri || !updatesEnabled) return;
+    setUpdateMessage("");
+    try {
+      setUpdate(await check());
+      setUpdateMessage("No newer stable version is available.");
+    } catch {
+      setUpdateMessage("Update checks are unavailable right now.");
+    }
+  };
+  useEffect(() => {
+    if (!isTauri || !updatesEnabled || !automaticUpdates) return;
+    void checkForUpdates();
+    const timer = window.setInterval(() => void checkForUpdates(), 24 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [updatesEnabled, automaticUpdates]);
   const routeHydrated = useRef(false);
   useEffect(() => {
     if (settings && window.location.pathname.startsWith("/settings")) setSettingsOpen(true);
@@ -1506,6 +1528,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         boxSizing: "border-box",
       }}
     >
+      {isTauri && update && (
+        <div role="status" style={{ position: "fixed", top: 14, right: 18, zIndex: 30, maxWidth: 360, padding: "12px 14px", borderRadius: 12, border: "1px solid #60a5fa", background: isLight ? "#eff6ff" : "#172554", color: isLight ? "#1e3a8a" : "#dbeafe", boxShadow: "0 10px 30px rgba(15,23,42,.25)" }}>
+          <strong>Update available: v{update.version}</strong>
+          <p style={{ margin: "5px 0 10px", fontSize: 12 }}>A signed update is ready to install.</p>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" disabled={updateBusy} onClick={async () => { setUpdateBusy(true); setUpdateMessage(""); try { await update.downloadAndInstall(); window.location.reload(); } catch { setUpdateMessage("The update could not be installed."); } finally { setUpdateBusy(false); } }} style={{ border: 0, borderRadius: 8, padding: "7px 10px", background: "#2563eb", color: "white", fontWeight: 700, cursor: "pointer" }}>{updateBusy ? "Installing…" : "Install and restart"}</button>
+            <button type="button" onClick={() => setUpdate(null)} style={{ border: "1px solid currentColor", borderRadius: 8, padding: "7px 10px", background: "transparent", color: "inherit", cursor: "pointer" }}>Later</button>
+          </div>
+          {updateMessage && <small style={{ display: "block", marginTop: 8 }}>{updateMessage}</small>}
+        </div>
+      )}
       <style>{`
         @keyframes working-pulse {
           0%, 100% { opacity: 1; text-shadow: 0 0 7px rgba(59,130,246,.75), 0 0 18px rgba(59,130,246,.4); }
@@ -3357,6 +3390,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   </button>
                 ))}
               </div>
+            </div>
+            <h3 className="settings-section-title">Updates</h3>
+            <div className="settings-row">
+              <div><strong>Allow updates</strong><p>Allow the signed desktop updater to download releases.</p></div>
+              <input type="checkbox" checked={updatesEnabled} onChange={(e) => { setUpdatesEnabled(e.target.checked); localStorage.setItem("trussium_updates_enabled", String(e.target.checked)); }} />
+            </div>
+            <div className="settings-row">
+              <div><strong>Check automatically</strong><p>Check once on launch and then daily.</p></div>
+              <input type="checkbox" checked={automaticUpdates} disabled={!updatesEnabled} onChange={(e) => { setAutomaticUpdates(e.target.checked); localStorage.setItem("trussium_updates_automatic", String(e.target.checked)); }} />
+            </div>
+            <div className="settings-row">
+              <button type="button" className="account-signin-btn" disabled={!isTauri || !updatesEnabled || updateBusy} onClick={() => void checkForUpdates()}>{updateBusy ? "Checking…" : "Check for updates"}</button>
+              {updateMessage && <span style={{ color: "#64748b", fontSize: 12 }}>{updateMessage}</span>}
             </div>
             <h3 id="settings-general" className="settings-section-title">Workspace & connections</h3>
             <label className="settings-general-field">TRUSSIUM_URL<input value={settings.trussium_url} onChange={(e) => setSettings({ ...settings, trussium_url: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>

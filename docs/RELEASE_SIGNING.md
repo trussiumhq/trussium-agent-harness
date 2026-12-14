@@ -37,6 +37,12 @@ workflow strips the leading `v`, validates the semantic version, and writes it
 to the Tauri configuration before building. Do not edit the Tauri version for a
 release by hand.
 
+The updater public key is bundled in the app and releases publish signed update
+metadata through GitHub Releases. Keep the matching private key only in the
+`TAURI_SIGNING_PRIVATE_KEY` GitHub secret. Never generate a replacement key
+after users have installed a released version, or those installations will no
+longer be able to verify future updates.
+
 The workflow builds on native macOS, Windows, and Linux runners, signs the
 artifacts, generates SHA-256 checksum files, adds build provenance attestations,
 and uploads the results to the GitHub release. A failed signing or verification

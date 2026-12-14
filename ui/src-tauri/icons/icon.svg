@@ -1,5 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0f172a"/>
-  <rect x="112" y="112" width="288" height="288" rx="48" fill="#2563eb"/>
-  <path d="M176 256h160M256 176v160" stroke="#fff" stroke-width="32" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Trussium</title>
+  <desc id="desc">Blue and white Trussium truss mark</desc>
+  <rect width="512" height="512" rx="112" fill="#081225"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 68 104 132 256 220 408 132 256 68Z" stroke="#1685F8" stroke-width="34"/>
+    <path d="M104 132 256 220 408 132M256 220V444M178 350 256 304 334 350" stroke="#FFFFFF" stroke-width="34"/>
+    <path d="M104 132 178 350 256 444 334 350 408 132" stroke="#1685F8" stroke-width="34"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#1685F8" stroke-width="10">
+    <circle cx="104" cy="132" r="25"/><circle cx="408" cy="132" r="25"/>
+    <circle cx="256" cy="220" r="27"/><circle cx="256" cy="444" r="25"/>
+  </g>
 </svg>
