@@ -37,6 +37,27 @@ PYTHONPATH=src .venv/bin/uvicorn trussium_agent_harness.server:create_app \
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The health endpoint is `/health/live`. On Windows, use the equivalent `.venv\Scripts\python.exe` and `.venv\Scripts\uvicorn.exe` paths and set `PYTHONPATH` to `src` in your shell.
 
+## Install the Python CLI
+
+The harness service is also published as a Python distribution. This is the
+lightweight local/CLI workflow and works on Python 3.12+:
+
+```bash
+python -m pip install trussium-agent-harness
+trussium serve
+```
+
+The `trussium` command defaults to `127.0.0.1:8787`; use `trussium serve
+--host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
+environment. `trussium --help` lists the available commands.
+
+The native desktop app is intentionally not bundled into the Python wheel.
+DMG, MSI, AppImage, and DEB packages contain the desktop shell and are
+platform-specific; install those from the [downloads page](https://trussiumhq.com/download).
+Running `trussium desktop` opens that page. Keeping the Python service and
+desktop shell separate keeps `pip install` small and preserves the existing
+self-hosted and local-runtime workflows.
+
 For UI development, keep the Python service running and start Vite in another terminal:
 
 ```bash

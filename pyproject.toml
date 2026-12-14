@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trussium-agent-harness"
+version = "0.48.6"
+description = "Local-first chat and agent workspace for Trussium"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+authors = [{ name = "Trussium" }]
+dependencies = [
+  "fastapi>=0.115,<1",
+  "httpx>=0.28,<1",
+  "pydantic>=2.8,<3",
+  "trussium-sdk>=0.3.0,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "websockets>=13,<16",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Framework :: FastAPI",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Internet :: WWW/HTTP :: WSGI :: Application",
+]
+
+[project.urls]
+Documentation = "https://docs.trussiumhq.com/"
+Homepage = "https://trussiumhq.com/"
+Repository = "https://github.com/trussiumhq/trussium-agent-harness"
+
+[project.scripts]
+trussium = "trussium_agent_harness.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trussium_agent_harness"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
