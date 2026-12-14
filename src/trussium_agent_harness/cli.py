@@ -15,6 +15,7 @@ import webbrowser
 from pathlib import Path
 import subprocess
 import textwrap
+from getpass import getpass
 
 import httpx
 
@@ -103,6 +104,40 @@ def _repository_context() -> str:
         return f"[Working directory]\nPath: {root}"
 
 
+_SECRET_SETTINGS = {"gemini_api_key", "openai_api_key", "anthropic_api_key", "cf_api_token", "mcp_sandbox_token"}
+
+
+def _display_settings(settings: dict[str, object]) -> str:
+    lines = []
+    for key in sorted(settings):
+        value = settings[key]
+        if key in _SECRET_SETTINGS and value:
+            value = "configured"
+        lines.append(f"{key}={value}")
+    return "\n".join(lines)
+
+
+def _get_settings(client: httpx.Client) -> dict[str, object]:
+    response = client.get("/api/settings")
+    response.raise_for_status()
+    return response.json()
+
+
+def _update_setting(client: httpx.Client, key: str, value: str) -> dict[str, object]:
+    settings = _get_settings(client)
+    if key not in settings:
+        raise ValueError(f"Unknown setting: {key}")
+    if key in {"screenshot_max_dim"}:
+        settings[key] = int(value)
+    elif key in {"approval_mode", "desktop_backend"}:
+        settings[key] = value
+    else:
+        settings[key] = value
+    response = client.put("/api/settings", json=settings)
+    response.raise_for_status()
+    return response.json()
+
+
 def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
     """Run a small terminal UI over the same run/session APIs as the web app."""
     base_url = base_url.rstrip("/")
@@ -130,10 +165,24 @@ def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
             if prompt in {"/exit", "/quit"}:
                 return 0
             if prompt == "/help":
-                print("/status shows Git context; /model <name> changes the selected model; /exit quits.")
+                print("/status, /settings, /set KEY VALUE, /model <name>, and /exit are available.")
                 continue
             if prompt == "/status":
                 print(_repository_context())
+                continue
+            if prompt == "/settings":
+                print(_display_settings(_get_settings(client)))
+                continue
+            if prompt.startswith("/set "):
+                parts = prompt.split(None, 2)
+                if len(parts) < 3:
+                    print("Usage: /set KEY VALUE")
+                    continue
+                try:
+                    _update_setting(client, parts[1], parts[2])
+                    print(f"Updated {parts[1]} (synced with the web UI).")
+                except (ValueError, httpx.HTTPError) as exc:
+                    print(f"Could not update setting: {exc}")
                 continue
             if prompt.startswith("/model "):
                 selected_model = prompt.split(None, 1)[1].strip() or None
@@ -200,6 +249,12 @@ def main(argv: list[str] | None = None) -> int:
     chat.add_argument("--project-id", default=None)
     chat.add_argument("--model", default=None, help="model override for this terminal session")
 
+    config = subparsers.add_parser("config", help="read or update shared harness settings")
+    config.add_argument("action", choices=("show", "set"))
+    config.add_argument("key", nargs="?")
+    config.add_argument("value", nargs="?")
+    config.add_argument("--url", default="http://127.0.0.1:8787")
+
     desktop = subparsers.add_parser(
         "desktop",
         help="open the native desktop download page",
@@ -215,6 +270,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "chat":
         return _chat(args.url, project_id=args.project_id, model=args.model)
+    if args.command == "config":
+        with httpx.Client(base_url=args.url.rstrip("/"), timeout=30.0) as client:
+            if args.action == "show":
+                print(_display_settings(_get_settings(client)))
+                return 0
+            if not args.key:
+                parser.error("config set requires a setting key")
+            value = args.value
+            if args.key in _SECRET_SETTINGS and value is None:
+                value = getpass(f"Value for {args.key}: ")
+            if value is None:
+                parser.error("config set requires a value")
+            _update_setting(client, args.key, value)
+            print(f"Updated {args.key}; the web UI will use the same value.")
+            return 0
     if args.command == "desktop" and args.action == "install":
         return _download_desktop(args.download_page, preview=args.preview)
     if args.command == "desktop":
