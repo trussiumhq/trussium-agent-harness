@@ -42,6 +42,11 @@ def _asset_suffixes() -> tuple[str, ...]:
     raise RuntimeError(f"Unsupported desktop platform: {system} ({machine})")
 
 
+def _checksum_names() -> tuple[str, ...]:
+    system = platform.system().lower()
+    return (f"SHA256SUMS-{system}.txt", "SHA256SUMS", "checksums.txt")
+
+
 def _download_desktop(download_page: str, *, preview: bool = False) -> int:
     """Download and launch the verified stable installer for this platform."""
     if preview:
@@ -59,7 +64,7 @@ def _download_desktop(download_page: str, *, preview: bool = False) -> int:
     downloads.mkdir(parents=True, exist_ok=True)
     destination = downloads / selected["name"]
     urllib.request.urlretrieve(selected["browser_download_url"], destination)
-    checksum = assets.get("SHA256SUMS") or assets.get("checksums.txt")
+    checksum = next((assets[name] for name in _checksum_names() if name in assets), None)
     if checksum:
         with urllib.request.urlopen(checksum["browser_download_url"], timeout=20) as response:
             lines = response.read().decode().splitlines()
