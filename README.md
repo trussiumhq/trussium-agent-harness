@@ -98,6 +98,22 @@ in Settings. Local Ollama models likewise require Ollama to be running and
 configured as a provider. Cloud and bring-your-own-key providers are
 configured in Settings.
 
+### Tool-enabled setup
+
+For chat and model-only workflows, the Harness can run without the MCP
+Sandbox. Agent runs that use filesystem, shell, browser, or other MCP tools
+require the Sandbox to be running separately. From the Sandbox repository:
+
+```bash
+mkdir -p workspace
+MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
+```
+
+Then set the MCP endpoint in Harness Settings to
+`http://127.0.0.1:8080/v1/mcp` and configure the matching token. The Harness
+does not install or start the Sandbox; approvals remain enforced by the
+Harness and the Sandbox policy.
+
 Projects, sessions, runs, and settings are stored in SQLite at `~/.trussium/harness.db`. Set `TRUSSIUM_HARNESS_DB` to use another path. Back up that file if you need to preserve local history.
 
 See the [self hosted deployment guide](docs/SELF_HOSTED_DEPLOYMENT.md) for a server setup and the [release signing guide](docs/RELEASE_SIGNING.md) for native release requirements.
