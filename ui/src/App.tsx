@@ -3640,7 +3640,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 src={previewSrc}
                 alt="Live agent viewport"
                 onClick={(e) => void handleViewportClick(e)}
-                title="Click anywhere on the viewport to click in the browser"
+                onWheel={(e) => {
+                  if (browserLoading) return;
+                  void callBrowserApi("/api/browser/scroll", { delta_y: Math.round(e.deltaY) });
+                }}
+                title="Click or scroll on the viewport to interact with the browser"
                 style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
               />
               {viewportCursor && (
