@@ -3133,6 +3133,36 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       </main>
 
       {/* The same control occupies the reserved top-right slot in both layouts. */}
+      {!settingsOpen && activeProjectId && events.length > 0 && !visibleRunActive && (
+        <button
+          type="button"
+          title="Propose and save a lesson from this run"
+          onClick={async () => {
+            const r = await fetch(`${API_BASE}/api/trace/refine`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                status: runStatus === "Error" ? "failed" : "finished",
+                steps: events.filter((e) => e.type === "step_started").length || 1,
+                final_answer: "",
+                events,
+              }),
+            });
+            if (!r.ok) return;
+            const data = (await r.json()) as { proposal?: { lesson: string } | null };
+            if (data.proposal?.lesson) {
+              await fetch(`${API_BASE}/api/projects/${encodeURIComponent(activeProjectId)}/lessons`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ lesson: data.proposal.lesson }),
+              });
+            }
+          }}
+          style={{ position: "fixed", top: 12, right: 48, zIndex: 25, padding: "4px 9px", borderRadius: 7, fontSize: 11, cursor: "pointer" }}
+        >
+          Save lesson
+        </button>
+      )}
       {!settingsOpen && <button
         type="button"
         className="workbench-browser-toggle"

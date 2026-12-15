@@ -18,9 +18,9 @@ jobs:
           - os: macos-latest
             platform: macos
             args: --target universal-apple-darwin
-          - os: windows-latest
-            platform: windows
-            args: ""
+          # Windows is intentionally omitted from stable releases until the
+          # repository has SignPath credentials configured. Unsigned Windows
+          # builds remain available through desktop-preview.yml only.
           - os: ubuntu-22.04
             platform: linux
             args: ""

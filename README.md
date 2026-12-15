@@ -4,7 +4,7 @@
 
 <p align="center"><strong>A local-first workspace for working with AI agents through Trussium.</strong></p>
 
-<p align="center"><a href="https://trussiumhq.github.io/agent-harness/">Trussium harness documentation</a> · <a href="https://trussiumhq.com/download">Downloads</a> · <a href="https://github.com/trussiumhq/trussium-agent-harness/releases">Releases</a></p>
+<p align="center"><a href="https://docs.trussiumhq.com/agent-harness/">Trussium harness documentation</a> · <a href="https://trussiumhq.com/download">Downloads</a> · <a href="https://github.com/trussiumhq/trussium-agent-harness/releases">Releases</a></p>
 
 Trussium Agent Harness is the chat and agent workspace for Trussium. It provides projects and sessions, model and provider settings, run progress, tool approvals, and a web UI. The Python service stores local data in SQLite and serves the built React UI. The Tauri project in `ui/src-tauri/` wraps that UI for desktop builds.
 
@@ -39,11 +39,10 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The health endpoint is `/he
 
 ## Install the Python CLI
 
-The harness service is also published as a Python distribution. This is the
-lightweight local/CLI workflow and works on Python 3.12+:
+The harness package is available on PyPI for Python 3.12 and newer:
 
 ```bash
-python -m pip install trussium-agent-harness
+python -m pip install --upgrade trussium-agent-harness
 trussium serve
 ```
 
@@ -51,10 +50,30 @@ The `trussium` command defaults to `127.0.0.1:8787`; use `trussium serve
 --host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
 environment. `trussium --help` lists the available commands.
 
+For development from source, use the [source setup](#run-from-source). See
+[PyPI publishing setup](docs/PYPI_PUBLISHING.md) for package and release
+details.
+
+For a Claude Code-style terminal workflow inside a repository, start the
+service and run:
+
+```bash
+cd path/to/repository
+trussium chat
+```
+
+The terminal UI reuses the web harness API, keeps a session, shows run
+progress, includes Git branch/status context, and asks before approved tools
+execute. See [the terminal UI guide](docs/CLI.md) for commands and setup.
+
 The native desktop app is intentionally not bundled into the Python wheel.
 DMG, MSI, AppImage, and DEB packages contain the desktop shell and are
 platform-specific; install those from the [downloads page](https://trussiumhq.com/download).
-Running `trussium desktop` opens that page. Keeping the Python service and
+Running `trussium desktop` opens that page. `trussium desktop install` can
+download the latest stable installer for the current operating system, verify
+it against the published SHA-256 manifest when available, and launch the
+native installer. It never installs prerelease or unsigned preview artifacts.
+Keeping the Python service and
 desktop shell separate keeps `pip install` small and preserves the existing
 self-hosted and local-runtime workflows.
 
@@ -69,7 +88,31 @@ Vite proxies `/api` and `/health` to port 8787. `npm run build` writes the produ
 
 ## Runtime and data
 
-The harness defaults to the local Trussium runtime at `http://127.0.0.1:9000` and the MCP sandbox at `http://127.0.0.1:8080/v1/mcp`. Start the services you intend to use, or change their addresses in Settings. Local Ollama models require Ollama to be running and configured as a provider. Cloud and bring your own key providers are configured in Settings.
+The harness can connect to a local Trussium runtime at
+`http://127.0.0.1:9000`. Tool execution through the separately maintained
+[Trussium MCP Sandbox](https://github.com/trussiumhq/trussium-mcp-sandbox) is
+optional; when enabled, its default endpoint is
+`http://127.0.0.1:8080/v1/mcp`. The harness does not install or start either
+service. Start only the services you intend to use, or change their addresses
+in Settings. Local Ollama models likewise require Ollama to be running and
+configured as a provider. Cloud and bring-your-own-key providers are
+configured in Settings.
+
+### Tool-enabled setup
+
+For chat and model-only workflows, the Harness can run without the MCP
+Sandbox. Agent runs that use filesystem, shell, browser, or other MCP tools
+require the Sandbox to be running separately. From the Sandbox repository:
+
+```bash
+mkdir -p workspace
+MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
+```
+
+Then set the MCP endpoint in Harness Settings to
+`http://127.0.0.1:8080/v1/mcp` and configure the matching token. The Harness
+does not install or start the Sandbox; approvals remain enforced by the
+Harness and the Sandbox policy.
 
 Projects, sessions, runs, and settings are stored in SQLite at `~/.trussium/harness.db`. Set `TRUSSIUM_HARNESS_DB` to use another path. Back up that file if you need to preserve local history.
 
@@ -79,7 +122,7 @@ See the [self hosted deployment guide](docs/SELF_HOSTED_DEPLOYMENT.md) for a ser
 
 The desktop project is a Tauri shell around the UI. It does not bundle the Python runtime, MCP sandbox, or Ollama. Connect it to a running local or cloud service before using those capabilities.
 
-The [latest stable release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest) contains source and hosted UI bundles. Native installers are published as stable downloads only after signing and verification. [Unsigned desktop previews](https://github.com/trussiumhq/trussium-agent-harness/releases/tag/desktop-preview) are for testing and are kept separate from stable downloads.
+The [latest stable release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest) contains source and hosted UI bundles and may include unsigned native installers. Checksums and GitHub provenance help verify artifact integrity and build origin; they are not platform code signatures. macOS installers are not notarized, and Windows is excluded from stable releases until SignPath signing is configured. [Unsigned desktop previews](https://github.com/trussiumhq/trussium-agent-harness/releases/tag/desktop-preview) remain separate from stable downloads.
 
 ## Checks
 

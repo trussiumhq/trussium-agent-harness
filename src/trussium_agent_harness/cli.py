@@ -3,8 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
+import json
+import os
+import platform
+import subprocess
+import sys
+import urllib.request
 import webbrowser
+from pathlib import Path
+import subprocess
+import textwrap
+from getpass import getpass
+
+import httpx
 
 
 def _version() -> str:
@@ -12,6 +25,213 @@ def _version() -> str:
         return importlib.metadata.version("trussium-agent-harness")
     except importlib.metadata.PackageNotFoundError:
         return "0+local"
+
+
+RELEASE_API = "https://api.github.com/repos/trussiumhq/trussium-agent-harness/releases/latest"
+
+
+def _asset_suffixes() -> tuple[str, ...]:
+    system = platform.system()
+    machine = platform.machine().lower()
+    if system == "Darwin":
+        return ("macos-universal.dmg", "macos.dmg")
+    if system == "Windows":
+        return ("windows-x64.msi", "windows-x64.exe", "windows.msi", "windows.exe")
+    if system == "Linux":
+        return ("linux-x64.AppImage", "linux.AppImage", "linux-x64.deb", "linux.deb")
+    raise RuntimeError(f"Unsupported desktop platform: {system} ({machine})")
+
+
+def _checksum_names() -> tuple[str, ...]:
+    system = platform.system().lower()
+    return (f"SHA256SUMS-{system}.txt", "SHA256SUMS", "checksums.txt")
+
+
+def _download_desktop(download_page: str, *, preview: bool = False) -> int:
+    """Download and launch the verified stable installer for this platform."""
+    if preview:
+        raise RuntimeError("Preview installers are not accepted by the CLI installer")
+    request = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        release = json.load(response)
+    if release.get("draft") or release.get("prerelease"):
+        raise RuntimeError("GitHub latest release is not a stable release")
+    assets = {asset["name"]: asset for asset in release.get("assets", [])}
+    selected = next((assets[name] for name in assets if name.endswith(_asset_suffixes())), None)
+    if selected is None:
+        raise RuntimeError("No verified desktop installer is published for this platform yet")
+    downloads = Path.home() / "Downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    destination = downloads / selected["name"]
+    urllib.request.urlretrieve(selected["browser_download_url"], destination)
+    checksum = next((assets[name] for name in _checksum_names() if name in assets), None)
+    if checksum:
+        with urllib.request.urlopen(checksum["browser_download_url"], timeout=20) as response:
+            lines = response.read().decode().splitlines()
+        expected = next((line.split()[0] for line in lines if selected["name"] in line), None)
+        if expected:
+            actual = hashlib.sha256(destination.read_bytes()).hexdigest()
+            if actual.lower() != expected.lower():
+                destination.unlink(missing_ok=True)
+                raise RuntimeError("Installer checksum verification failed")
+    print(f"Downloaded {release['tag_name']} installer to {destination}")
+    system = platform.system()
+    if system == "Darwin":
+        subprocess.run(["open", str(destination)], check=True)
+    elif system == "Windows":
+        os_startfile = getattr(os, "startfile", None)
+        if os_startfile:
+            os_startfile(str(destination))
+        else:
+            subprocess.run(["cmd", "/c", "start", "", str(destination)], check=True)
+    else:
+        if destination.suffix == ".AppImage":
+            destination.chmod(0o755)
+            subprocess.Popen([str(destination)])
+        else:
+            subprocess.Popen(["xdg-open", str(destination)])
+    return 0
+
+
+def _repository_context() -> str:
+    """Return compact Git context so terminal prompts are repository-aware."""
+    root = Path.cwd()
+    try:
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"], capture_output=True, text=True, check=True
+        ).stdout.strip() or "detached HEAD"
+        status = subprocess.run(
+            ["git", "status", "--short"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        files = "\n".join(status.splitlines()[:30]) or "clean"
+        return f"[Repository context]\nPath: {root}\nBranch: {branch}\nChanges:\n{files}"
+    except (OSError, subprocess.CalledProcessError):
+        return f"[Working directory]\nPath: {root}"
+
+
+_SECRET_SETTINGS = {"gemini_api_key", "openai_api_key", "anthropic_api_key", "cf_api_token", "mcp_sandbox_token"}
+
+
+def _display_settings(settings: dict[str, object]) -> str:
+    lines = []
+    for key in sorted(settings):
+        value = settings[key]
+        if key in _SECRET_SETTINGS and value:
+            value = "configured"
+        lines.append(f"{key}={value}")
+    return "\n".join(lines)
+
+
+def _get_settings(client: httpx.Client) -> dict[str, object]:
+    response = client.get("/api/settings")
+    response.raise_for_status()
+    return response.json()
+
+
+def _update_setting(client: httpx.Client, key: str, value: str) -> dict[str, object]:
+    settings = _get_settings(client)
+    if key not in settings:
+        raise ValueError(f"Unknown setting: {key}")
+    if key in {"screenshot_max_dim"}:
+        settings[key] = int(value)
+    elif key in {"approval_mode", "desktop_backend"}:
+        settings[key] = value
+    else:
+        settings[key] = value
+    response = client.put("/api/settings", json=settings)
+    response.raise_for_status()
+    return response.json()
+
+
+def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
+    """Run a small terminal UI over the same run/session APIs as the web app."""
+    base_url = base_url.rstrip("/")
+    with httpx.Client(base_url=base_url, timeout=30.0) as client:
+        try:
+            client.get("/health/live").raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Harness is not reachable at {base_url}: {exc}") from exc
+        session = client.post(
+            "/api/sessions", json={"project_id": project_id, "title": Path.cwd().name}
+        )
+        session.raise_for_status()
+        session_id = session.json()["id"]
+        print(f"Trussium terminal · session {session_id[:8]} · {Path.cwd()}")
+        print("Commands: /help, /status, /model <name>, /exit")
+        selected_model = model
+        while True:
+            try:
+                prompt = input("\nYou › ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if not prompt:
+                continue
+            if prompt in {"/exit", "/quit"}:
+                return 0
+            if prompt == "/help":
+                print("/status, /settings, /set KEY VALUE, /model <name>, and /exit are available.")
+                continue
+            if prompt == "/status":
+                print(_repository_context())
+                continue
+            if prompt == "/settings":
+                print(_display_settings(_get_settings(client)))
+                continue
+            if prompt.startswith("/set "):
+                parts = prompt.split(None, 2)
+                if len(parts) < 3:
+                    print("Usage: /set KEY VALUE")
+                    continue
+                try:
+                    _update_setting(client, parts[1], parts[2])
+                    print(f"Updated {parts[1]} (synced with the web UI).")
+                except (ValueError, httpx.HTTPError) as exc:
+                    print(f"Could not update setting: {exc}")
+                continue
+            if prompt.startswith("/model "):
+                selected_model = prompt.split(None, 1)[1].strip() or None
+                print(f"Model: {selected_model or 'harness default'}")
+                continue
+            goal = textwrap.dedent(f"""\
+                {prompt}
+
+                {_repository_context()}
+                Work in the current repository when the task requires file or Git changes.
+                Ask for approval before destructive commands or external side effects.
+            """)
+            payload = {"goal": goal, "session_id": session_id, "project_id": project_id}
+            if selected_model:
+                payload["coding_model"] = selected_model
+            run = client.post("/api/runs", json=payload)
+            run.raise_for_status()
+            run_id = run.json()["id"]
+            print("\nTrussium is working…")
+            with client.stream("GET", f"/api/runs/{run_id}/events", timeout=None) as stream:
+                for line in stream.iter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    event = json.loads(line[6:])
+                    kind = event.get("type")
+                    if kind == "approval_required":
+                        answer = input(
+                            f"Approve tool {event.get('tool', 'unknown')}? [y/N] "
+                        ).strip().lower()
+                        client.post(
+                            f"/api/runs/{run_id}/approve",
+                            json={"approved": answer in {"y", "yes"}},
+                        ).raise_for_status()
+                    elif kind in {"progress", "step", "status"}:
+                        message = event.get("message") or event.get("text")
+                        if message:
+                            print(f"  {message}")
+                    elif kind == "error":
+                        print(f"Error: {event.get('message', 'run failed')}")
+            messages = client.get(f"/api/sessions/{session_id}/messages")
+            messages.raise_for_status()
+            assistant = [m for m in messages.json() if m.get("role") == "assistant"]
+            if assistant:
+                print(f"\n{assistant[-1].get('content', '')}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,6 +246,20 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8787)
 
+    chat = subparsers.add_parser(
+        "chat",
+        help="interactive terminal UI for the current repository",
+    )
+    chat.add_argument("--url", default="http://127.0.0.1:8787", help="harness service URL")
+    chat.add_argument("--project-id", default=None)
+    chat.add_argument("--model", default=None, help="model override for this terminal session")
+
+    config = subparsers.add_parser("config", help="read or update shared harness settings")
+    config.add_argument("action", choices=("show", "set"))
+    config.add_argument("key", nargs="?")
+    config.add_argument("value", nargs="?")
+    config.add_argument("--url", default="http://127.0.0.1:8787")
+
     desktop = subparsers.add_parser(
         "desktop",
         help="open the native desktop download page",
@@ -35,8 +269,29 @@ def main(argv: list[str] | None = None) -> int:
         default="https://trussiumhq.com/download",
         help="URL for the platform installer downloads",
     )
+    desktop.add_argument("action", nargs="?", choices=("install",), help="install the native app")
+    desktop.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
 
     args = parser.parse_args(argv)
+    if args.command == "chat":
+        return _chat(args.url, project_id=args.project_id, model=args.model)
+    if args.command == "config":
+        with httpx.Client(base_url=args.url.rstrip("/"), timeout=30.0) as client:
+            if args.action == "show":
+                print(_display_settings(_get_settings(client)))
+                return 0
+            if not args.key:
+                parser.error("config set requires a setting key")
+            value = args.value
+            if args.key in _SECRET_SETTINGS and value is None:
+                value = getpass(f"Value for {args.key}: ")
+            if value is None:
+                parser.error("config set requires a value")
+            _update_setting(client, args.key, value)
+            print(f"Updated {args.key}; the web UI will use the same value.")
+            return 0
+    if args.command == "desktop" and args.action == "install":
+        return _download_desktop(args.download_page, preview=args.preview)
     if args.command == "desktop":
         print(
             "The desktop app is distributed as a native installer (DMG, MSI, AppImage, or DEB)."
