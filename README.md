@@ -37,25 +37,22 @@ PYTHONPATH=src .venv/bin/uvicorn trussium_agent_harness.server:create_app \
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The health endpoint is `/health/live`. On Windows, use the equivalent `.venv\Scripts\python.exe` and `.venv\Scripts\uvicorn.exe` paths and set `PYTHONPATH` to `src` in your shell.
 
-## Run the Python CLI from source
+## Install the Python CLI
 
-The harness Python distribution is prepared for PyPI Trusted Publishing. It
-will be available after the PyPI publisher is configured and a tagged package
-release succeeds. Until then, install from a source checkout using Python
-3.12+, `uv`, and Node.js 20+:
+The harness package is available on PyPI for Python 3.12 and newer:
 
 ```bash
-git clone https://github.com/trussiumhq/trussium-agent-harness.git
-cd trussium-agent-harness
-uv sync
-cd ui && npm ci && npm run build && cd ..
-uv run trussium serve
+python -m pip install --upgrade trussium-agent-harness
+trussium serve
 ```
 
-See [PyPI publishing setup](docs/PYPI_PUBLISHING.md) for the release workflow.
-The `trussium` command defaults to `127.0.0.1:8787`; use `uv run trussium
-serve --host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
-environment. `uv run trussium --help` lists the available commands.
+The `trussium` command defaults to `127.0.0.1:8787`; use `trussium serve
+--host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
+environment. `trussium --help` lists the available commands.
+
+For development from source, use the [source setup](#run-from-source). See
+[PyPI publishing setup](docs/PYPI_PUBLISHING.md) for package and release
+details.
 
 For a Claude Code-style terminal workflow inside a repository, start the
 service and run:
