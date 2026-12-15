@@ -37,19 +37,22 @@ PYTHONPATH=src .venv/bin/uvicorn trussium_agent_harness.server:create_app \
 
 Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The health endpoint is `/health/live`. On Windows, use the equivalent `.venv\Scripts\python.exe` and `.venv\Scripts\uvicorn.exe` paths and set `PYTHONPATH` to `src` in your shell.
 
-## Install the Python CLI
+## Run the Python CLI from source
 
-The harness service is also published as a Python distribution. This is the
-lightweight local/CLI workflow and works on Python 3.12+:
+PyPI installation is not available yet. From a source checkout, use Python
+3.12+, `uv`, and Node.js 20+ to build the UI and run the harness:
 
 ```bash
-python -m pip install trussium-agent-harness
-trussium serve
+git clone https://github.com/trussiumhq/trussium-agent-harness.git
+cd trussium-agent-harness
+uv sync
+cd ui && npm ci && npm run build && cd ..
+uv run trussium serve
 ```
 
-The `trussium` command defaults to `127.0.0.1:8787`; use `trussium serve
---host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
-environment. `trussium --help` lists the available commands.
+The `trussium` command defaults to `127.0.0.1:8787`; use `uv run trussium
+serve --host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
+environment. `uv run trussium --help` lists the available commands.
 
 For a Claude Code-style terminal workflow inside a repository, start the
 service and run:
