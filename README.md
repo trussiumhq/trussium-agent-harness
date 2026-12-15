@@ -88,7 +88,15 @@ Vite proxies `/api` and `/health` to port 8787. `npm run build` writes the produ
 
 ## Runtime and data
 
-The harness defaults to the local Trussium runtime at `http://127.0.0.1:9000` and the MCP sandbox at `http://127.0.0.1:8080/v1/mcp`. Start the services you intend to use, or change their addresses in Settings. Local Ollama models require Ollama to be running and configured as a provider. Cloud and bring your own key providers are configured in Settings.
+The harness can connect to a local Trussium runtime at
+`http://127.0.0.1:9000`. Tool execution through the separately maintained
+[Trussium MCP Sandbox](https://github.com/trussiumhq/trussium-mcp-sandbox) is
+optional; when enabled, its default endpoint is
+`http://127.0.0.1:8080/v1/mcp`. The harness does not install or start either
+service. Start only the services you intend to use, or change their addresses
+in Settings. Local Ollama models likewise require Ollama to be running and
+configured as a provider. Cloud and bring-your-own-key providers are
+configured in Settings.
 
 Projects, sessions, runs, and settings are stored in SQLite at `~/.trussium/harness.db`. Set `TRUSSIUM_HARNESS_DB` to use another path. Back up that file if you need to preserve local history.
 
