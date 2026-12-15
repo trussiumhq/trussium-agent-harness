@@ -39,8 +39,10 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The health endpoint is `/he
 
 ## Run the Python CLI from source
 
-PyPI installation is not available yet. From a source checkout, use Python
-3.12+, `uv`, and Node.js 20+ to build the UI and run the harness:
+The harness Python distribution is prepared for PyPI Trusted Publishing. It
+will be available after the PyPI publisher is configured and a tagged package
+release succeeds. Until then, install from a source checkout using Python
+3.12+, `uv`, and Node.js 20+:
 
 ```bash
 git clone https://github.com/trussiumhq/trussium-agent-harness.git
@@ -50,6 +52,7 @@ cd ui && npm ci && npm run build && cd ..
 uv run trussium serve
 ```
 
+See [PyPI publishing setup](docs/PYPI_PUBLISHING.md) for the release workflow.
 The `trussium` command defaults to `127.0.0.1:8787`; use `uv run trussium
 serve --host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
 environment. `uv run trussium --help` lists the available commands.
