@@ -2,14 +2,10 @@
 
 The Python package includes a repository-aware terminal interface. It uses the
 same harness service, sessions, model routing, MCP approval flow, and run event
-stream as the web UI:
-
-```bash
-pip install trussium-agent-harness
-trussium serve
-cd path/to/repository
-trussium chat
-```
+stream as the web UI. PyPI publication is prepared but requires the one-time
+Trusted Publisher setup and a successful tagged release. Until then, follow
+the source installation steps in the [README](../README.md) before starting
+the service and using the commands below.
 
 The terminal client creates a persistent harness session, displays progress as
 the run executes, asks for approval when a tool is requested, and prints the
