@@ -150,8 +150,47 @@ class BrowserTypeRequest(BaseModel):
     node_id: str | None = None
 
 
+class FleetToolRequest(BaseModel):
+    node_id: str | None = None
+    run_id: str | None = None
+
+
+class DesktopClickRequest(FleetToolRequest):
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+
+
+class DesktopTypeRequest(FleetToolRequest):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class DesktopHotkeyRequest(FleetToolRequest):
+    keys: list[str] = Field(min_length=1, max_length=8)
+
+
+class DesktopScrollRequest(FleetToolRequest):
+    delta_x: int = Field(default=0, ge=-5000, le=5000)
+    delta_y: int = Field(default=500, ge=-5000, le=5000)
+
+
+class DesktopScreenshotRequest(FleetToolRequest):
+    max_dim: int = Field(default=1600, ge=128, le=4096)
+
+
+class FilesSearchRequest(FleetToolRequest):
+    query: str = Field(min_length=1, max_length=500)
+    path: str = Field(default=".", min_length=1, max_length=512)
+
+
+class FilesReadRequest(FleetToolRequest):
+    path: str = Field(min_length=1, max_length=512)
+    start_line: int = Field(default=1, ge=1)
+    end_line: int = Field(default=200, ge=1, le=2000)
+
+
 @dataclass
 class _ActiveRun:
+    node_id: str | None = None
     events: queue.Queue[dict[str, Any] | None] = field(default_factory=queue.Queue)
     history: list[dict[str, Any]] = field(default_factory=list)
     approval_event: threading.Event = field(default_factory=threading.Event)
@@ -1020,7 +1059,7 @@ def create_app(
             session_id=payload.session_id,
             node_id=payload.node_id,
         )
-        run_state = _ActiveRun()
+        run_state = _ActiveRun(node_id=payload.node_id)
         with runs_lock:
             active_runs[record.id] = run_state
 
@@ -1305,6 +1344,187 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:
             client.close()
+
+    def _run_fleet_tool(
+        tool_name: str,
+        arguments: Mapping[str, Any],
+        *,
+        node_id: str | None,
+        capability: str,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        run_state: _ActiveRun | None = None
+        if run_id:
+            with runs_lock:
+                run_state = active_runs.get(run_id)
+            if run_state is None:
+                raise HTTPException(status_code=404, detail="run_not_active")
+
+        node_name = node_id or "This computer"
+
+        def reject(status_code: int, detail: str) -> None:
+            if run_state is not None:
+                run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": detail})
+            raise HTTPException(status_code=status_code, detail=detail)
+
+        if run_state is not None and run_state.node_id != node_id:
+            reject(409, "run_target_mismatch")
+
+        settings = active_store.get_settings()
+        sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
+        if node_id:
+            node = fleet_nodes.get(node_id)
+            if node is None:
+                reject(404, "fleet_node_not_found")
+            if not node.get("online"):
+                reject(409, "fleet_node_offline")
+            if capability not in node.get("capabilities", []):
+                reject(409, f"{capability}_capability_unavailable")
+            sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
+            node_name = str(node.get("node_id") or node_id)
+
+        client = make_sandbox(sandbox_url, sandbox_token)
+        try:
+            result = client.call_tool(tool_name, arguments)
+            structured = result.get("structuredContent")
+            if result.get("isError") or not isinstance(structured, Mapping) or structured.get("error"):
+                error = structured.get("error") if isinstance(structured, Mapping) else None
+                raise HTTPException(status_code=502, detail=str(error or f"{tool_name}_failed"))
+            output = dict(structured)
+        except HTTPException as exc:
+            if run_state is not None:
+                run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": exc.detail})
+            raise
+        except httpx.RequestError as exc:
+            detail = "Computer tools are unavailable. Check the selected Sandbox connection."
+            if run_state is not None:
+                run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": detail})
+            raise HTTPException(status_code=503, detail=detail) from exc
+        except httpx.HTTPStatusError as exc:
+            detail = f"Sandbox rejected {tool_name} (HTTP {exc.response.status_code})."
+            if run_state is not None:
+                run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": detail})
+            raise HTTPException(status_code=502, detail=detail) from exc
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            if run_state is not None:
+                run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": str(exc)})
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            client.close()
+
+        if run_state is not None:
+            run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": True})
+        return output
+
+    @app.post("/api/desktop/screenshot")
+    async def desktop_screenshot(payload: DesktopScreenshotRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "desktop_screenshot",
+            {"max_dim": payload.max_dim},
+            node_id=payload.node_id,
+            capability="desktop",
+            run_id=payload.run_id,
+        )
+
+    @app.post("/api/desktop/click")
+    async def desktop_click(payload: DesktopClickRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "desktop_click",
+            {"x": payload.x, "y": payload.y},
+            node_id=payload.node_id,
+            capability="desktop",
+            run_id=payload.run_id,
+        )
+
+    @app.post("/api/desktop/type")
+    async def desktop_type(payload: DesktopTypeRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "desktop_type",
+            {"text": payload.text},
+            node_id=payload.node_id,
+            capability="desktop",
+            run_id=payload.run_id,
+        )
+
+    @app.post("/api/desktop/hotkey")
+    async def desktop_hotkey(payload: DesktopHotkeyRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "desktop_hotkey",
+            {"keys": payload.keys},
+            node_id=payload.node_id,
+            capability="desktop",
+            run_id=payload.run_id,
+        )
+
+    @app.post("/api/desktop/scroll")
+    async def desktop_scroll(payload: DesktopScrollRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "desktop_scroll",
+            {"delta_x": payload.delta_x, "delta_y": payload.delta_y},
+            node_id=payload.node_id,
+            capability="desktop",
+            run_id=payload.run_id,
+        )
+
+    @app.post("/api/files/search")
+    async def files_search(payload: FilesSearchRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "search_files",
+            {"query": payload.query, "path": payload.path},
+            node_id=payload.node_id,
+            capability="files",
+            run_id=payload.run_id,
+        )
+
+    @app.post("/api/files/read")
+    async def files_read(payload: FilesReadRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _run_fleet_tool,
+            "read_file",
+            {"path": payload.path, "start_line": payload.start_line, "end_line": payload.end_line},
+            node_id=payload.node_id,
+            capability="files",
+            run_id=payload.run_id,
+        )
+
+    @app.get("/api/computer/capabilities")
+    async def computer_capabilities(node_id: str | None = None) -> dict[str, Any]:
+        settings = active_store.get_settings()
+        sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
+        if node_id:
+            node = fleet_nodes.get(node_id)
+            if node is None:
+                raise HTTPException(status_code=404, detail="fleet_node_not_found")
+            if not node.get("online"):
+                raise HTTPException(status_code=409, detail="fleet_node_offline")
+            sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
+        client = make_sandbox(sandbox_url, sandbox_token)
+        try:
+            names = {
+                str(tool.get("name"))
+                for tool in await asyncio.to_thread(client.list_tools)
+                if isinstance(tool, Mapping) and tool.get("name")
+            }
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=503, detail="MCP Sandbox is unavailable") from exc
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            client.close()
+        capabilities = []
+        if "browser_screenshot" in names:
+            capabilities.append("browser")
+        if "desktop_screenshot" in names:
+            capabilities.append("desktop")
+        if {"search_files", "read_file"}.issubset(names):
+            capabilities.append("files")
+        return {"node_id": node_id, "capabilities": capabilities}
 
     @app.post("/api/browser/navigate")
     async def browser_navigate(payload: BrowserNavigateRequest) -> dict[str, Any]:

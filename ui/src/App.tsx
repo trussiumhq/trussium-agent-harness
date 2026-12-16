@@ -398,6 +398,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown>; node_name?: string } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [computerPanel, setComputerPanel] = useState<"browser" | "desktop" | "files">("browser");
+  const [computerCapabilities, setComputerCapabilities] = useState<string[]>([]);
+  const [desktopPreviewSrc, setDesktopPreviewSrc] = useState<string | null>(null);
+  const [desktopLoading, setDesktopLoading] = useState(false);
+  const [desktopError, setDesktopError] = useState<string | null>(null);
+  const [desktopTypeText, setDesktopTypeText] = useState("");
+  const [filesQuery, setFilesQuery] = useState("");
+  const [filesSearchPath, setFilesSearchPath] = useState(".");
+  const [filesReadPath, setFilesReadPath] = useState("");
+  const [filesResult, setFilesResult] = useState<{ matches?: Array<{ path: string; line: number; text: string }>; content?: string; total_lines?: number; path?: string } | null>(null);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
@@ -478,6 +490,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   };
   useEffect(() => { void refreshFleetNodes(); }, []);
+  useEffect(() => {
+    let current = true;
+    const nodeQuery = selectedFleetNodeId ? `?node_id=${encodeURIComponent(selectedFleetNodeId)}` : "";
+    void fetch(`${API_BASE}/api/computer/capabilities${nodeQuery}`)
+      .then(async (response) => response.ok ? response.json() as Promise<{ capabilities?: string[] }> : { capabilities: [] })
+      .then((data) => { if (current) setComputerCapabilities(data.capabilities ?? []); })
+      .catch(() => { if (current) setComputerCapabilities([]); });
+    return () => { current = false; };
+  }, [selectedFleetNodeId, fleetNodes]);
   useEffect(() => {
     if (settingsOpen && settingsSection === "fleet") {
       void refreshFleetNodes();
@@ -1458,9 +1479,104 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   }
 
+  async function callComputerApi(path: string, body: Record<string, unknown>, onResult?: (data: Record<string, unknown>) => void) {
+    setDesktopLoading(true);
+    setDesktopError(null);
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
+      });
+      const data = await res.json() as Record<string, unknown>;
+      if (!res.ok) {
+        setDesktopError(typeof data.detail === "string" ? data.detail : `Computer action failed (${res.status})`);
+        return;
+      }
+      onResult?.(data);
+    } catch (err) {
+      setDesktopError(err instanceof Error ? err.message : "Computer action failed");
+    } finally {
+      setDesktopLoading(false);
+    }
+  }
+
+  async function refreshDesktop() {
+    await callComputerApi("/api/desktop/screenshot", { max_dim: 1600 }, (data) => {
+      if (typeof data.data === "string" && typeof data.media_type === "string") {
+        setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`);
+      }
+    });
+  }
+
+  async function searchRemoteFiles() {
+    if (!filesQuery.trim()) return;
+    setFilesLoading(true);
+    setFilesError(null);
+    setFilesResult(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/files/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: filesQuery, path: filesSearchPath || ".", node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
+      });
+      const data = await res.json() as { detail?: string; matches?: Array<{ path: string; line: number; text: string }> };
+      if (!res.ok) {
+        setFilesError(data.detail ?? `File search failed (${res.status})`);
+        return;
+      }
+      setFilesResult(data);
+    } catch (err) {
+      setFilesError(err instanceof Error ? err.message : "File search failed");
+    } finally {
+      setFilesLoading(false);
+    }
+  }
+
+  async function readRemoteFile(path = filesReadPath) {
+    if (!path.trim()) return;
+    setFilesLoading(true);
+    setFilesError(null);
+    setFilesResult(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/files/read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, start_line: 1, end_line: 500, node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
+      });
+      const data = await res.json() as { detail?: string; path?: string; content?: string; total_lines?: number };
+      if (!res.ok) {
+        setFilesError(data.detail ?? `File read failed (${res.status})`);
+        return;
+      }
+      setFilesReadPath(path);
+      setFilesResult(data);
+    } catch (err) {
+      setFilesError(err instanceof Error ? err.message : "File read failed");
+    } finally {
+      setFilesLoading(false);
+    }
+  }
+
+  function handleDesktopViewportClick(e: React.MouseEvent<HTMLImageElement>) {
+    if (desktopLoading || !desktopAvailableOnTarget) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const scaleX = (e.currentTarget.naturalWidth || rect.width) / rect.width;
+    const scaleY = (e.currentTarget.naturalHeight || rect.height) / rect.height;
+    void callComputerApi("/api/desktop/click", {
+      x: Math.max(0, Math.round((e.clientX - rect.left) * scaleX)),
+      y: Math.max(0, Math.round((e.clientY - rect.top) * scaleY)),
+    }, (data) => {
+      if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`);
+    });
+  }
+
   const currentStop = stopRequest?.runId === runId ? stopRequest : null;
   const selectedFleetNode = fleetNodes.find((node) => node.node_id === selectedFleetNodeId) ?? null;
-  const browserAvailableOnTarget = !selectedFleetNodeId || selectedFleetNode?.capabilities?.includes("browser") !== false;
+  const browserAvailableOnTarget = computerCapabilities.includes("browser");
+  const desktopAvailableOnTarget = computerCapabilities.includes("desktop");
+  const filesAvailableOnTarget = computerCapabilities.includes("files");
   const stopPending = currentStop?.phase === "sending" || currentStop?.phase === "acknowledged";
   const stopStatusLabel = currentStop?.phase === "sending"
     ? "Sending stop request…" : currentStop?.phase === "acknowledged" ? "Stopping…" : null;
@@ -3696,7 +3812,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           style={{ position: "absolute", top: 0, left: 0, bottom: 0, width: 5, cursor: "col-resize", zIndex: 5 }}
         />
         <div className="workbench-browser-header">
-          <strong>Browser tools</strong>
+          <strong>Computer tools</strong>
           {selectedFleetNodeId && <span style={{ fontSize: 10, color: "#93c5fd", border: "1px solid rgba(59,130,246,.4)", borderRadius: 999, padding: "3px 7px" }}>On {selectedFleetNodeId}</span>}
           <div className="workbench-browser-actions">
             {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
@@ -3735,8 +3851,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </button>
           </div>
         </div>
-        <p className="browser-panel-intro">{selectedFleetNodeId ? `Browser actions are sent to ${selectedFleetNodeId}.` : "See the page an agent is using, inspect its result, or take control when a run pauses."}</p>
-        {selectedFleetNode && <div aria-label="Selected computer capabilities" style={{ display: "flex", gap: 5, flexWrap: "wrap", margin: "0 0 9px" }}>{(selectedFleetNode.capabilities ?? []).map((capability) => <span key={capability} style={{ fontSize: 10, borderRadius: 999, padding: "3px 7px", color: "#93c5fd", background: "rgba(59,130,246,.14)" }}>{capability === "files" ? "Files · sandbox workspace" : capability === "browser" ? "Browser" : capability === "desktop" ? "Desktop" : capability}</span>)}</div>}
+        <div role="tablist" aria-label="Computer tools" style={{ display: "flex", gap: 5, margin: "8px 0 10px", borderBottom: "1px solid #334155", paddingBottom: 8 }}>
+          {(["browser", "desktop", "files"] as const).map((panel) => {
+            const available = panel === "browser" ? browserAvailableOnTarget : panel === "desktop" ? desktopAvailableOnTarget : filesAvailableOnTarget;
+            return <button key={panel} type="button" role="tab" aria-selected={computerPanel === panel} data-unavailable={!available || undefined} title={available ? panel : `${panel} capability unavailable on this computer`} onClick={() => setComputerPanel(panel)} style={{ border: computerPanel === panel ? "1px solid #3b82f6" : "1px solid #334155", borderRadius: 7, padding: "6px 10px", background: computerPanel === panel ? "rgba(37,99,235,.2)" : "#18181b", color: available ? (computerPanel === panel ? "#bfdbfe" : "#cbd5e1") : "#64748b", fontSize: 11, cursor: "pointer", opacity: available ? 1 : .55, textTransform: "capitalize" }}>{panel}</button>;
+          })}
+        </div>
+        {computerPanel === "browser" && <>
+        <p className="browser-panel-intro">{selectedFleetNodeId ? `Browser actions are sent only to ${selectedFleetNodeId}.` : "See the page an agent is using, inspect its result, or take control when a run pauses."}</p>
         {!browserAvailableOnTarget && <div role="status" style={{ marginBottom: 8, padding: 8, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Browser tools are unavailable on this computer. Choose another target or enable the browser capability on its sandbox.</div>}
         <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
           <button type="button" title="Back" aria-label="Browser back" onClick={() => void callBrowserApi("/api/browser/back", {})} disabled={browserLoading || !browserAvailableOnTarget} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>←</button>
@@ -3828,6 +3950,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <p>When a run needs your input, use Take Control to interact with the page, then resume the run.</p>
           </div>
         )}
+        </>}
+        {computerPanel === "desktop" && <section aria-label="Desktop controls" style={{ display: "grid", gap: 9 }}>
+          <div style={{ fontSize: 11, color: "#94a3b8" }}>{selectedFleetNodeId ? `Desktop actions are sent only to ${selectedFleetNodeId}.` : "Desktop actions are sent to This computer’s configured Sandbox."}</div>
+          {!desktopAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Desktop is unavailable on this computer. Enable and advertise the Sandbox desktop capability to use it.</div>}
+          {desktopError && <div role="alert" style={{ color: "#fca5a5", fontSize: 11 }}>{desktopError}</div>}
+          {desktopPreviewSrc ? <img src={desktopPreviewSrc} alt={`Desktop screenshot from ${selectedFleetNodeId || "This computer"}`} onClick={handleDesktopViewportClick} onWheel={(event) => { if (desktopAvailableOnTarget) void callComputerApi("/api/desktop/scroll", { delta_y: Math.round(event.deltaY) }, (data) => { if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`); }); }} style={{ width: "100%", display: "block", borderRadius: 8, border: "1px solid #334155", cursor: desktopAvailableOnTarget ? "crosshair" : "default" }} /> : <div className="browser-panel-empty"><strong>No desktop capture yet</strong><p>Capture the selected computer’s screen to inspect its current state.</p></div>}
+          <button type="button" disabled={!desktopAvailableOnTarget || desktopLoading} onClick={() => void refreshDesktop()} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #3b82f6", background: "rgba(37,99,235,.16)", color: "#bfdbfe", cursor: desktopAvailableOnTarget && !desktopLoading ? "pointer" : "not-allowed" }}>{desktopLoading ? "Working…" : "Capture desktop"}</button>
+          <div style={{ display: "flex", gap: 6 }}><input aria-label="Text to type on desktop" disabled={!desktopAvailableOnTarget || desktopLoading} value={desktopTypeText} onChange={(event) => setDesktopTypeText(event.target.value)} placeholder="Type into the focused app" style={{ ...inputStyle, flex: 1, fontSize: 12 }} /><button type="button" disabled={!desktopAvailableOnTarget || desktopLoading || !desktopTypeText.trim()} onClick={() => void callComputerApi("/api/desktop/type", { text: desktopTypeText }, (data) => { if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`); })} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer" }}>Type</button></div>
+        </section>}
+        {computerPanel === "files" && <section aria-label="Sandbox workspace files" style={{ display: "grid", gap: 9 }}>
+          <div style={{ fontSize: 11, color: "#94a3b8" }}>{selectedFleetNodeId ? `Read-only search and file reads on ${selectedFleetNodeId}’s configured workspace.` : "Read-only search and file reads in This computer’s configured Sandbox workspace."} No paths outside that workspace are exposed.</div>
+          {!filesAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Files are unavailable on this computer. Enable the Sandbox files capability to use it.</div>}
+          {filesError && <div role="alert" style={{ color: "#fca5a5", fontSize: 11 }}>{filesError}</div>}
+          <label style={{ display: "grid", gap: 4, fontSize: 11, color: "#cbd5e1" }}>Search text<input aria-label="Search workspace files" disabled={!filesAvailableOnTarget || filesLoading} value={filesQuery} onChange={(event) => setFilesQuery(event.target.value)} placeholder="Text to find" style={{ ...inputStyle, fontSize: 12 }} /></label>
+          <div style={{ display: "flex", gap: 6 }}><input aria-label="Search workspace path" disabled={!filesAvailableOnTarget || filesLoading} value={filesSearchPath} onChange={(event) => setFilesSearchPath(event.target.value)} placeholder="Workspace path (.)" style={{ ...inputStyle, flex: 1, fontSize: 12 }} /><button type="button" disabled={!filesAvailableOnTarget || filesLoading || !filesQuery.trim()} onClick={() => void searchRemoteFiles()} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #3b82f6", background: "rgba(37,99,235,.16)", color: "#bfdbfe", cursor: "pointer" }}>{filesLoading ? "Searching…" : "Search"}</button></div>
+          <div style={{ display: "flex", gap: 6 }}><input aria-label="Workspace file path" disabled={!filesAvailableOnTarget || filesLoading} value={filesReadPath} onChange={(event) => setFilesReadPath(event.target.value)} placeholder="Workspace-relative file path" style={{ ...inputStyle, flex: 1, fontSize: 12 }} /><button type="button" disabled={!filesAvailableOnTarget || filesLoading || !filesReadPath.trim()} onClick={() => void readRemoteFile()} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer" }}>Read</button></div>
+          {filesResult?.matches && <div style={{ display: "grid", gap: 5 }}>{filesResult.matches.map((match, index) => <button key={`${match.path}:${match.line}:${index}`} type="button" onClick={() => { setFilesReadPath(match.path); void readRemoteFile(match.path); }} style={{ textAlign: "left", border: "1px solid #334155", borderRadius: 7, background: "#18181b", padding: 8, color: "#cbd5e1", cursor: "pointer" }}><strong style={{ color: "#93c5fd" }}>{match.path}:{match.line}</strong><span style={{ display: "block", marginTop: 3, overflowWrap: "anywhere" }}>{match.text}</span></button>)}</div>}
+          {filesResult?.content !== undefined && <><div style={{ fontSize: 11, color: "#94a3b8" }}>{filesResult.path} · {filesResult.total_lines} lines</div><pre style={{ margin: 0, maxHeight: "45vh", overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", padding: 10, borderRadius: 8, background: "#09090b", color: "#e2e8f0", fontSize: 11 }}>{filesResult.content}</pre></>}
+        </section>}
       </aside>}
     </div>
   );

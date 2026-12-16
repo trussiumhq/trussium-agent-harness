@@ -296,6 +296,29 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             )
             assert escaped.json()["result"]["isError"] is True
 
+            # The Harness Files panel uses the exact selected node's
+            # workspace APIs; it cannot read a peer node's workspace.
+            node_b_file = client.post(
+                "/api/files/read",
+                json={"node_id": "node-b", "path": "b-only.txt"},
+            )
+            assert node_b_file.status_code == 200
+            assert node_b_file.json()["content"] == "belongs to node B"
+            cross_node_file = client.post(
+                "/api/files/read",
+                json={"node_id": "node-a", "path": "b-only.txt"},
+            )
+            assert cross_node_file.status_code == 502
+
+            node_capabilities = client.get("/api/computer/capabilities?node_id=node-a")
+            assert node_capabilities.status_code == 200
+            assert node_capabilities.json()["capabilities"] == ["browser", "files"]
+            unavailable_desktop = client.post(
+                "/api/desktop/screenshot", json={"node_id": "node-a"}
+            )
+            assert unavailable_desktop.status_code == 409
+            assert unavailable_desktop.json()["detail"] == "desktop_capability_unavailable"
+
             started = client.post(
                 "/api/runs",
                 json={"goal": "Open the node-specific page", "node_id": "node-a"},
@@ -305,6 +328,19 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert started.json()["node_id"] == "node-a"
             assert approval_seen.wait(timeout=10)
             assert approval_payload == {"tool": "browser_navigate", "arguments": {"url": page_url}}
+
+            panel_read = client.post(
+                "/api/files/read",
+                json={"node_id": "node-a", "run_id": run_id, "path": "a-only.txt"},
+            )
+            assert panel_read.status_code == 200
+            assert panel_read.json()["content"] == "belongs to node A"
+            mismatched_panel_read = client.post(
+                "/api/files/read",
+                json={"node_id": "node-b", "run_id": run_id, "path": "b-only.txt"},
+            )
+            assert mismatched_panel_read.status_code == 409
+            assert mismatched_panel_read.json()["detail"] == "run_target_mismatch"
 
             approval_result = None
             deadline = time.monotonic() + 10
@@ -325,6 +361,7 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             approval_request = next(event for event in events if event["type"] == "approval_required")
             approval_decision = next(event for event in events if event["type"] == "approval_decision")
             tool_event = next(event for event in events if event["type"] == "tool_executed")
+            panel_event = next(event for event in events if event["type"] == "computer_use")
             assert approval_request["run_id"] == run_id
             assert approval_request["node_id"] == "node-a"
             assert approval_request["tool"] == "browser_navigate"
@@ -335,6 +372,10 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert tool_event["node_id"] == "node-a"
             assert tool_event["tool"] == "browser_navigate"
             assert tool_event["result"]["url"] == page_url
+            assert panel_event["run_id"] == run_id
+            assert panel_event["node_id"] == "node-a"
+            assert panel_event["tool"] == "read_file"
+            assert panel_event["success"] is True
             assert "/node-a" in _PageHandler.requested_paths
             assert "/node-b" not in _PageHandler.requested_paths
 
@@ -373,6 +414,12 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             # persisted node ID and is never redirected to the healthy peer.
             node_b.stop()
             assert client.post("/api/nodes/node-b/test").json()["node"]["online"] is False
+            offline_files = client.post(
+                "/api/files/search",
+                json={"node_id": "node-b", "query": "belongs"},
+            )
+            assert offline_files.status_code == 409
+            assert offline_files.json()["detail"] == "fleet_node_offline"
             rejected = client.post(
                 "/api/runs",
                 json={"goal": "Must not fall back", "node_id": "node-b"},
