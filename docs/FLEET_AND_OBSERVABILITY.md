@@ -41,16 +41,24 @@ Harness and rotate its token on the node to revoke/replace access.
 Select a verified node in the composer’s **Run on** control. Remote side effects
 always ask for approval, even when local runs use automatic approval; a
 deny-side-effects setting still denies them. Approval cards name the node and
-tool. The right Browser panel uses the selected node and reports the capabilities
-it actually advertises. Files remain confined to that node's configured
-`WORKSPACE_ROOT`.
+tool. The right **Computer tools** panel discovers capabilities from the
+selected Sandbox and keeps each view bound to that node. Browser displays the
+selected browser session. Desktop is available only when the node advertises
+`desktop`; screenshot, click, scroll, and type controls are disabled otherwise.
+Files offers read-only search and file reads, and the Sandbox confines both to
+that node's configured `WORKSPACE_ROOT`. The panel does not expose write or
+shell controls. For **This computer**, the same capabilities are discovered
+from the locally configured Sandbox.
 
 Run history includes the selected `node_id` on emitted action events and records
 an `approval_decision` event with the run ID, node, tool, and approved/denied
-result. The dedicated Fleet integration workflow starts two separately
+result. Direct Desktop and Files panel actions performed during an active run
+are recorded as `computer_use` events with the run, node, tool, outcome, and
+failure detail where applicable. The dedicated Fleet integration workflow starts two separately
 authenticated Sandbox processes, verifies an approved browser navigation and a
-denied action, and checks offline-node rejection, credential rotation, and
-workspace/tool policy boundaries. This is a deterministic CI integration test;
+denied action, and checks Files isolation across workspaces, unavailable Desktop
+capabilities, offline-node rejection, credential rotation, and workspace/tool
+policy boundaries. This is a deterministic CI integration test;
 it does not replace validation on a real private network with independently
 managed computers.
 
