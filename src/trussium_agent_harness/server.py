@@ -19,7 +19,7 @@ from urllib.parse import quote, urlparse, urlunparse
 import httpx
 import uvicorn
 import websockets
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1316,6 +1316,47 @@ def create_app(
     assets_dir = ui_dir / "assets"
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    fleet_nodes: dict[str, dict[str, Any]] = {}
+
+    @app.get("/api/nodes")
+    async def list_fleet_nodes() -> dict[str, Any]:
+        return {"nodes": list(fleet_nodes.values())}
+
+    @app.post("/api/nodes")
+    async def register_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
+        node_id = str(payload.get("node_id") or "").strip()
+        mcp_url = str(payload.get("mcp_url") or "").strip()
+        if not node_id or not mcp_url:
+            raise HTTPException(status_code=400, detail="node_id and mcp_url are required")
+        node = {
+            "node_id": node_id,
+            "mcp_url": mcp_url,
+            "tags": payload.get("tags") or [],
+            "policy": str(payload.get("policy") or "ask-first"),
+            "online": bool(payload.get("online", True)),
+        }
+        fleet_nodes[node_id] = node
+        return {"node": node}
+
+    @app.delete("/api/nodes/{node_id}")
+    async def delete_fleet_node(node_id: str) -> dict[str, Any]:
+        removed = fleet_nodes.pop(node_id, None) is not None
+        if not removed:
+            raise HTTPException(status_code=404, detail="Node not found")
+        return {"removed": True, "node_id": node_id}
+
+    @app.get("/metrics")
+    async def harness_metrics() -> Response:
+        lines = [
+            "# HELP trussium_harness_up Trussium Agent Harness availability.",
+            "# TYPE trussium_harness_up gauge",
+            "trussium_harness_up 1",
+            "# HELP trussium_harness_fleet_nodes_total Registered fleet workstation nodes.",
+            "# TYPE trussium_harness_fleet_nodes_total gauge",
+            f"trussium_harness_fleet_nodes_total {len(fleet_nodes)}",
+        ]
+        return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     @app.get("/")
     @app.get("/chat")
