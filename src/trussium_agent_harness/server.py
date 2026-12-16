@@ -96,6 +96,7 @@ class RunStartRequest(BaseModel):
     project_id: str | None = None
     target: RuntimeTarget | None = None
     session_id: str | None = None
+    node_id: str | None = None
     coding_model: str | None = None
     vision_model: str | None = None
     max_steps: int = Field(default=20, ge=1, le=100)
@@ -122,26 +123,31 @@ class ApprovalDecisionRequest(BaseModel):
 
 class BrowserNavigateRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
+    node_id: str | None = None
 
 
 class BrowserScrollRequest(BaseModel):
     delta_x: int = Field(default=0, ge=-5000, le=5000)
     delta_y: int = Field(default=500, ge=-5000, le=5000)
+    node_id: str | None = None
 
 
 class BrowserScreenshotRequest(BaseModel):
     full_page: bool = False
+    node_id: str | None = None
 
 
 class BrowserClickRequest(BaseModel):
     x: int = Field(ge=0, le=10000)
     y: int = Field(ge=0, le=10000)
+    node_id: str | None = None
 
 
 class BrowserTypeRequest(BaseModel):
     text: str = Field(default="", max_length=4000)
     key: str | None = Field(default=None, max_length=64)
     submit: bool = False
+    node_id: str | None = None
 
 
 @dataclass
@@ -243,12 +249,33 @@ def create_app(
                 active_store.close()
 
     app = FastAPI(title="Trussium Agent Harness UI", version="0.1.0", lifespan=lifespan)
+    ui_origins = [
+        value.strip()
+        for value in os.environ.get(
+            "TRUSSIUM_HARNESS_UI_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,tauri://localhost",
+        ).split(",")
+        if value.strip()
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=ui_origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def protect_fleet_api(request, call_next):
+        # Fleet management should remain same-origin with the harness UI so a
+        # hostile page cannot register/remove nodes or trigger remote actions.
+        if request.url.path.startswith("/api/nodes"):
+            origin = request.headers.get("origin")
+            same_origin = origin == f"{request.url.scheme}://{request.url.netloc}"
+            if origin and not same_origin and origin not in ui_origins:
+                return Response(status_code=403, content="cross-origin fleet request blocked")
+            if request.headers.get("sec-fetch-site") == "cross-site" and origin not in ui_origins:
+                return Response(status_code=403, content="cross-site fleet request blocked")
+        return await call_next(request)
 
     @app.get("/health/live")
     async def health_live() -> dict[str, str]:
@@ -918,6 +945,25 @@ def create_app(
 
         trussium_url = settings.trussium_url
         sandbox_url = settings.mcp_sandbox_url
+        sandbox_token = settings.mcp_sandbox_token
+        selected_node: dict[str, Any] | None = None
+        if payload.node_id:
+            selected_node = fleet_nodes.get(payload.node_id)
+            if selected_node is None:
+                raise HTTPException(status_code=404, detail="fleet_node_not_found")
+            if not selected_node.get("online"):
+                raise HTTPException(status_code=409, detail="fleet_node_offline")
+            node_probe = await _probe(selected_node)
+            if not node_probe.get("online"):
+                selected_node.update({"online": False, "info": None})
+                _save_fleet_nodes(fleet_nodes)
+                raise HTTPException(status_code=409, detail="fleet_node_offline")
+            selected_node.update({"online": True, "info": node_probe.get("info")})
+            selected_node["capabilities"] = (node_probe.get("info") or {}).get("capabilities", [])
+            selected_node["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            _save_fleet_nodes(fleet_nodes)
+            sandbox_url = str(selected_node["mcp_url"])
+            sandbox_token = str(selected_node["mcp_token"])
         execution_target = payload.target or (project.target if project is not None else "local")
         if execution_target == "kubernetes":
             if trussium_url == "http://127.0.0.1:9000":
@@ -952,12 +998,15 @@ def create_app(
             coding_model=coding_model,
             vision_model=vision_model,
             mcp_sandbox_url=sandbox_url,
-            mcp_sandbox_token=settings.mcp_sandbox_token,
+            mcp_sandbox_token=sandbox_token,
             trussium_api_key=cloud_token or None,
             fallback_model=settings.fallback_model,
             reasoning_effort=payload.reasoning_effort,
             available_models=tuple(discovered),
-            approval_mode=settings.approval_mode,
+            approval_mode=(
+                "prompt" if selected_node and settings.approval_mode == "auto"
+                else settings.approval_mode
+            ),
             max_steps=min(payload.max_steps, FREE_TIER_MAX_STEPS),
             max_tokens=min(payload.max_tokens or FREE_TIER_MAX_OUTPUT_TOKENS, FREE_TIER_MAX_OUTPUT_TOKENS),
             model_context_limits=(
@@ -969,6 +1018,7 @@ def create_app(
             project_id=payload.project_id,
             goal=payload.goal,
             session_id=payload.session_id,
+            node_id=payload.node_id,
         )
         run_state = _ActiveRun()
         with runs_lock:
@@ -985,6 +1035,8 @@ def create_app(
                     "run_id": record.id,
                     "tool": tool_name,
                     "arguments": dict(arguments),
+                    "node_id": payload.node_id,
+                    "node_name": selected_node.get("node_id") if selected_node else "This computer",
                 }
             )
             signaled = run_state.approval_event.wait(timeout=300.0)
@@ -992,10 +1044,17 @@ def create_app(
                 run_state.pending_approval = False
                 return run_state.approval_decision if signaled else False
 
+        def push_run_event(event: dict[str, Any]) -> None:
+            attributed = dict(event)
+            if payload.node_id:
+                attributed.setdefault("node_id", payload.node_id)
+                attributed.setdefault("node_name", payload.node_id)
+            run_state.push(attributed)
+
         def worker() -> None:
             harness: AgentHarness | None = None
             try:
-                harness = factory(config, prompt_fn, run_state.push)
+                harness = factory(config, prompt_fn, push_run_event)
                 harness.set_pause_hook(run_state.wait_if_paused)
                 if hasattr(harness, "set_cancel_checker"):
                     harness.set_cancel_checker(run_state.is_cancelled)
@@ -1179,9 +1238,18 @@ def create_app(
         *,
         full_page: bool = False,
         fallback_url: str | None = None,
+        node_id: str | None = None,
     ) -> dict[str, Any]:
         settings = active_store.get_settings()
-        client = make_sandbox(settings.mcp_sandbox_url, settings.mcp_sandbox_token)
+        sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
+        if node_id:
+            node = fleet_nodes.get(node_id)
+            if node is None:
+                raise HTTPException(status_code=404, detail="fleet_node_not_found")
+            if not node.get("online"):
+                raise HTTPException(status_code=409, detail="fleet_node_offline")
+            sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
+        client = make_sandbox(sandbox_url, sandbox_token)
         try:
             url = fallback_url or ""
             if action is not None:
@@ -1234,6 +1302,7 @@ def create_app(
             _run_browser_action,
             ("browser_navigate", {"url": url}),
             fallback_url=url,
+            node_id=payload.node_id,
         )
 
     @app.post("/api/browser/screenshot")
@@ -1241,13 +1310,14 @@ def create_app(
         payload: BrowserScreenshotRequest | None = None,
     ) -> dict[str, Any]:
         full_page = payload.full_page if payload is not None else False
-        return await asyncio.to_thread(_run_browser_action, None, full_page=full_page)
+        return await asyncio.to_thread(_run_browser_action, None, full_page=full_page, node_id=payload.node_id if payload else None)
 
     @app.post("/api/browser/scroll")
     async def browser_scroll(payload: BrowserScrollRequest) -> dict[str, Any]:
         return await asyncio.to_thread(
             _run_browser_action,
             ("browser_scroll", {"delta_x": payload.delta_x, "delta_y": payload.delta_y}),
+            node_id=payload.node_id,
         )
 
     @app.post("/api/browser/click")
@@ -1255,6 +1325,7 @@ def create_app(
         return await asyncio.to_thread(
             _run_browser_action,
             ("browser_click_at", {"x": payload.x, "y": payload.y}),
+            node_id=payload.node_id,
         )
 
     @app.post("/api/browser/type")
@@ -1265,27 +1336,34 @@ def create_app(
             action = ("browser_type_text", {"text": payload.text, "submit": payload.submit})
         else:
             raise HTTPException(status_code=422, detail="text_or_key_required")
-        return await asyncio.to_thread(_run_browser_action, action)
+        return await asyncio.to_thread(_run_browser_action, action, node_id=payload.node_id)
 
     @app.post("/api/browser/back")
-    async def browser_back() -> dict[str, Any]:
-        return await asyncio.to_thread(_run_browser_action, ("browser_back", {}))
+    async def browser_back(payload: BrowserScreenshotRequest | None = None) -> dict[str, Any]:
+        return await asyncio.to_thread(_run_browser_action, ("browser_back", {}), node_id=payload.node_id if payload else None)
 
     @app.post("/api/browser/forward")
-    async def browser_forward() -> dict[str, Any]:
-        return await asyncio.to_thread(_run_browser_action, ("browser_forward", {}))
+    async def browser_forward(payload: BrowserScreenshotRequest | None = None) -> dict[str, Any]:
+        return await asyncio.to_thread(_run_browser_action, ("browser_forward", {}), node_id=payload.node_id if payload else None)
 
     @app.websocket("/api/browser/stream")
     async def browser_stream(websocket: WebSocket) -> None:
         await websocket.accept()
         settings = active_store.get_settings()
-        parsed = urlparse(settings.mcp_sandbox_url)
+        node_id = websocket.query_params.get("node_id")
+        sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
+        if node_id:
+            node = fleet_nodes.get(node_id)
+            if node is None or not node.get("online"):
+                await websocket.close(code=1008)
+                return
+            sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
+        parsed = urlparse(sandbox_url)
         ws_scheme = "wss" if parsed.scheme == "https" else "ws"
-        query = f"token={quote(settings.mcp_sandbox_token)}" if settings.mcp_sandbox_token else ""
-        ws_url = urlunparse((ws_scheme, parsed.netloc, "/v1/browser/stream", "", query, ""))
+        ws_url = urlunparse((ws_scheme, parsed.netloc, "/v1/browser/stream", "", "", ""))
         headers = (
-            {"Authorization": f"Bearer {settings.mcp_sandbox_token}"}
-            if settings.mcp_sandbox_token
+            {"Authorization": f"Bearer {sandbox_token}"}
+            if sandbox_token
             else None
         )
         try:
@@ -1333,30 +1411,59 @@ def create_app(
 
     def _save_fleet_nodes(nodes: dict[str, dict[str, Any]]) -> None:
         fleet_file.parent.mkdir(parents=True, exist_ok=True)
-        fleet_file.write_text(json.dumps(nodes, indent=2), encoding="utf-8")
+        try:
+            fleet_file.parent.chmod(0o700)
+        except OSError:
+            pass
+        temporary = fleet_file.with_suffix(f"{fleet_file.suffix}.tmp")
+        temporary.write_text(json.dumps(nodes, indent=2), encoding="utf-8")
+        try:
+            temporary.chmod(0o600)
+        except OSError:
+            pass
+        temporary.replace(fleet_file)
+
+    def _safe_node_info(info: Mapping[str, Any]) -> dict[str, Any]:
+        public_fields = {
+            "node_id", "os", "arch", "cpu_count", "load_1m", "disk_free_bytes",
+            "gpu_name", "tags", "policy", "capabilities", "allowed_tools",
+        }
+        return {key: value for key, value in info.items() if key in public_fields}
+
+    def _public_fleet_node(node: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in node.items() if key not in {"mcp_token", "token"}}
 
     fleet_nodes: dict[str, dict[str, Any]] = _load_fleet_nodes()
 
     @app.get("/api/nodes")
     async def list_fleet_nodes() -> dict[str, Any]:
-        return {"nodes": list(fleet_nodes.values())}
+        return {"nodes": [_public_fleet_node(node) for node in fleet_nodes.values()]}
 
     @app.post("/api/nodes")
     async def register_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
         node_id = str(payload.get("node_id") or "").strip()
         mcp_url = str(payload.get("mcp_url") or "").strip()
-        if not node_id or not mcp_url:
-            raise HTTPException(status_code=400, detail="node_id and mcp_url are required")
+        mcp_token = str(payload.get("mcp_token") or "").strip()
+        parsed = urlparse(mcp_url)
+        if not node_id or not mcp_url or not parsed.hostname or parsed.scheme not in {"http", "https"}:
+            raise HTTPException(status_code=400, detail="A node name and valid http(s) MCP URL are required")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise HTTPException(status_code=400, detail="Credentials and query strings must not be embedded in the MCP URL")
+        if not mcp_token:
+            raise HTTPException(status_code=400, detail="A node bearer token is required")
         node = {
             "node_id": node_id,
             "mcp_url": mcp_url,
+            "mcp_token": mcp_token,
             "tags": payload.get("tags") or [],
-            "policy": str(payload.get("policy") or "ask-first"),
-            "online": bool(payload.get("online", True)),
+            "policy": "ask-first",
+            "online": False,
+            "last_seen": None,
+            "capabilities": [],
         }
         fleet_nodes[node_id] = node
         _save_fleet_nodes(fleet_nodes)
-        return {"node": node}
+        return {"node": _public_fleet_node(node)}
 
     @app.delete("/api/nodes/{node_id}")
     async def delete_fleet_node(node_id: str) -> dict[str, Any]:
@@ -1372,60 +1479,45 @@ def create_app(
             base = base[: -len("/v1/mcp")]
         return f"{base}/node/info"
 
+    async def _probe(node: dict[str, Any]) -> dict[str, Any]:
+        url = _node_info_url(str(node.get("mcp_url") or ""))
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                res = await client.get(url, headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"})
+                if res.status_code == 200:
+                    info = _safe_node_info(res.json())
+                    if info.get("node_id") == node.get("node_id"):
+                        return {**node, "online": True, "info": info}
+        except Exception:
+            pass
+        return {**node, "online": False, "info": None}
+
     @app.get("/api/nodes/health")
     async def fleet_nodes_health() -> dict[str, Any]:
-        async def _probe(node: dict[str, Any]) -> dict[str, Any]:
-            url = _node_info_url(str(node.get("mcp_url") or ""))
-            try:
-                async with httpx.AsyncClient(timeout=1.5) as client:
-                    res = await client.get(url)
-                    if res.status_code == 200:
-                        return {**node, "online": True, "info": res.json()}
-            except Exception:
-                pass
-            return {**node, "online": False, "info": None}
-
         results = await asyncio.gather(*(_probe(n) for n in fleet_nodes.values()))
-        return {"nodes": list(results)}
+        for result in results:
+            saved = fleet_nodes.get(str(result["node_id"]))
+            if saved is not None:
+                saved["online"] = bool(result.get("online"))
+                saved["info"] = result.get("info")
+                saved["capabilities"] = (result.get("info") or {}).get("capabilities", [])
+                if result.get("online"):
+                    saved["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _save_fleet_nodes(fleet_nodes)
+        return {"nodes": [_public_fleet_node(node) for node in results]}
 
-    @app.post("/api/nodes/scan")
-    async def scan_fleet_nodes(payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        body = payload or {}
-        ports = body.get("ports") or [8080, 8081]
-        hosts: list[str] = ["127.0.0.1"]
-        custom_hosts = body.get("hosts")
-        if isinstance(custom_hosts, list) and custom_hosts:
-            hosts = [str(h).strip() for h in custom_hosts if str(h).strip()]
-        else:
-            try:
-                local_ip = socket.gethostbyname(socket.gethostname())
-                if "." in local_ip and not local_ip.startswith("127."):
-                    prefix = ".".join(local_ip.split(".")[:3])
-                    hosts.extend(f"{prefix}.{i}" for i in range(1, 255))
-            except Exception:
-                pass
-
-        async def _check(host: str, port: int) -> dict[str, Any] | None:
-            url = f"http://{host}:{port}/node/info"
-            try:
-                async with httpx.AsyncClient(timeout=0.35) as client:
-                    res = await client.get(url)
-                    if res.status_code == 200:
-                        info = res.json()
-                        return {
-                            "node_id": info.get("node_id") or f"{host}-{port}",
-                            "mcp_url": f"http://{host}:{port}/v1/mcp",
-                            "tags": info.get("tags") or [],
-                            "policy": info.get("policy") or "ask-first",
-                            "info": info,
-                        }
-            except Exception:
-                return None
-            return None
-
-        tasks = [_check(h, int(p)) for h in hosts for p in ports]
-        found = [r for r in await asyncio.gather(*tasks) if r is not None]
-        return {"discovered": found}
+    @app.post("/api/nodes/{node_id}/test")
+    async def test_fleet_node(node_id: str) -> dict[str, Any]:
+        node = fleet_nodes.get(node_id)
+        if node is None:
+            raise HTTPException(status_code=404, detail="fleet_node_not_found")
+        result = await _probe(node)
+        node.update({"online": result["online"], "info": result.get("info")})
+        node["capabilities"] = (result.get("info") or {}).get("capabilities", [])
+        if result["online"]:
+            node["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _save_fleet_nodes(fleet_nodes)
+        return {"node": _public_fleet_node(node)}
 
     @app.get("/metrics")
     async def harness_metrics() -> Response:

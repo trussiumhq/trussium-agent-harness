@@ -1,25 +1,64 @@
-# Fleet Control & Self-Hosted Observability
+# Fleet computer use
 
-## 1. Hub-and-Spoke Fleet Control
-Run `trussium` + `trussium-agent-harness` on your primary GPU/CPU workstation (the hub), and run `trussium-mcp-sandbox` on each remote workstation:
+The Agent Harness is the hub: it owns the node list, asks which computer a run
+should use, routes MCP calls to that node, and records the node ID in the run.
+The Trussium runtime continues to handle model routing. **This computer** remains
+the default. An offline node is rejected; a run is never silently moved.
+
+## Connect a sandbox node
+
+Use a private network or an authenticated overlay such as a VPN/tailnet. Do not
+expose the sandbox port to the public internet. Create a different long random
+token for each node and configure it on that node:
 
 ```bash
-SANDBOX_NODE_ID=gpu-worker-1 \
-SANDBOX_NODE_TAGS=gpu,linux \
-SANDBOX_NODE_POLICY=ask-first \
-SANDBOX_NODE_TOKEN=your-node-token \
+export NODE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export SANDBOX_NODE_ID="gpu-worker-1"
+export MCP_SANDBOX_TOKEN="$NODE_TOKEN"
+export SANDBOX_NODE_TOKEN="$NODE_TOKEN"
+export SANDBOX_NODE_TAGS="gpu,linux"
+export SANDBOX_NODE_POLICY="ask-first"
+export WORKSPACE_ROOT="/path/to/approved/workspace"
+# Optional: this explicit list replaces the restricted fleet default.
+export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
 trussium-mcp-sandbox
 ```
 
-Register nodes via `POST /api/nodes`:
-```json
-{
-  "node_id": "gpu-worker-1",
-  "mcp_url": "http://100.x.y.z:8080/v1/mcp",
-  "tags": ["gpu", "linux"],
-  "policy": "ask-first"
-}
-```
+For code editing or shell execution, add `write_file`, `edit_file`, or
+`run_command` to `SANDBOX_ALLOWED_TOOLS` only when that node is intended to
+provide those capabilities. Fleet nodes default to a restricted set; desktop
+tools require explicit configuration and `SANDBOX_DESKTOP_ENABLED=true` before
+the UI reports Desktop as available.
+
+In **Settings → Fleet → Add a computer**, enter the exact `SANDBOX_NODE_ID`,
+the node's private MCP URL (for example `http://100.x.y.z:8080/v1/mcp`), and its
+token. Click **Test connection**. The token is saved on the hub in
+`~/.trussium/fleet_nodes.json`; the directory is restricted to mode `0700`, the
+file to `0600`, and the API never returns the credential. The local file is not
+encrypted, so protect the hub's OS account and disk. Disconnect the node in the
+Harness and rotate its token on the node to revoke/replace access.
+
+Select a verified node in the composer’s **Run on** control. Remote side effects
+always ask for approval, even when local runs use automatic approval; a
+deny-side-effects setting still denies them. Approval cards name the node and
+tool. The right Browser panel uses the selected node and reports the capabilities
+it actually advertises. Files remain confined to that node's configured
+`WORKSPACE_ROOT`.
+
+The harness listens on loopback by default. If you intentionally expose the UI
+on a network, put it behind authenticated HTTPS access control and set
+`TRUSSIUM_HARNESS_UI_ORIGINS` to the exact trusted UI origins. Browser-origin
+checks mitigate cross-site requests; they are not a substitute for network-level
+authentication.
+
+Node registration is manual; the harness does not scan subnets or issue pairing
+codes. This keeps discovery explicit and avoids probing unrelated devices.
+
+## Fleet and observability status
+
+Prometheus metrics remain available at `/metrics`. This release does not claim a
+fleet trace backend, centralized dashboards, or telemetry beyond the metrics
+that are actually exposed.
 
 ## 2. Self-Hosted Observability (Prometheus + Tempo + Grafana)
 Start the lightweight observability stack on your hub machine:

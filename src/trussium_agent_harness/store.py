@@ -77,6 +77,7 @@ class RunRecord(BaseModel):
     id: str
     project_id: str | None = None
     session_id: str | None = None
+    node_id: str | None = None
     goal: str
     status: str
     steps: int = 0
@@ -167,6 +168,7 @@ class HarnessStore:
                     id TEXT PRIMARY KEY,
                     project_id TEXT,
                     session_id TEXT,
+                    node_id TEXT,
                     goal TEXT NOT NULL,
                     status TEXT NOT NULL,
                     steps INTEGER NOT NULL DEFAULT 0,
@@ -220,6 +222,8 @@ class HarnessStore:
             run_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
             if "session_id" not in run_cols:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN session_id TEXT")
+            if "node_id" not in run_cols:
+                self._conn.execute("ALTER TABLE runs ADD COLUMN node_id TEXT")
             cur = self._conn.execute("SELECT COUNT(*) FROM settings WHERE id = 1")
             if int(cur.fetchone()[0]) == 0:
                 defaults = HarnessSettings()
@@ -365,23 +369,26 @@ class HarnessStore:
         project_id: str | None,
         goal: str,
         session_id: str | None = None,
+        node_id: str | None = None,
     ) -> RunRecord:
         record = RunRecord(
             id=f"run-{uuid.uuid4().hex[:8]}",
             project_id=project_id,
             session_id=session_id,
+            node_id=node_id,
             goal=goal,
             status="running",
             created_at=datetime.now(UTC).isoformat(),
         )
         with self._lock:
             self._conn.execute(
-                "INSERT INTO runs (id, project_id, session_id, goal, status, steps, final_answer, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO runs (id, project_id, session_id, node_id, goal, status, steps, final_answer, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     record.id,
                     record.project_id,
                     record.session_id,
+                    record.node_id,
                     record.goal,
                     record.status,
                     record.steps,
@@ -403,7 +410,7 @@ class HarnessStore:
     def list_runs(self, limit: int = 25) -> list[RunRecord]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, project_id, session_id, goal, status, steps, final_answer, created_at "
+                "SELECT id, project_id, session_id, node_id, goal, status, steps, final_answer, created_at "
                 "FROM runs ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()

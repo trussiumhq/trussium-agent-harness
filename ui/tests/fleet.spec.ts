@@ -1,0 +1,34 @@
+import { expect, test } from "@playwright/test";
+
+test("fleet setup is explicit, responsive, and never echoes the node credential", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings/fleet");
+
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+
+  await page.getByLabel("Node ID").fill("e2e-fleet-node");
+  await page.getByLabel("MCP endpoint").fill("http://127.0.0.1:59999/v1/mcp");
+  await page.getByLabel("Node bearer token").fill("e2e-secret-do-not-return");
+  await page.getByRole("button", { name: "Connect computer" }).click();
+  await expect(page.getByText("Computer saved. Test the connection before selecting it for a run.")).toBeVisible();
+  await expect(page.getByText("e2e-fleet-node", { exact: true })).toBeVisible();
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+
+  const nodeList = await page.request.get("/api/nodes");
+  const nodeBody = await nodeList.text();
+  expect(nodeBody).toContain("e2e-fleet-node");
+  expect(nodeBody).not.toContain("e2e-secret-do-not-return");
+  await page.getByRole("button", { name: "Close settings" }).click();
+  const target = page.getByRole("combobox", { name: "Run on computer" });
+  await expect(target).toBeVisible();
+  await expect(target).toHaveValue("");
+  await expect(target.locator("option").first()).toHaveText("This computer");
+  await expect(target.locator("option").nth(1)).toContainText("e2e-fleet-node · Offline");
+  await expect(target.locator("option").nth(1)).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByText("e2e-fleet-node", { exact: true })).toHaveCount(0);
+});
