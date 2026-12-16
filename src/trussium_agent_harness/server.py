@@ -36,6 +36,7 @@ from trussium_agent_harness.config import (
 )
 from trussium_agent_harness.harness_surface import HarnessSurface
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
+from trussium_agent_harness.fleet_approval import canonical_json, issue_approval_header
 from trussium_agent_harness.model_discovery import (
     ModelCatalog,
     ModelDiscoveryCache,
@@ -54,6 +55,13 @@ from trussium_agent_harness.store import (
     SessionRecord,
     SessionUpdate,
 )
+
+FLEET_MUTATING_TOOLS = frozenset({
+    "write_file", "edit_file", "run_command", "browser_navigate", "browser_click",
+    "browser_click_at", "browser_type", "browser_type_text", "browser_press_key",
+    "browser_scroll", "browser_back", "browser_forward", "desktop_click", "desktop_type",
+    "desktop_hotkey", "desktop_scroll", "app_focus",
+})
 from trussium_agent_harness.trace_refiner import propose_from_trace
 
 
@@ -125,23 +133,27 @@ class ApprovalDecisionRequest(BaseModel):
 class BrowserNavigateRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
     node_id: str | None = None
+    run_id: str | None = None
 
 
 class BrowserScrollRequest(BaseModel):
     delta_x: int = Field(default=0, ge=-5000, le=5000)
     delta_y: int = Field(default=500, ge=-5000, le=5000)
     node_id: str | None = None
+    run_id: str | None = None
 
 
 class BrowserScreenshotRequest(BaseModel):
     full_page: bool = False
     node_id: str | None = None
+    run_id: str | None = None
 
 
 class BrowserClickRequest(BaseModel):
     x: int = Field(ge=0, le=10000)
     y: int = Field(ge=0, le=10000)
     node_id: str | None = None
+    run_id: str | None = None
 
 
 class BrowserTypeRequest(BaseModel):
@@ -149,6 +161,7 @@ class BrowserTypeRequest(BaseModel):
     key: str | None = Field(default=None, max_length=64)
     submit: bool = False
     node_id: str | None = None
+    run_id: str | None = None
 
 
 class FleetToolRequest(BaseModel):
@@ -195,8 +208,10 @@ class _ActiveRun:
     events: queue.Queue[dict[str, Any] | None] = field(default_factory=queue.Queue)
     history: list[dict[str, Any]] = field(default_factory=list)
     approval_event: threading.Event = field(default_factory=threading.Event)
+    approval_lock: threading.Lock = field(default_factory=threading.Lock)
     approval_decision: bool = False
     pending_approval: bool = False
+    finished: bool = False
     resume_event: threading.Event = field(default_factory=threading.Event)
     paused: bool = False
     cancelled: bool = False
@@ -306,9 +321,12 @@ def create_app(
 
     @app.middleware("http")
     async def protect_fleet_api(request, call_next):
-        # Fleet management should remain same-origin with the harness UI so a
-        # hostile page cannot register/remove nodes or trigger remote actions.
-        if request.url.path.startswith("/api/nodes"):
+        # Fleet registration, run approvals, and remote computer/files actions
+        # remain same-origin so a hostile page cannot trigger a hub operation.
+        protected_paths = (
+            "/api/nodes", "/api/runs/", "/api/browser/", "/api/desktop/", "/api/files/",
+        )
+        if request.url.path.startswith(protected_paths):
             origin = request.headers.get("origin")
             same_origin = origin == f"{request.url.scheme}://{request.url.netloc}"
             if origin and not same_origin and origin not in ui_origins:
@@ -1063,38 +1081,66 @@ def create_app(
         run_state = _ActiveRun(node_id=payload.node_id)
         with runs_lock:
             active_runs[record.id] = run_state
+        approval_grants = threading.local()
+
+        def take_approval_header(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
+            if selected_node and fleet_nodes.get(str(selected_node.get("node_id"))) is not selected_node:
+                return None
+            grant = getattr(approval_grants, "pending", None)
+            if not isinstance(grant, tuple) or len(grant) != 3:
+                return None
+            granted_tool, granted_args, header = grant
+            if granted_tool != tool_name or canonical_json(dict(arguments)) != granted_args:
+                return None
+            del approval_grants.pending
+            return header
 
         def prompt_fn(tool_name: str, arguments: Mapping[str, Any]) -> bool:
-            with run_state.lock:
-                run_state.approval_decision = False
-                run_state.approval_event.clear()
-                run_state.pending_approval = True
-            run_state.push(
-                {
-                    "type": "approval_required",
-                    "run_id": record.id,
-                    "tool": tool_name,
-                    "arguments": dict(arguments),
-                    "node_id": payload.node_id,
-                    "node_name": selected_node.get("node_id") if selected_node else "This computer",
-                }
-            )
-            signaled = run_state.approval_event.wait(timeout=300.0)
-            with run_state.lock:
-                run_state.pending_approval = False
-                approved = run_state.approval_decision if signaled else False
-            run_state.push(
-                {
-                    "type": "approval_decision",
-                    "run_id": record.id,
-                    "tool": tool_name,
-                    "arguments": dict(arguments),
-                    "approved": approved,
-                    "node_id": payload.node_id,
-                    "node_name": selected_node.get("node_id") if selected_node else "This computer",
-                }
-            )
-            return approved
+            with run_state.approval_lock:
+                if selected_node and len(str(selected_node.get("approval_secret") or "").encode()) < 32:
+                    run_state.push({"type": "tool_denied", "run_id": record.id, "tool": tool_name, "node_id": payload.node_id, "node_name": selected_node.get("node_id"), "reason": "fleet_approval_secret_not_configured"})
+                    return False
+                with run_state.lock:
+                    run_state.approval_decision = False
+                    run_state.approval_event.clear()
+                    run_state.pending_approval = True
+                run_state.push(
+                    {
+                        "type": "approval_required",
+                        "run_id": record.id,
+                        "tool": tool_name,
+                        "arguments": dict(arguments),
+                        "node_id": payload.node_id,
+                        "node_name": selected_node.get("node_id") if selected_node else "This computer",
+                    }
+                )
+                signaled = run_state.approval_event.wait(timeout=300.0)
+                with run_state.lock:
+                    run_state.pending_approval = False
+                    approved = run_state.approval_decision if signaled else False
+                run_state.push(
+                    {
+                        "type": "approval_decision",
+                        "run_id": record.id,
+                        "tool": tool_name,
+                        "arguments": dict(arguments),
+                        "approved": approved,
+                        "node_id": payload.node_id,
+                        "node_name": selected_node.get("node_id") if selected_node else "This computer",
+                    }
+                )
+                if approved and selected_node:
+                    if fleet_nodes.get(str(selected_node.get("node_id"))) is not selected_node:
+                        return False
+                    header = issue_approval_header(
+                        str(selected_node["approval_secret"]),
+                        node_id=str(selected_node["node_id"]),
+                        run_id=record.id,
+                        tool=tool_name,
+                        arguments=arguments,
+                    )
+                    approval_grants.pending = (tool_name, canonical_json(dict(arguments)), header)
+                return approved
 
         def push_run_event(event: dict[str, Any]) -> None:
             attributed = dict(event)
@@ -1108,6 +1154,10 @@ def create_app(
             harness: AgentHarness | None = None
             try:
                 harness = factory(config, prompt_fn, push_run_event)
+                if selected_node and hasattr(harness, "set_approval_header_provider"):
+                    harness.set_approval_header_provider(take_approval_header)
+                if selected_node and hasattr(harness, "set_approval_run_id_provider"):
+                    harness.set_approval_run_id_provider(lambda: record.id)
                 harness.set_pause_hook(run_state.wait_if_paused)
                 if hasattr(harness, "set_cancel_checker"):
                     harness.set_cancel_checker(run_state.is_cancelled)
@@ -1209,6 +1259,12 @@ def create_app(
             finally:
                 if harness is not None:
                     harness.close()
+                with run_state.lock:
+                    run_state.finished = True
+                    if run_state.pending_approval:
+                        run_state.approval_decision = False
+                        run_state.approval_event.set()
+                        run_state.pending_approval = False
                 run_state.push(None)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1292,7 +1348,25 @@ def create_app(
         full_page: bool = False,
         fallback_url: str | None = None,
         node_id: str | None = None,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
+        if node_id:
+            url = fallback_url or ""
+            if action is not None:
+                result = _run_fleet_tool(
+                    action[0], action[1], node_id=node_id, capability="browser", run_id=run_id
+                )
+                if isinstance(result.get("url"), str):
+                    url = result["url"]
+            shot = _run_fleet_tool(
+                "browser_screenshot", {"full_page": full_page},
+                node_id=node_id, capability="browser", run_id=run_id,
+            )
+            return {
+                "url": str(shot.get("url") or url),
+                "image_data": shot.get("data"),
+                "image_media_type": shot.get("media_type") or "image/png",
+            }
         settings = active_store.get_settings()
         sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
         if node_id:
@@ -1373,6 +1447,9 @@ def create_app(
             if run_state is None:
                 record_tool("failure")
                 raise HTTPException(status_code=404, detail="run_not_active")
+            with run_state.lock:
+                if run_state.finished:
+                    raise HTTPException(status_code=409, detail="run_not_active")
 
         node_name = node_id or "This computer"
 
@@ -1387,6 +1464,7 @@ def create_app(
 
         settings = active_store.get_settings()
         sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
+        approval_header: str | None = None
         if node_id:
             node = fleet_nodes.get(node_id)
             if node is None:
@@ -1398,9 +1476,52 @@ def create_app(
             sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
             node_name = str(node.get("node_id") or node_id)
 
+            if tool_name in FLEET_MUTATING_TOOLS:
+                if run_state is None:
+                    reject(409, "remote_mutation_requires_active_run")
+                approval_secret = str(node.get("approval_secret") or "")
+                if len(approval_secret.encode()) < 32:
+                    reject(409, "fleet_approval_secret_not_configured")
+                with run_state.approval_lock:
+                    with run_state.lock:
+                        finished = run_state.finished
+                        if not finished:
+                            run_state.approval_decision = False
+                            run_state.approval_event.clear()
+                            run_state.pending_approval = True
+                    if finished:
+                        reject(409, "run_not_active")
+                    run_state.push({
+                        "type": "approval_required", "run_id": run_id,
+                        "tool": tool_name, "arguments": dict(arguments),
+                        "node_id": node_id, "node_name": node_name,
+                    })
+                    signaled = run_state.approval_event.wait(timeout=300.0)
+                    with run_state.lock:
+                        run_state.pending_approval = False
+                        approved = run_state.approval_decision if signaled else False
+                    run_state.push({
+                        "type": "approval_decision", "run_id": run_id,
+                        "tool": tool_name, "arguments": dict(arguments),
+                        "approved": approved, "node_id": node_id, "node_name": node_name,
+                    })
+                    if not approved:
+                        reject(403, "remote_action_not_approved")
+                    if fleet_nodes.get(node_id) is not node:
+                        reject(409, "fleet_node_disconnected")
+                    approval_header = issue_approval_header(
+                        approval_secret, node_id=node_id, run_id=str(run_id),
+                        tool=tool_name, arguments=arguments,
+                    )
+
         client = make_sandbox(sandbox_url, sandbox_token)
         try:
-            result = client.call_tool(tool_name, arguments)
+            if approval_header:
+                result = client.call_tool(
+                    tool_name, arguments, approval_header=approval_header, run_id=run_id
+                )
+            else:
+                result = client.call_tool(tool_name, arguments)
             structured = result.get("structuredContent")
             if result.get("isError") or not isinstance(structured, Mapping) or structured.get("error"):
                 error = structured.get("error") if isinstance(structured, Mapping) else None
@@ -1563,6 +1684,7 @@ def create_app(
             ("browser_navigate", {"url": url}),
             fallback_url=url,
             node_id=payload.node_id,
+            run_id=payload.run_id,
         )
 
     @app.post("/api/browser/screenshot")
@@ -1570,7 +1692,7 @@ def create_app(
         payload: BrowserScreenshotRequest | None = None,
     ) -> dict[str, Any]:
         full_page = payload.full_page if payload is not None else False
-        return await asyncio.to_thread(_run_browser_action, None, full_page=full_page, node_id=payload.node_id if payload else None)
+        return await asyncio.to_thread(_run_browser_action, None, full_page=full_page, node_id=payload.node_id if payload else None, run_id=payload.run_id if payload else None)
 
     @app.post("/api/browser/scroll")
     async def browser_scroll(payload: BrowserScrollRequest) -> dict[str, Any]:
@@ -1578,6 +1700,7 @@ def create_app(
             _run_browser_action,
             ("browser_scroll", {"delta_x": payload.delta_x, "delta_y": payload.delta_y}),
             node_id=payload.node_id,
+            run_id=payload.run_id,
         )
 
     @app.post("/api/browser/click")
@@ -1586,6 +1709,7 @@ def create_app(
             _run_browser_action,
             ("browser_click_at", {"x": payload.x, "y": payload.y}),
             node_id=payload.node_id,
+            run_id=payload.run_id,
         )
 
     @app.post("/api/browser/type")
@@ -1596,15 +1720,15 @@ def create_app(
             action = ("browser_type_text", {"text": payload.text, "submit": payload.submit})
         else:
             raise HTTPException(status_code=422, detail="text_or_key_required")
-        return await asyncio.to_thread(_run_browser_action, action, node_id=payload.node_id)
+        return await asyncio.to_thread(_run_browser_action, action, node_id=payload.node_id, run_id=payload.run_id)
 
     @app.post("/api/browser/back")
     async def browser_back(payload: BrowserScreenshotRequest | None = None) -> dict[str, Any]:
-        return await asyncio.to_thread(_run_browser_action, ("browser_back", {}), node_id=payload.node_id if payload else None)
+        return await asyncio.to_thread(_run_browser_action, ("browser_back", {}), node_id=payload.node_id if payload else None, run_id=payload.run_id if payload else None)
 
     @app.post("/api/browser/forward")
     async def browser_forward(payload: BrowserScreenshotRequest | None = None) -> dict[str, Any]:
-        return await asyncio.to_thread(_run_browser_action, ("browser_forward", {}), node_id=payload.node_id if payload else None)
+        return await asyncio.to_thread(_run_browser_action, ("browser_forward", {}), node_id=payload.node_id if payload else None, run_id=payload.run_id if payload else None)
 
     @app.websocket("/api/browser/stream")
     async def browser_stream(websocket: WebSocket) -> None:
@@ -1707,7 +1831,9 @@ def create_app(
         return {key: value for key, value in info.items() if key in public_fields}
 
     def _public_fleet_node(node: Mapping[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in node.items() if key not in {"mcp_token", "token"}}
+        public = {key: value for key, value in node.items() if key not in {"mcp_token", "token", "approval_secret"}}
+        public["approval_configured"] = bool(node.get("approval_secret"))
+        return public
 
     fleet_nodes: dict[str, dict[str, Any]] = _load_fleet_nodes()
 
@@ -1778,6 +1904,7 @@ def create_app(
         node_id = str(payload.get("node_id") or "").strip()
         mcp_url = str(payload.get("mcp_url") or "").strip()
         mcp_token = str(payload.get("mcp_token") or "").strip()
+        approval_secret = str(payload.get("approval_secret") or "").strip()
         parsed = urlparse(mcp_url)
         if not node_id or not mcp_url or not parsed.hostname or parsed.scheme not in {"http", "https"}:
             raise HTTPException(status_code=400, detail="A node name and valid http(s) MCP URL are required")
@@ -1785,10 +1912,13 @@ def create_app(
             raise HTTPException(status_code=400, detail="Credentials and query strings must not be embedded in the MCP URL")
         if not mcp_token:
             raise HTTPException(status_code=400, detail="A node bearer token is required")
+        if approval_secret and len(approval_secret.encode()) < 32:
+            raise HTTPException(status_code=400, detail="Fleet approval secret must be at least 32 bytes")
         node = {
             "node_id": node_id,
             "mcp_url": mcp_url,
             "mcp_token": mcp_token,
+            "approval_secret": approval_secret,
             "tags": payload.get("tags") or [],
             "policy": "ask-first",
             "online": False,

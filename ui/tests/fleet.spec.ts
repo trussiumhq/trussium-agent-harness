@@ -5,19 +5,32 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.goto("/settings/fleet");
 
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByText(/Set SANDBOX_NODE_ID, MCP_SANDBOX_TOKEN, and SANDBOX_FLEET_APPROVAL_SECRET/)).toBeVisible();
+  await expect(page.getByText(/Mutating actions require Harness approval/)).toBeVisible();
+  await expect(page.getByText("Ask before actions", { exact: true })).toHaveCount(0);
 
   await page.getByLabel("Node ID").fill("e2e-fleet-node");
   await page.getByLabel("MCP endpoint").fill("http://127.0.0.1:59999/v1/mcp");
   await page.getByLabel("Node bearer token").fill("e2e-secret-do-not-return");
+  await page.getByLabel("Fleet approval secret").fill("e2e-approval-secret-with-at-least-32-bytes");
   await page.getByRole("button", { name: "Connect computer" }).click();
   await expect(page.getByText("Computer saved. Test the connection before selecting it for a run.")).toBeVisible();
   await expect(page.getByText("e2e-fleet-node", { exact: true })).toBeVisible();
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  const nodeCard = page.locator(".fleet-node-card");
+  await expect(nodeCard).toBeVisible();
+  for (const action of await page.locator(".fleet-node-actions > button").all()) {
+    const bounds = await action.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  }
 
   const nodeList = await page.request.get("/api/nodes");
   const nodeBody = await nodeList.text();
   expect(nodeBody).toContain("e2e-fleet-node");
   expect(nodeBody).not.toContain("e2e-secret-do-not-return");
+  expect(nodeBody).not.toContain("e2e-approval-secret-with-at-least-32-bytes");
   await page.getByRole("button", { name: "Close settings" }).click();
   const target = page.getByRole("combobox", { name: "Run on computer" });
   await expect(target).toBeVisible();
