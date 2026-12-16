@@ -20,16 +20,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out harness
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Check out MCP Sandbox
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: trussiumhq/trussium-mcp-sandbox
           ref: main
           path: trussium-mcp-sandbox
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
