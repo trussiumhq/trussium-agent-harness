@@ -400,6 +400,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [computerPanel, setComputerPanel] = useState<"browser" | "desktop" | "files">("browser");
   const [computerCapabilities, setComputerCapabilities] = useState<string[]>([]);
+  const [computerDiscoveryMessage, setComputerDiscoveryMessage] = useState<string | null>(null);
   const [desktopPreviewSrc, setDesktopPreviewSrc] = useState<string | null>(null);
   const [desktopLoading, setDesktopLoading] = useState(false);
   const [desktopError, setDesktopError] = useState<string | null>(null);
@@ -494,9 +495,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     let current = true;
     const nodeQuery = selectedFleetNodeId ? `?node_id=${encodeURIComponent(selectedFleetNodeId)}` : "";
     void fetch(`${API_BASE}/api/computer/capabilities${nodeQuery}`)
-      .then(async (response) => response.ok ? response.json() as Promise<{ capabilities?: string[] }> : { capabilities: [] })
-      .then((data) => { if (current) setComputerCapabilities(data.capabilities ?? []); })
-      .catch(() => { if (current) setComputerCapabilities([]); });
+      .then(async (response) => response.json() as Promise<{ capabilities?: string[]; message?: string }>)
+      .then((data) => { if (current) { setComputerCapabilities(data.capabilities ?? []); setComputerDiscoveryMessage(data.message ?? null); } })
+      .catch(() => { if (current) { setComputerCapabilities([]); setComputerDiscoveryMessage("Could not contact the configured MCP Sandbox."); } });
     return () => { current = false; };
   }, [selectedFleetNodeId, fleetNodes]);
   useEffect(() => {
@@ -3859,7 +3860,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </div>
         {computerPanel === "browser" && <>
         <p className="browser-panel-intro">{selectedFleetNodeId ? `Browser actions are sent only to ${selectedFleetNodeId}.` : "See the page an agent is using, inspect its result, or take control when a run pauses."}</p>
-        {!browserAvailableOnTarget && <div role="status" style={{ marginBottom: 8, padding: 8, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Browser tools are unavailable on this computer. Choose another target or enable the browser capability on its sandbox.</div>}
+        {!browserAvailableOnTarget && <div role="status" style={{ marginBottom: 8, padding: 8, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>{computerDiscoveryMessage ?? "Browser tools are not advertised by this computer’s Sandbox. Choose another target or enable the browser capability."}</div>}
         <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
           <button type="button" title="Back" aria-label="Browser back" onClick={() => void callBrowserApi("/api/browser/back", {})} disabled={browserLoading || !browserAvailableOnTarget} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>←</button>
           <button type="button" title="Forward" aria-label="Browser forward" onClick={() => void callBrowserApi("/api/browser/forward", {})} disabled={browserLoading || !browserAvailableOnTarget} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>→</button>
@@ -3953,7 +3954,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </>}
         {computerPanel === "desktop" && <section aria-label="Desktop controls" style={{ display: "grid", gap: 9 }}>
           <div style={{ fontSize: 11, color: "#94a3b8" }}>{selectedFleetNodeId ? `Desktop actions are sent only to ${selectedFleetNodeId}.` : "Desktop actions are sent to This computer’s configured Sandbox."}</div>
-          {!desktopAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Desktop is unavailable on this computer. Enable and advertise the Sandbox desktop capability to use it.</div>}
+          {!desktopAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>{computerDiscoveryMessage ?? "Desktop is unavailable on this computer. Enable and advertise the Sandbox desktop capability to use it."}</div>}
           {desktopError && <div role="alert" style={{ color: "#fca5a5", fontSize: 11 }}>{desktopError}</div>}
           {desktopPreviewSrc ? <img src={desktopPreviewSrc} alt={`Desktop screenshot from ${selectedFleetNodeId || "This computer"}`} onClick={handleDesktopViewportClick} onWheel={(event) => { if (desktopAvailableOnTarget) void callComputerApi("/api/desktop/scroll", { delta_y: Math.round(event.deltaY) }, (data) => { if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`); }); }} style={{ width: "100%", display: "block", borderRadius: 8, border: "1px solid #334155", cursor: desktopAvailableOnTarget ? "crosshair" : "default" }} /> : <div className="browser-panel-empty"><strong>No desktop capture yet</strong><p>Capture the selected computer’s screen to inspect its current state.</p></div>}
           <button type="button" disabled={!desktopAvailableOnTarget || desktopLoading} onClick={() => void refreshDesktop()} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #3b82f6", background: "rgba(37,99,235,.16)", color: "#bfdbfe", cursor: desktopAvailableOnTarget && !desktopLoading ? "pointer" : "not-allowed" }}>{desktopLoading ? "Working…" : "Capture desktop"}</button>
@@ -3961,7 +3962,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </section>}
         {computerPanel === "files" && <section aria-label="Sandbox workspace files" style={{ display: "grid", gap: 9 }}>
           <div style={{ fontSize: 11, color: "#94a3b8" }}>{selectedFleetNodeId ? `Read-only search and file reads on ${selectedFleetNodeId}’s configured workspace.` : "Read-only search and file reads in This computer’s configured Sandbox workspace."} No paths outside that workspace are exposed.</div>
-          {!filesAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Files are unavailable on this computer. Enable the Sandbox files capability to use it.</div>}
+          {!filesAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>{computerDiscoveryMessage ?? "Files are unavailable on this computer. Enable the Sandbox files capability to use it."}</div>}
           {filesError && <div role="alert" style={{ color: "#fca5a5", fontSize: 11 }}>{filesError}</div>}
           <label style={{ display: "grid", gap: 4, fontSize: 11, color: "#cbd5e1" }}>Search text<input aria-label="Search workspace files" disabled={!filesAvailableOnTarget || filesLoading} value={filesQuery} onChange={(event) => setFilesQuery(event.target.value)} placeholder="Text to find" style={{ ...inputStyle, fontSize: 12 }} /></label>
           <div style={{ display: "flex", gap: 6 }}><input aria-label="Search workspace path" disabled={!filesAvailableOnTarget || filesLoading} value={filesSearchPath} onChange={(event) => setFilesSearchPath(event.target.value)} placeholder="Workspace path (.)" style={{ ...inputStyle, flex: 1, fontSize: 12 }} /><button type="button" disabled={!filesAvailableOnTarget || filesLoading || !filesQuery.trim()} onClick={() => void searchRemoteFiles()} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #3b82f6", background: "rgba(37,99,235,.16)", color: "#bfdbfe", cursor: "pointer" }}>{filesLoading ? "Searching…" : "Search"}</button></div>

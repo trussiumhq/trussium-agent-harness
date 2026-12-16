@@ -1500,9 +1500,9 @@ def create_app(
         if node_id:
             node = fleet_nodes.get(node_id)
             if node is None:
-                raise HTTPException(status_code=404, detail="fleet_node_not_found")
+                return {"node_id": node_id, "capabilities": [], "available": False, "message": "Computer is not registered."}
             if not node.get("online"):
-                raise HTTPException(status_code=409, detail="fleet_node_offline")
+                return {"node_id": node_id, "capabilities": [], "available": False, "message": "Computer is offline."}
             sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
         client = make_sandbox(sandbox_url, sandbox_token)
         try:
@@ -1511,10 +1511,17 @@ def create_app(
                 for tool in await asyncio.to_thread(client.list_tools)
                 if isinstance(tool, Mapping) and tool.get("name")
             }
-        except httpx.RequestError as exc:
-            raise HTTPException(status_code=503, detail="MCP Sandbox is unavailable") from exc
-        except (RuntimeError, OSError, ValueError, TypeError) as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except (httpx.RequestError, httpx.HTTPStatusError, RuntimeError, OSError, ValueError, TypeError):
+            # Capability discovery is an optional UI hint. Keep the response
+            # successful when the local Sandbox is not installed/running so
+            # the Harness can render a clear unavailable state without a
+            # browser-level failed-resource error.
+            return {
+                "node_id": node_id,
+                "capabilities": [],
+                "available": False,
+                "message": "MCP Sandbox is unavailable or could not be authenticated.",
+            }
         finally:
             client.close()
         capabilities = []

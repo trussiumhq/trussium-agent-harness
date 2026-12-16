@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi.testclient import TestClient
 
 from trussium_agent_harness.server import create_app
@@ -112,6 +113,30 @@ def test_capability_discovery_only_returns_tools_actually_advertised(tmp_path: P
     assert response.status_code == 200
     assert response.json() == {"node_id": "node-a", "capabilities": ["desktop", "files"]}
     assert "node-a-secret" not in response.text
+
+
+def test_capability_discovery_reports_missing_local_sandbox_without_http_error(tmp_path: Path) -> None:
+    class UnavailableSandbox:
+        def __init__(self, _url: str, _token: str) -> None:
+            pass
+
+        def list_tools(self) -> list[dict[str, str]]:
+            raise httpx.ConnectError("connection refused")
+
+        def close(self) -> None:
+            pass
+
+    app = create_app(
+        store=HarnessStore(db_path=tmp_path / "harness.db"),
+        sandbox_factory=UnavailableSandbox,
+    )
+
+    response = TestClient(app).get("/api/computer/capabilities")
+
+    assert response.status_code == 200
+    assert response.json()["capabilities"] == []
+    assert response.json()["available"] is False
+    assert "Sandbox" in response.json()["message"]
 
 
 def test_files_panel_rejects_offline_target_without_fallback(tmp_path: Path, monkeypatch: Any) -> None:
