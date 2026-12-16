@@ -1361,7 +1361,20 @@ def create_app(
 
     @app.websocket("/api/browser/stream")
     async def browser_stream(websocket: WebSocket) -> None:
-        await websocket.accept()
+        origin = websocket.headers.get("origin")
+        if origin:
+            request_scheme = {
+                "ws": "http",
+                "wss": "https",
+            }.get(websocket.url.scheme, websocket.url.scheme)
+            same_origin = f"{request_scheme}://{websocket.url.netloc}"
+            if origin != same_origin and origin not in ui_origins:
+                await websocket.close(code=1008)
+                return
+        elif websocket.headers.get("sec-fetch-site") == "cross-site":
+            await websocket.close(code=1008)
+            return
+
         settings = active_store.get_settings()
         node_id = websocket.query_params.get("node_id")
         sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
@@ -1371,6 +1384,7 @@ def create_app(
                 await websocket.close(code=1008)
                 return
             sandbox_url, sandbox_token = str(node["mcp_url"]), str(node["mcp_token"])
+        await websocket.accept()
         parsed = urlparse(sandbox_url)
         ws_scheme = "wss" if parsed.scheme == "https" else "ws"
         ws_url = urlunparse((ws_scheme, parsed.netloc, "/v1/browser/stream", "", "", ""))
@@ -1392,7 +1406,9 @@ def create_app(
             # Fallback to periodic screenshots if the sandbox lacks /v1/browser/stream
             try:
                 while True:
-                    frame = await asyncio.to_thread(_run_browser_action, None)
+                    frame = await asyncio.to_thread(
+                        _run_browser_action, None, node_id=node_id
+                    )
                     await websocket.send_json(
                         {
                             "media_type": frame["image_media_type"],

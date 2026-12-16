@@ -1,7 +1,10 @@
+import json
 from pathlib import Path
 from threading import Event
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+import pytest
 
 from trussium_agent_harness.server import create_app
 from trussium_agent_harness.config import DEFAULT_CLOUD_TRUSSIUM_URL
@@ -285,9 +288,89 @@ def test_browser_stream_forwards_token_in_header_without_url_query(
     monkeypatch.setattr(server.websockets, "connect", fake_connect)
     client = TestClient(create_app(store=store))
 
-    with client.websocket_connect("/api/browser/stream") as ws:
+    with client.websocket_connect(
+        "/api/browser/stream", headers={"origin": "http://testserver"}
+    ) as ws:
         assert ws.receive_text() == '{"media_type":"image/png","data":"aGVsbG8="}'
 
     assert captured["url"] == "wss://sandbox.internal/v1/browser/stream"
     assert "node-secret" not in str(captured["url"])
     assert captured["additional_headers"] == {"Authorization": "Bearer node-secret"}
+
+
+def test_browser_stream_rejects_untrusted_origin(tmp_path: Path) -> None:
+    client = TestClient(create_app(store=HarnessStore(db_path=tmp_path / "harness.db")))
+
+    with pytest.raises(WebSocketDisconnect) as disconnected:
+        with client.websocket_connect(
+            "/api/browser/stream", headers={"origin": "https://attacker.example"}
+        ):
+            pass
+
+    assert disconnected.value.code == 1008
+
+
+def test_browser_stream_screenshot_fallback_stays_on_selected_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trussium_agent_harness import server
+
+    fleet_path = tmp_path / "fleet_nodes.json"
+    fleet_path.write_text(
+        json.dumps(
+            {
+                "node-b": {
+                    "node_id": "node-b",
+                    "mcp_url": "http://node-b.internal:8080/v1/mcp",
+                    "mcp_token": "node-b-secret",
+                    "online": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(fleet_path))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+
+    requests: list[tuple[str, str, str]] = []
+
+    class FakeSandbox:
+        def __init__(self, url: str, token: str) -> None:
+            requests.append((url, token, ""))
+
+        def call_tool(self, name: str, _arguments: dict[str, object]) -> dict[str, object]:
+            requests[-1] = (requests[-1][0], requests[-1][1], name)
+            return {
+                "isError": False,
+                "structuredContent": {
+                    "url": "https://node-b.example/current",
+                    "data": "aGVsbG8=",
+                    "media_type": "image/png",
+                },
+            }
+
+        def close(self) -> None:
+            return
+
+    class FailedUpstream:
+        async def __aenter__(self):
+            raise OSError("live stream unavailable")
+
+        async def __aexit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(server.websockets, "connect", lambda *_args, **_kwargs: FailedUpstream())
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    client = TestClient(create_app(store=store, sandbox_factory=FakeSandbox))
+
+    with client.websocket_connect("/api/browser/stream?node_id=node-b") as ws:
+        frame = ws.receive_json()
+        assert frame == {
+            "media_type": "image/png",
+            "data": "aGVsbG8=",
+            "url": "https://node-b.example/current",
+        }
+
+    assert requests == [
+        ("http://node-b.internal:8080/v1/mcp", "node-b-secret", "browser_screenshot")
+    ]
