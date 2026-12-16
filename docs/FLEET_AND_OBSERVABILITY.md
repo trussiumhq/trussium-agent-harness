@@ -30,6 +30,13 @@ provide those capabilities. Fleet nodes default to a restricted set; desktop
 tools require explicit configuration and `SANDBOX_DESKTOP_ENABLED=true` before
 the UI reports Desktop as available.
 
+Fleet Settings shows the Sandbox-reported **Allowed tools** for each connected
+node. The list comes from that node's authenticated health response and reflects
+its `SANDBOX_ALLOWED_TOOLS` configuration; `all` is shown explicitly as broad
+access. If an older Sandbox does not report the field, the UI says so. The live
+permission list is unavailable while the node is offline, and offline nodes
+cannot be selected for runs.
+
 In **Settings → Fleet → Add a computer**, enter the exact `SANDBOX_NODE_ID`,
 the node's private MCP URL (for example `http://100.x.y.z:8080/v1/mcp`), and its
 token. Click **Test connection**. The token is saved on the hub in

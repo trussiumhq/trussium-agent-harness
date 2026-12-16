@@ -32,3 +32,53 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByText("e2e-fleet-node", { exact: true })).toHaveCount(0);
 });
+
+test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let permissions: string[] | undefined = ["read_file", "search_files", "browser_navigate"];
+  let online = true;
+  await page.route("**/api/nodes/health", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        nodes: [{
+          node_id: "permissions-node",
+          mcp_url: "http://100.64.0.2:8080/v1/mcp",
+          online,
+          last_seen: "2026-12-16T19:00:00Z",
+          capabilities: ["browser", "files"],
+          info: online ? {
+            os: "linux",
+            arch: "x86_64",
+            cpu_count: 8,
+            capabilities: ["browser", "files"],
+            ...(permissions === undefined ? {} : { allowed_tools: permissions }),
+          } : null,
+        }],
+      }),
+    });
+  });
+
+  await page.goto("/settings/fleet");
+  const permissionSummary = page.getByRole("group", { name: "Sandbox permissions for permissions-node" });
+  await expect(permissionSummary.getByText("read_file", { exact: true })).toBeVisible();
+  await expect(permissionSummary.getByText("browser_navigate", { exact: true })).toBeVisible();
+
+  permissions = ["all"];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(permissionSummary.getByText("All tools allowed by Sandbox")).toBeVisible();
+
+  permissions = [];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(permissionSummary.getByText("No tools allowed")).toBeVisible();
+
+  permissions = undefined;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(permissionSummary.getByText("Not reported by Sandbox")).toBeVisible();
+
+  online = false;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(permissionSummary.getByText("Unavailable while offline")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
