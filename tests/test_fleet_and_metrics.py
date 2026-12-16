@@ -82,10 +82,14 @@ def test_fleet_registration_requires_and_redacts_node_credentials(tmp_path: Path
     body = {"node_id": "desk-1", "mcp_url": "http://127.0.0.1:8080/v1/mcp"}
 
     assert client.post("/api/nodes", json=body).status_code == 400
-    response = client.post("/api/nodes", json={**body, "mcp_token": "secret"})
+    approval_secret = "a" * 40
+    response = client.post("/api/nodes", json={**body, "mcp_token": "secret", "approval_secret": approval_secret})
     assert response.status_code == 200
     assert "mcp_token" not in response.json()["node"]
+    assert "approval_secret" not in response.json()["node"]
+    assert response.json()["node"]["approval_configured"] is True
     assert "mcp_token" not in client.get("/api/nodes").text
+    assert approval_secret not in client.get("/api/nodes").text
     assert (tmp_path / "fleet_nodes.json").stat().st_mode & 0o777 == 0o600
 
 
@@ -95,3 +99,9 @@ def test_fleet_api_rejects_cross_origin_requests(tmp_path: Path, monkeypatch) ->
     client = TestClient(create_app())
     response = client.get("/api/nodes", headers={"Origin": "https://attacker.example"})
     assert response.status_code == 403
+    protected = client.post(
+        "/api/runs/not-a-run/approve",
+        json={"approved": True},
+        headers={"Origin": "https://attacker.example"},
+    )
+    assert protected.status_code == 403

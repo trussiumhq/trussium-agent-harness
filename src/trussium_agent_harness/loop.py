@@ -23,8 +23,15 @@ SIDE_EFFECT_TOOLS = frozenset(
         "write_file",
         "edit_file",
         "run_command",
+        "browser_navigate",
         "browser_click",
+        "browser_click_at",
         "browser_type",
+        "browser_type_text",
+        "browser_press_key",
+        "browser_scroll",
+        "browser_back",
+        "browser_forward",
         "desktop_click",
         "desktop_type",
         "desktop_hotkey",
@@ -323,14 +330,29 @@ class MCPSandboxClient:
             for t in tools
         ]
 
-    def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        return self._rpc("tools/call", {"name": name, "arguments": dict(arguments)})
+    def call_tool(
+        self,
+        name: str,
+        arguments: Mapping[str, Any],
+        *,
+        approval_header: str | None = None,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"X-Trussium-Approval": approval_header} if approval_header else None
+        if headers is not None and run_id:
+            headers["X-Trussium-Run-ID"] = run_id
+        return self._rpc("tools/call", {"name": name, "arguments": dict(arguments)}, headers=headers)
 
-    def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _rpc(
+        self, method: str, params: dict[str, Any], *, headers: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
         self._seq += 1
+        request_headers = dict(self._headers)
+        if headers:
+            request_headers.update(headers)
         response = self._client.post(
             self._endpoint,
-            headers=self._headers,
+            headers=request_headers,
             json={"jsonrpc": "2.0", "id": self._seq, "method": method, "params": params},
         )
         response.raise_for_status()
@@ -381,6 +403,8 @@ class AgentHarness:
         allow_subagents: bool = True,
         allowed_tools: frozenset[str] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        approval_header_provider: Callable[[str, Mapping[str, Any]], str | None] | None = None,
+        approval_run_id_provider: Callable[[], str | None] | None = None,
     ) -> None:
         self._config = config
         if trussium_client is not None:
@@ -416,6 +440,8 @@ class AgentHarness:
         self._allow_subagents = allow_subagents
         self._allowed_tools = allowed_tools
         self._is_cancelled = is_cancelled
+        self._approval_header_provider = approval_header_provider
+        self._approval_run_id_provider = approval_run_id_provider
         self._subagent_cancel_checker: Callable[[str], bool] | None = None
 
     def set_subagent_cancel_checker(self, checker: Callable[[str], bool] | None) -> None:
@@ -423,6 +449,15 @@ class AgentHarness:
 
     def set_cancel_checker(self, checker: Callable[[], bool] | None) -> None:
         self._is_cancelled = checker
+
+    def set_approval_header_provider(
+        self, provider: Callable[[str, Mapping[str, Any]], str | None] | None
+    ) -> None:
+        """Set a one-shot remote approval permit provider for the Sandbox client."""
+        self._approval_header_provider = provider
+
+    def set_approval_run_id_provider(self, provider: Callable[[], str | None] | None) -> None:
+        self._approval_run_id_provider = provider
 
     def set_pause_hook(self, wait_if_paused: Callable[[], None] | None) -> None:
         self._wait_if_paused = wait_if_paused
@@ -613,6 +648,8 @@ class AgentHarness:
             trussium_client=self._trussium,
             sandbox_client=self._sandbox,
             approval_prompt=self._approval_prompt,
+            approval_header_provider=self._approval_header_provider,
+            approval_run_id_provider=self._approval_run_id_provider,
             on_event=self._on_event,
             wait_if_paused=self._wait_if_paused,
             subagent_id=sub_id,
@@ -879,7 +916,24 @@ class AgentHarness:
                     )
                     continue
 
-                tool_result = self._sandbox.call_tool(tool_name, arguments)
+                approval_header = (
+                    self._approval_header_provider(tool_name, arguments)
+                    if self._approval_header_provider is not None
+                    else None
+                )
+                if approval_header:
+                    tool_result = self._sandbox.call_tool(
+                        tool_name,
+                        arguments,
+                        approval_header=approval_header,
+                        run_id=(
+                            self._approval_run_id_provider()
+                            if self._approval_run_id_provider is not None
+                            else None
+                        ),
+                    )
+                else:
+                    tool_result = self._sandbox.call_tool(tool_name, arguments)
                 structured = tool_result.get("structuredContent", {})
                 tool_content, saw_image = self._format_tool_content(structured)
                 if saw_image:
