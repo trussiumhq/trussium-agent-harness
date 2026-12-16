@@ -5,6 +5,9 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.goto("/settings/fleet");
 
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByText(/Set SANDBOX_NODE_ID and MCP_SANDBOX_TOKEN/)).toBeVisible();
+  await expect(page.getByText(/Harness approval settings apply to hub-routed actions/)).toBeVisible();
+  await expect(page.getByText("Ask before actions", { exact: true })).toHaveCount(0);
 
   await page.getByLabel("Node ID").fill("e2e-fleet-node");
   await page.getByLabel("MCP endpoint").fill("http://127.0.0.1:59999/v1/mcp");
@@ -13,6 +16,14 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await expect(page.getByText("Computer saved. Test the connection before selecting it for a run.")).toBeVisible();
   await expect(page.getByText("e2e-fleet-node", { exact: true })).toBeVisible();
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  const nodeCard = page.locator(".fleet-node-card");
+  await expect(nodeCard).toBeVisible();
+  for (const action of await page.locator(".fleet-node-actions > button").all()) {
+    const bounds = await action.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  }
 
   const nodeList = await page.request.get("/api/nodes");
   const nodeBody = await nodeList.text();

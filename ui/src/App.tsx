@@ -2227,11 +2227,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .settings-overlay { background: ${isLight ? "#f8fafc" : "#111827"}; }
           .settings-overlay.settings-inline { inset: 0; }
           .workbench-shell[data-browser-open="true"] .settings-overlay.settings-inline { right: 0; }
-          .settings-panel { display: flex; width: 100%; min-width: 0; max-width: none; border: 0; box-shadow: none; }
-          .settings-header { flex: 0 0 auto; }
+          .settings-panel { display: flex; flex-direction: column; width: 100%; min-width: 0; max-width: none; border: 0; box-shadow: none; }
+          .settings-header { flex: 0 0 auto; width: 100%; box-sizing: border-box; }
           .settings-resize { display: none; }
-          .settings-content { padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); }
-          .settings-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+          .settings-content { flex: 1 1 auto; min-width: 0; width: 100%; box-sizing: border-box; padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); }
+          .settings-footer { flex: 0 0 auto; width: 100%; box-sizing: border-box; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+          .fleet-node-card { grid-template-columns: minmax(0, 1fr) !important; }
+          .fleet-node-actions { justify-content: stretch !important; }
+          .fleet-node-actions > button { flex: 1 1 120px; }
           .workbench-header { height: auto !important; min-height: 50px; padding-block: 8px !important; }
           .workbench-header-summary { flex-wrap: wrap !important; white-space: normal !important; overflow: visible !important; overflow-wrap: anywhere; padding-right: var(--browser-toggle-space); }
           .workbench-header-summary > strong { flex-basis: 100%; line-height: 1.25; }
@@ -2242,7 +2245,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .run-model-actions { width: 100%; }
           .run-model-actions > select, .run-details-control { flex: 1 1 0; min-width: 0; }
           .run-model-actions > select { max-width: none !important; font-size: 12px !important; }
-          .settings-tabs { flex-direction: row; overflow-x: auto; padding-inline: 16px; border-right: 0; border-bottom: 1px solid #334155; }
+          .settings-tabs { flex: 0 0 auto; flex-direction: row; min-width: 0; overflow-x: auto; padding-inline: 16px; border-right: 0; border-bottom: 1px solid #334155; }
           .settings-tabs button { flex: 0 0 auto; }
           .settings-tabs button:hover { border-color: #60a5fa !important; background: #eff6ff !important; color: #1d4ed8 !important; }
         .workbench-working-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 11px; font-weight: 700; animation: working-pulse 1.8s ease-in-out infinite; }
@@ -3579,11 +3582,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             {settingsSection === "fleet" && (
               <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Connect computers on a trusted private network. The node token is stored on this hub and never shown again.</p>
+                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use a unique <code>MCP_SANDBOX_TOKEN</code> for each node and connect over a trusted private network. This hub stores the bearer token and does not show it again.</p>
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
                 <section aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
-                  <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>On the computer, start Trussium MCP Sandbox with a unique `MCP_SANDBOX_TOKEN`. Then add its private-network endpoint here.</p></div>
+                  <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Set <code>SANDBOX_NODE_ID</code> and <code>MCP_SANDBOX_TOKEN</code> on the Sandbox host, then enter the matching node ID, private-network endpoint, and token here.</p></div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => setFleetNodeIdInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://100.x.y.z:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => setFleetMcpUrlInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
@@ -3600,17 +3603,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       await refreshFleetNodes();
                       setFleetMessage("Computer saved. Test the connection before selecting it for a run.");
                     }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>Connect computer</button>
-                    <span style={{ color: "#94a3b8", fontSize: 11 }}>Remote changes always ask before acting. Removing a computer revokes this hub’s saved credential.</span>
+                    <span style={{ color: "#94a3b8", fontSize: 11 }}>Harness approval settings apply to hub-routed actions. Disconnecting removes this hub’s saved token; rotate the Sandbox token to revoke other holders.</span>
                   </div>
                   {fleetMessage && <div role="status" style={{ fontSize: 12, color: "#93c5fd" }}>{fleetMessage}</div>}
                 </section>
                 <div style={{ display: "grid", gap: 8 }}>
                   {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target.</div> : fleetNodes.map((n) => (
-                    <article key={n.node_id} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.25)" }}>
+                    <article key={n.node_id} className="fleet-node-card" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.25)" }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.online ? "Connected" : "Offline"} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : "#94a3b8" }}>{n.online ? "Connected" : "Offline"}</span></div>
                         <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
-                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(245,158,11,0.12)", color: "#fbbf24" }}>Ask before actions</span>{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
+                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
                         <div role="group" aria-label={`Sandbox permissions for ${n.node_id}`} style={{ display: "grid", gap: 5, marginTop: 9 }}>
                           <span style={{ fontSize: 10, color: "#94a3b8", fontWeight: 650 }}>Allowed tools</span>
                           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
@@ -3622,7 +3625,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                      <div className="fleet-node-actions" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                         <button type="button" onClick={async () => { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/test`, { method: "POST" }); if (!res.ok) setFleetMessage("Connection test failed. Check the node URL, token, and network."); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", fontSize: 11, cursor: "pointer" }}>Test connection</button>
                         <button type="button" onClick={async () => { await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" }); if (selectedFleetNodeId === n.node_id) setSelectedFleetNodeId(""); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#fca5a5", fontSize: 11, cursor: "pointer" }}>Disconnect</button>
                       </div>
