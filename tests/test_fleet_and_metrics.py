@@ -43,10 +43,36 @@ def test_fleet_nodes_crud_and_metrics(tmp_path: Path, monkeypatch) -> None:
     assert metrics_res.status_code == 200
     assert "trussium_harness_up 1" in metrics_res.text
     assert "trussium_harness_fleet_nodes_total 1" in metrics_res.text
+    assert 'trussium_harness_fleet_node_online{node_id="workstation-1"} 0' in metrics_res.text
+    assert 'trussium_harness_fleet_node_last_seen_timestamp_seconds{node_id="workstation-1"} 0.000' in metrics_res.text
+    assert 'trussium_harness_fleet_node_probe_duration_seconds_count{node_id="workstation-1"} 1' in metrics_res.text
+    assert "node-secret" not in metrics_res.text
+    assert "10.0.0.5" not in metrics_res.text
 
     del_res = client.delete("/api/nodes/workstation-1")
     assert del_res.status_code == 200
     assert client.get("/api/nodes").json() == {"nodes": []}
+    assert 'node_id="workstation-1"' not in client.get("/metrics").text
+
+
+def test_metrics_escape_node_id_labels(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet_nodes.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+    client = TestClient(create_app())
+    node_id = 'node"line\nbreak'
+    response = client.post(
+        "/api/nodes",
+        json={
+            "node_id": node_id,
+            "mcp_url": "http://127.0.0.1:8080/v1/mcp",
+            "mcp_token": "secret",
+        },
+    )
+    assert response.status_code == 200
+    metrics = client.get("/metrics").text
+    assert 'node_id="node\\"line\\nbreak"' in metrics
+    assert "node_id=\"node\"line" not in metrics
+    assert "secret" not in metrics
 
 
 def test_fleet_registration_requires_and_redacts_node_credentials(tmp_path: Path, monkeypatch) -> None:

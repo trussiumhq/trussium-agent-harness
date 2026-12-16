@@ -84,9 +84,29 @@ codes. This keeps discovery explicit and avoids probing unrelated devices.
 
 ## Fleet and observability status
 
-Prometheus metrics remain available at `/metrics`. This release does not claim a
-fleet trace backend, centralized dashboards, or telemetry beyond the metrics
-that are actually exposed.
+The Harness exposes Prometheus text metrics at `/metrics`:
+
+| Metric | Meaning |
+| --- | --- |
+| `trussium_harness_fleet_nodes_total` | Number of registered nodes. |
+| `trussium_harness_fleet_node_online{node_id}` | `1` only after the latest authenticated `/node/info` probe succeeded; `0` otherwise. Persisted online state is not trusted after a Harness restart. |
+| `trussium_harness_fleet_node_last_seen_timestamp_seconds{node_id}` | Unix timestamp of the most recent successful authenticated health probe. `0` means the node has never been seen. |
+| `trussium_harness_fleet_node_probe_duration_seconds{node_id}` | Histogram of authenticated health-probe durations, including failed probes. |
+| `trussium_harness_computer_tool_calls_total{node_id,tool,outcome}` | Count of direct Browser, Desktop, and Files panel tool actions. `node_id="local"` denotes This computer. `outcome` is `success` or `failure`. |
+| `trussium_harness_computer_tool_duration_seconds{node_id,tool,outcome}` | Histogram of those direct panel tool action durations. |
+
+Labels contain only the configured node ID, a fixed tool name, and a bounded
+outcome. Metrics never include node credentials, MCP URLs, prompts, file paths,
+browser URLs, or raw error messages. Histogram buckets are fixed in the
+application. Probe observations and counters are process-local and reset when
+the Harness restarts; `last_seen` reflects successful probes during the current
+process. These metrics cover direct computer-panel actions, not every model
+tool or provider request.
+
+This release does not claim a connected fleet trace backend or centralized
+dashboards. The optional compose stack below supplies local Prometheus, Tempo,
+and Grafana services; its presence does not mean the Harness exports traces to
+Tempo or ships preconfigured fleet dashboards.
 
 ## 2. Self-Hosted Observability (Prometheus + Tempo + Grafana)
 Start the lightweight observability stack on your hub machine:
