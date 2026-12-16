@@ -12,11 +12,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -28,7 +28,7 @@ jobs:
       - name: Run Python tests
         env:
           PYTHONPATH: src
-        run: .venv/bin/pytest -q
+        run: .venv/bin/pytest -q --ignore=tests/integration
       - name: Build UI and run Playwright E2E
         working-directory: ui
         env:
@@ -47,8 +47,8 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm

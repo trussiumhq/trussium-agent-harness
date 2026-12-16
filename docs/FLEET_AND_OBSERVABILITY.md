@@ -45,6 +45,15 @@ tool. The right Browser panel uses the selected node and reports the capabilitie
 it actually advertises. Files remain confined to that node's configured
 `WORKSPACE_ROOT`.
 
+Run history includes the selected `node_id` on emitted action events and records
+an `approval_decision` event with the run ID, node, tool, and approved/denied
+result. The dedicated Fleet integration workflow starts two separately
+authenticated Sandbox processes, verifies an approved browser navigation and a
+denied action, and checks offline-node rejection, credential rotation, and
+workspace/tool policy boundaries. This is a deterministic CI integration test;
+it does not replace validation on a real private network with independently
+managed computers.
+
 The harness listens on loopback by default. If you intentionally expose the UI
 on a network, put it behind authenticated HTTPS access control and set
 `TRUSSIUM_HARNESS_UI_ORIGINS` to the exact trusted UI origins. Browser-origin
