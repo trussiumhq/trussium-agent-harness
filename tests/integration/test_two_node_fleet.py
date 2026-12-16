@@ -1,0 +1,420 @@
+"""End-to-end fleet control across two authenticated MCP Sandbox services.
+
+This test uses real HTTP processes and Chromium, but injects a deterministic
+Harness driver so it exercises fleet routing and approval without a model API
+or GPU dependency.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from trussium_agent_harness.loop import MCPSandboxClient
+from trussium_agent_harness.server import create_app
+
+
+class _SandboxProcess:
+    def __init__(self, node_id: str, token: str, workspace: Path, port: int, log: Path) -> None:
+        self.node_id = node_id
+        self.token = token
+        self.workspace = workspace
+        self.port = port
+        self.log = log
+        self.process: subprocess.Popen[bytes] | None = None
+        self._log_stream: Any = None
+
+    @property
+    def mcp_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/v1/mcp"
+
+    def start(self) -> None:
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self._log_stream = self.log.open("ab")
+        env = {
+            **os.environ,
+            "HOST": "127.0.0.1",
+            "PORT": str(self.port),
+            "WORKSPACE_ROOT": str(self.workspace),
+            "SANDBOX_NODE_ID": self.node_id,
+            "SANDBOX_NODE_POLICY": "ask-first",
+            "SANDBOX_ALLOWED_TOOLS": (
+                "read_file,search_files,browser_navigate,browser_screenshot"
+            ),
+            "SANDBOX_NODE_TOKEN": self.token,
+            "MCP_SANDBOX_TOKEN": self.token,
+        }
+        self.process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "from trussium_mcp_sandbox.app import main; main()",
+            ],
+            env=env,
+            stdout=self._log_stream,
+            stderr=subprocess.STDOUT,
+        )
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise AssertionError(
+                    f"Sandbox {self.node_id} exited during startup:\n{self.log.read_text(errors='replace')}"
+                )
+            try:
+                response = httpx.get(
+                    f"http://127.0.0.1:{self.port}/health/live", timeout=0.25
+                )
+                if response.status_code == 200:
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.1)
+        self.stop()
+        raise AssertionError(
+            f"Sandbox {self.node_id} did not become healthy:\n{self.log.read_text(errors='replace')}"
+        )
+
+    def stop(self) -> None:
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+        self.process = None
+        if self._log_stream is not None:
+            self._log_stream.close()
+            self._log_stream = None
+
+
+class _PageHandler(BaseHTTPRequestHandler):
+    requested_paths: ClassVar[list[str]] = []
+    lock: ClassVar[threading.Lock] = threading.Lock()
+
+    def do_GET(self) -> None:
+        with self.lock:
+            self.requested_paths.append(self.path)
+        path = self.path.strip("/") or "hub"
+        body = f"<html><title>{path}</title><body>served {path}</body></html>".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _mcp_call(url: str, token: str, method: str, params: dict[str, Any]) -> httpx.Response:
+    return httpx.post(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+        timeout=10,
+    )
+
+
+def _wait_for_run(client: TestClient, run_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        runs = client.get("/api/runs").json()
+        run = next((item for item in runs if item["id"] == run_id), None)
+        if run is not None and run["status"] != "running":
+            return run
+        time.sleep(0.05)
+    raise AssertionError(f"Run {run_id} did not finish")
+
+
+def _events_for_run(client: TestClient, run_id: str) -> list[dict[str, Any]]:
+    response = client.get(f"/api/runs/{run_id}/events")
+    assert response.status_code == 200
+    return [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: {")
+    ]
+
+
+def test_two_authenticated_nodes_route_approval_and_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A selected node gets an approved action; peer/offline nodes get none."""
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet_nodes.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+
+    _PageHandler.requested_paths = []
+    web_server = ThreadingHTTPServer(("127.0.0.1", 0), _PageHandler)
+    web_thread = threading.Thread(target=web_server.serve_forever, daemon=True)
+    web_thread.start()
+    page_url = f"http://127.0.0.1:{web_server.server_port}/node-a"
+
+    node_a = _SandboxProcess(
+        "node-a", "node-a-token-v1", tmp_path / "workspace-a", _free_port(), tmp_path / "node-a.log"
+    )
+    node_b = _SandboxProcess(
+        "node-b", "node-b-token", tmp_path / "workspace-b", _free_port(), tmp_path / "node-b.log"
+    )
+    node_a.workspace.mkdir(parents=True)
+    (node_a.workspace / "a-only.txt").write_text("belongs to node A", encoding="utf-8")
+    node_b.workspace.mkdir(parents=True)
+    (node_b.workspace / "b-only.txt").write_text("belongs to node B", encoding="utf-8")
+
+    approval_seen = threading.Event()
+    approval_payload: dict[str, Any] = {}
+
+    class DeterministicHarness:
+        def __init__(self, config: Any, prompt: Any, on_event: Any) -> None:
+            self.sandbox = MCPSandboxClient(config.mcp_sandbox_url, config.mcp_sandbox_token)
+            self.prompt = prompt
+            self.on_event = on_event
+
+        def set_pause_hook(self, _hook: Any) -> None:
+            return
+
+        def set_cancel_checker(self, _checker: Any) -> None:
+            return
+
+        def set_subagent_cancel_checker(self, _checker: Any) -> None:
+            return
+
+        def run(self, _goal: str, **_kwargs: Any) -> SimpleNamespace:
+            args = {"url": page_url}
+            if not self.prompt("browser_navigate", args):
+                self.on_event({"type": "tool_denied", "step": 1, "tool": "browser_navigate"})
+                return SimpleNamespace(status="complete", steps=1, final_answer="denied")
+            result = self.sandbox.call_tool("browser_navigate", args)
+            self.on_event(
+                {
+                    "type": "tool_executed",
+                    "step": 1,
+                    "tool": "browser_navigate",
+                    "arguments": args,
+                    "result": result.get("structuredContent"),
+                }
+            )
+            return SimpleNamespace(status="complete", steps=1, final_answer="navigated")
+
+        def close(self) -> None:
+            self.sandbox.close()
+
+    def factory(config: Any, prompt: Any, on_event: Any) -> DeterministicHarness:
+        def prompt_and_observe(tool_name: str, arguments: dict[str, Any]) -> bool:
+            approval_payload.update({"tool": tool_name, "arguments": dict(arguments)})
+            approval_seen.set()
+            return prompt(tool_name, arguments)
+
+        return DeterministicHarness(config, prompt_and_observe, on_event)
+
+    try:
+        node_a.start()
+        node_b.start()
+        app = create_app(harness_factory=factory)
+        with TestClient(app) as client:
+            for node in (node_a, node_b):
+                response = client.post(
+                    "/api/nodes",
+                    json={
+                        "node_id": node.node_id,
+                        "mcp_url": node.mcp_url,
+                        "mcp_token": node.token,
+                        "policy": "ask-first",
+                    },
+                )
+                assert response.status_code == 200
+                assert node.token not in response.text
+                connected = client.post(f"/api/nodes/{node.node_id}/test")
+                assert connected.status_code == 200
+                assert connected.json()["node"]["online"] is True
+
+            offline_url = f"http://127.0.0.1:{_free_port()}/v1/mcp"
+            assert client.post(
+                "/api/nodes",
+                json={"node_id": "node-offline", "mcp_url": offline_url, "mcp_token": "offline-token"},
+            ).status_code == 200
+            assert client.post("/api/nodes/node-offline/test").json()["node"]["online"] is False
+
+            for node in (node_a, node_b):
+                root = f"http://127.0.0.1:{node.port}"
+                assert httpx.get(f"{root}/node/info", timeout=5).status_code == 401
+                assert httpx.get(
+                    f"{root}/node/info",
+                    headers={"Authorization": "Bearer incorrect-token"},
+                    timeout=5,
+                ).status_code == 401
+                assert _mcp_call(
+                    node.mcp_url, "incorrect-token", "tools/list", {}
+                ).status_code == 401
+
+            allowed = _mcp_call(node_a.mcp_url, node_a.token, "tools/list", {})
+            assert allowed.status_code == 200
+            tools = {tool["name"] for tool in allowed.json()["result"]["tools"]}
+            assert {"read_file", "browser_navigate"}.issubset(tools)
+            assert "run_command" not in tools
+
+            denied = _mcp_call(
+                node_a.mcp_url,
+                node_a.token,
+                "tools/call",
+                {"name": "run_command", "arguments": {"command": "echo unsafe"}},
+            )
+            assert denied.status_code == 200
+            assert denied.json()["error"]["code"] == -32003
+
+            read_a = _mcp_call(
+                node_a.mcp_url,
+                node_a.token,
+                "tools/call",
+                {"name": "read_file", "arguments": {"path": "a-only.txt"}},
+            )
+            assert read_a.json()["result"]["structuredContent"]["content"] == "belongs to node A"
+            escaped = _mcp_call(
+                node_b.mcp_url,
+                node_b.token,
+                "tools/call",
+                {"name": "read_file", "arguments": {"path": "../workspace-a/a-only.txt"}},
+            )
+            assert escaped.json()["result"]["isError"] is True
+
+            started = client.post(
+                "/api/runs",
+                json={"goal": "Open the node-specific page", "node_id": "node-a"},
+            )
+            assert started.status_code == 201
+            run_id = started.json()["id"]
+            assert started.json()["node_id"] == "node-a"
+            assert approval_seen.wait(timeout=10)
+            assert approval_payload == {"tool": "browser_navigate", "arguments": {"url": page_url}}
+
+            approval_result = None
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                approval_result = client.post(
+                    f"/api/runs/{run_id}/approve", json={"approved": True}
+                )
+                if approval_result.status_code == 200:
+                    break
+                assert approval_result.status_code == 409
+                time.sleep(0.05)
+            assert approval_result is not None and approval_result.status_code == 200
+
+            finished = _wait_for_run(client, run_id)
+            assert finished["status"] == "complete"
+            assert finished["node_id"] == "node-a"
+            events = _events_for_run(client, run_id)
+            approval_request = next(event for event in events if event["type"] == "approval_required")
+            approval_decision = next(event for event in events if event["type"] == "approval_decision")
+            tool_event = next(event for event in events if event["type"] == "tool_executed")
+            assert approval_request["run_id"] == run_id
+            assert approval_request["node_id"] == "node-a"
+            assert approval_request["tool"] == "browser_navigate"
+            assert approval_decision["run_id"] == run_id
+            assert approval_decision["node_id"] == "node-a"
+            assert approval_decision["approved"] is True
+            assert tool_event["run_id"] == run_id
+            assert tool_event["node_id"] == "node-a"
+            assert tool_event["tool"] == "browser_navigate"
+            assert tool_event["result"]["url"] == page_url
+            assert "/node-a" in _PageHandler.requested_paths
+            assert "/node-b" not in _PageHandler.requested_paths
+
+            # An explicit denial is attributed to the same run and node, and
+            # the browser action is not dispatched after the decision.
+            approval_seen.clear()
+            approval_payload.clear()
+            denied_run = client.post(
+                "/api/runs",
+                json={"goal": "Deny the requested browser action", "node_id": "node-a"},
+            )
+            assert denied_run.status_code == 201
+            denied_run_id = denied_run.json()["id"]
+            assert approval_seen.wait(timeout=10)
+            denial_response = client.post(
+                f"/api/runs/{denied_run_id}/approve", json={"approved": False}
+            )
+            assert denial_response.status_code == 200
+            denied_finished = _wait_for_run(client, denied_run_id)
+            assert denied_finished["status"] == "complete"
+            denied_events = _events_for_run(client, denied_run_id)
+            denied_decision = next(
+                event for event in denied_events if event["type"] == "approval_decision"
+            )
+            denied_action = next(
+                event for event in denied_events if event["type"] == "tool_denied"
+            )
+            assert denied_decision["run_id"] == denied_run_id
+            assert denied_decision["node_id"] == "node-a"
+            assert denied_decision["approved"] is False
+            assert denied_action["run_id"] == denied_run_id
+            assert denied_action["node_id"] == "node-a"
+            assert "/node-a" in _PageHandler.requested_paths
+
+            # A disconnected/offline target is rejected. The run keeps its
+            # persisted node ID and is never redirected to the healthy peer.
+            node_b.stop()
+            assert client.post("/api/nodes/node-b/test").json()["node"]["online"] is False
+            rejected = client.post(
+                "/api/runs",
+                json={"goal": "Must not fall back", "node_id": "node-b"},
+            )
+            assert rejected.status_code == 409
+            assert client.get("/api/runs").json()[0]["node_id"] == "node-a"
+            node_b.start()
+            assert client.post("/api/nodes/node-b/test").json()["node"]["online"] is True
+
+            # Restarting a sandbox with a rotated credential invalidates the
+            # old hub secret; refreshing the registration restores health.
+            node_a.stop()
+            node_a.token = "node-a-token-v2"
+            node_a.start()
+            assert httpx.get(
+                f"http://127.0.0.1:{node_a.port}/node/info",
+                headers={"Authorization": "Bearer node-a-token-v1"},
+                timeout=5,
+            ).status_code == 401
+            assert client.post("/api/nodes/node-a/test").json()["node"]["online"] is False
+            refreshed = client.post(
+                "/api/nodes",
+                json={
+                    "node_id": "node-a",
+                    "mcp_url": node_a.mcp_url,
+                    "mcp_token": node_a.token,
+                    "policy": "ask-first",
+                },
+            )
+            assert refreshed.status_code == 200
+            assert node_a.token not in refreshed.text
+            assert client.post("/api/nodes/node-a/test").json()["node"]["online"] is True
+
+            revoked = client.delete("/api/nodes/node-a")
+            assert revoked.status_code == 200
+            assert all(node["node_id"] != "node-a" for node in client.get("/api/nodes").json()["nodes"])
+            assert client.post(
+                "/api/runs", json={"goal": "Deleted nodes cannot be targeted", "node_id": "node-a"}
+            ).status_code == 404
+    finally:
+        node_a.stop()
+        node_b.stop()
+        web_server.shutdown()
+        web_server.server_close()
+        web_thread.join(timeout=5)

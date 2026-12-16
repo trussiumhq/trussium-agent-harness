@@ -1042,10 +1042,23 @@ def create_app(
             signaled = run_state.approval_event.wait(timeout=300.0)
             with run_state.lock:
                 run_state.pending_approval = False
-                return run_state.approval_decision if signaled else False
+                approved = run_state.approval_decision if signaled else False
+            run_state.push(
+                {
+                    "type": "approval_decision",
+                    "run_id": record.id,
+                    "tool": tool_name,
+                    "arguments": dict(arguments),
+                    "approved": approved,
+                    "node_id": payload.node_id,
+                    "node_name": selected_node.get("node_id") if selected_node else "This computer",
+                }
+            )
+            return approved
 
         def push_run_event(event: dict[str, Any]) -> None:
             attributed = dict(event)
+            attributed.setdefault("run_id", record.id)
             if payload.node_id:
                 attributed.setdefault("node_id", payload.node_id)
                 attributed.setdefault("node_name", payload.node_id)

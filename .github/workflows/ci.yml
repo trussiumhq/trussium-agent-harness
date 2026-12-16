@@ -28,7 +28,7 @@ jobs:
       - name: Run Python tests
         env:
           PYTHONPATH: src
-        run: .venv/bin/pytest -q
+        run: .venv/bin/pytest -q --ignore=tests/integration
       - name: Build UI and run Playwright E2E
         working-directory: ui
         env:

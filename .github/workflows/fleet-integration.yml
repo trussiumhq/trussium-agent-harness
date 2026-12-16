@@ -1,0 +1,64 @@
+name: Fleet integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fleet-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  two-node-computer-use:
+    name: Two-node authenticated browser dispatch (CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out harness
+        uses: actions/checkout@v4
+
+      - name: Check out MCP Sandbox
+        uses: actions/checkout@v4
+        with:
+          repository: trussiumhq/trussium-mcp-sandbox
+          ref: main
+          path: trussium-mcp-sandbox
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install harness, sandbox, and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install pytest python-multipart git+https://github.com/trussiumhq/trussium-python.git
+          python -m pip install -e "./trussium-mcp-sandbox[browser]"
+
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run two-node fleet integration test
+        env:
+          PYTHONPATH: src
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: python -m pytest -q tests/integration/test_two_node_fleet.py
+
+      - name: Collect failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          {
+          echo "## Fleet integration diagnostics"
+          echo '```text'
+          ps -eo pid,etime,cmd | grep -E 'trussium_mcp_sandbox|chrom(e|ium)' | grep -v grep || true
+          df -h /
+          free -h
+          find /tmp/pytest-of-runner -maxdepth 5 -type f -name '*.log' -print -exec tail -n 120 {} \; 2>/dev/null || true
+          echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
