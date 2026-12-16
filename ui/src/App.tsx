@@ -40,6 +40,16 @@ interface Settings {
   approval_mode: string;
 }
 
+interface FleetNode {
+  node_id: string;
+  mcp_url: string;
+  tags?: string[];
+  online?: boolean;
+  last_seen?: string | null;
+  capabilities?: string[];
+  info?: { os?: string; arch?: string; cpu_count?: number; load_1m?: number; gpu_name?: string | null } | null;
+}
+
 interface SessionRecord {
   id: string;
   project_id?: string | null;
@@ -138,6 +148,8 @@ interface RunEvent {
   reason?: string;
   status?: string;
   tool?: string;
+  node_id?: string;
+  node_name?: string;
   arguments?: Record<string, unknown>;
   output?: string;
   url?: string;
@@ -384,7 +396,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [runStatus, setRunStatus] = useState("Idle");
   const [stopRequest, setStopRequest] = useState<StopRequest | null>(null);
   const latestStopRequest = useRef<StopRequest | null>(null);
-  const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown> } | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown>; node_name?: string } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserTypeText, setBrowserTypeText] = useState("");
@@ -447,23 +459,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const section = window.location.pathname.split("/")[2];
     return section === "providers" || section === "models" || section === "runtime" || section === "fleet" || section === "account" ? section : "general";
   });
-  const [fleetNodes, setFleetNodes] = useState<Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; online?: boolean; info?: { os?: string; cpu_count?: number; load_1m?: number; gpu_name?: string | null } | null }>>([]);
-  const [discoveredNodes, setDiscoveredNodes] = useState<Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; info?: { os?: string; cpu_count?: number; gpu_name?: string | null } }>>([]);
-  const [scanningFleet, setScanningFleet] = useState(false);
+  const [fleetNodes, setFleetNodes] = useState<FleetNode[]>([]);
+  const [selectedFleetNodeId, setSelectedFleetNodeId] = useState("");
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
   const [fleetMcpUrlInput, setFleetMcpUrlInput] = useState("");
+  const [fleetMcpTokenInput, setFleetMcpTokenInput] = useState("");
   const [fleetTagsInput, setFleetTagsInput] = useState("");
+  const [fleetMessage, setFleetMessage] = useState("");
   const refreshFleetNodes = async () => {
     try {
       const res = await fetch("/api/nodes/health");
       if (res.ok) {
-        const data = (await res.json()) as { nodes?: typeof fleetNodes };
+        const data = (await res.json()) as { nodes?: FleetNode[] };
         setFleetNodes(data.nodes ?? []);
       }
     } catch {
       // ignore
     }
   };
+  useEffect(() => { void refreshFleetNodes(); }, []);
   useEffect(() => {
     if (settingsOpen && settingsSection === "fleet") {
       void refreshFleetNodes();
@@ -751,7 +765,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const wsBase = API_BASE
       ? API_BASE.replace(/^http/, "ws")
       : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
-    const ws = new WebSocket(`${wsBase}/api/browser/stream`);
+    const nodeQuery = selectedFleetNodeId ? `?node_id=${encodeURIComponent(selectedFleetNodeId)}` : "";
+    const ws = new WebSocket(`${wsBase}/api/browser/stream${nodeQuery}`);
     ws.onmessage = (event) => {
       try {
         const frame = JSON.parse(String(event.data)) as {
@@ -777,7 +792,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     return () => {
       ws.close();
     };
-  }, [liveStream]);
+  }, [liveStream, selectedFleetNodeId]);
 
   async function refreshData() {
     const [projRes, setRes, modRes, sessRes] = await Promise.all([
@@ -1052,6 +1067,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           goal: submittedGoal,
           project_id: activeProjectId || null,
           target: selectedTarget,
+          node_id: selectedFleetNodeId || null,
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
@@ -1280,7 +1296,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         }
       }
       if (ev.type === "approval_required" && ev.tool) {
-        setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {} });
+        setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {}, node_name: typeof ev.node_name === "string" ? ev.node_name : undefined });
         setRunStatus("Waiting for approval");
       } else if (ev.type === "tool_executed") {
         if (ev.url) {
@@ -1394,7 +1410,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }
 
   function handleViewportClick(e: React.MouseEvent<HTMLImageElement>) {
-    if (browserLoading) return;
+    if (browserLoading || !browserAvailableOnTarget) return;
     const img = e.currentTarget;
     const rect = img.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -1416,7 +1432,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const res = await fetch(`${API_BASE}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body ?? {}),
+        body: JSON.stringify({ ...(body ?? {}), node_id: selectedFleetNodeId || null }),
       });
       const text = await res.text();
       let data: { url?: string; image_data?: string; image_media_type?: string; detail?: string } = {};
@@ -1443,6 +1459,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }
 
   const currentStop = stopRequest?.runId === runId ? stopRequest : null;
+  const selectedFleetNode = fleetNodes.find((node) => node.node_id === selectedFleetNodeId) ?? null;
+  const browserAvailableOnTarget = !selectedFleetNodeId || selectedFleetNode?.capabilities?.includes("browser") !== false;
   const stopPending = currentStop?.phase === "sending" || currentStop?.phase === "acknowledged";
   const stopStatusLabel = currentStop?.phase === "sending"
     ? "Sending stop request…" : currentStop?.phase === "acknowledged" ? "Stopping…" : null;
@@ -1986,6 +2004,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-fields[data-settings-section="models"] > :nth-child(9) { display: none !important; }
         .settings-fields[data-settings-section="runtime"] > :nth-child(11),
         .settings-fields[data-settings-section="runtime"] > :nth-child(12) { display: none !important; }
+        .settings-fields[data-settings-section="fleet"] > .settings-fleet-content { display: grid !important; }
         .settings-fields[data-settings-section="runtime"] .settings-model-field,
         .settings-fields[data-settings-section="providers"] .settings-model-field,
         .settings-fields[data-settings-section="general"] .settings-model-field { display: none !important; }
@@ -2762,7 +2781,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <div style={{ ...cardStyle, borderColor: "#f59e0b", position: "relative", zIndex: 26 }}>
             <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
             <div style={{ fontSize: 13, marginBottom: 10 }}>
-              Tool <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
+              {pendingApproval.node_name && <span>On <strong>{pendingApproval.node_name}</strong>, </span>}
+              approve <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button onClick={() => void resolveApproval(true)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
@@ -3075,6 +3095,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </button>
             </div>
             <div className="run-model-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+              <label className="run-option-trigger" style={{ display: "inline-flex", alignItems: "center", gap: 7, minHeight: 32, padding: "4px 9px", borderRadius: 8, fontSize: 12 }}>
+                <span aria-hidden="true">⌖</span><span>Run on</span>
+                <select aria-label="Run on computer" disabled={isRunActive || isSubmitting} value={selectedFleetNodeId} onChange={(event) => setSelectedFleetNodeId(event.target.value)} style={{ maxWidth: 150, border: 0, background: "transparent", color: "inherit", font: "inherit", outline: "none" }}>
+                  <option value="">This computer</option>
+                  {fleetNodes.map((node) => <option key={node.node_id} value={node.node_id} disabled={!node.online}>{node.node_id}{node.online ? "" : " · Offline"}</option>)}
+                </select>
+              </label>
               <details ref={runOptionsMenu} className="run-option-menu run-model-menu" title="Model settings" onKeyDown={closeDisclosureOnEscape}>
                 <summary aria-label="Model settings" className="run-option-trigger" onClick={() => reasoningMenu.current?.removeAttribute("open")}><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">
@@ -3426,82 +3453,46 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : settingsSection === "fleet" ? "Register and manage remote workstations connected to your GPU/CPU hub." : "Manage your Trussium account, plan, and security settings."}</p>
             </div>
             {settingsSection === "fleet" && (
-              <div style={{ display: "grid", gap: 12 }}>
+              <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button type="button" disabled={scanningFleet} onClick={async () => {
-                      setScanningFleet(true);
-                      try {
-                        const res = await fetch("/api/nodes/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-                        if (res.ok) {
-                          const data = (await res.json()) as { discovered?: typeof discoveredNodes };
-                          setDiscoveredNodes(data.discovered ?? []);
-                        }
-                      } finally {
-                        setScanningFleet(false);
-                      }
-                    }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>{scanningFleet ? "Scanning…" : "Scan network"}</button>
-                    <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer" }}>Refresh status</button>
-                  </div>
+                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Connect computers on a trusted private network. The node token is stored on this hub and never shown again.</p>
+                  <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
-                {discoveredNodes.length > 0 && (
-                  <div style={{ display: "grid", gap: 6, padding: 10, border: "1px solid rgba(37,99,235,0.35)", borderRadius: 10 }}>
-                    <strong style={{ fontSize: 12 }}>Discovered on network</strong>
-                    {discoveredNodes.map((d) => (
-                      <div key={d.mcp_url} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
-                        <span>{d.node_id} · {d.mcp_url}{d.info?.gpu_name ? ` · ${d.info.gpu_name}` : ""}</span>
-                        <button type="button" onClick={async () => {
-                          await fetch("/api/nodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) });
-                          await refreshFleetNodes();
-                        }} style={{ padding: "4px 10px", borderRadius: 7, border: 0, background: "#2563eb", color: "white", fontWeight: 600, cursor: "pointer" }}>Connect</button>
-                      </div>
-                    ))}
+                <section aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
+                  <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>On the computer, start Trussium MCP Sandbox with a unique `MCP_SANDBOX_TOKEN`. Then add its private-network endpoint here.</p></div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
+                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => setFleetNodeIdInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://100.x.y.z:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => setFleetMcpUrlInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node bearer token<input aria-label="Node bearer token" type="password" autoComplete="new-password" placeholder="Paste the node token" value={fleetMcpTokenInput} onChange={(e) => setFleetMcpTokenInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   </div>
-                )}
-                <div style={{ display: "grid", gap: 8, padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
-                  <strong style={{ fontSize: 13 }}>Register remote workstation</strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr auto", gap: 8 }}>
-                    <input type="text" placeholder="node_id (e.g. gpu-worker-1)" value={fleetNodeIdInput} onChange={(e) => setFleetNodeIdInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
-                    <input type="text" placeholder="mcp_url (e.g. http://100.x.y.z:8080/v1/mcp)" value={fleetMcpUrlInput} onChange={(e) => setFleetMcpUrlInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
-                    <input type="text" placeholder="tags (gpu,linux)" value={fleetTagsInput} onChange={(e) => setFleetTagsInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
-                    <button type="button" onClick={async () => {
-                      if (!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim()) return;
-                      const res = await fetch("/api/nodes", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          node_id: fleetNodeIdInput.trim(),
-                          mcp_url: fleetMcpUrlInput.trim(),
-                          tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean),
-                          policy: "ask-first",
-                        }),
-                      });
-                      if (res.ok) {
-                        setFleetNodeIdInput("");
-                        setFleetMcpUrlInput("");
-                        setFleetTagsInput("");
-                        await refreshFleetNodes();
-                      }
-                    }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add node</button>
+                  <label style={{ display: "grid", gap: 4, fontSize: 11, maxWidth: 420 }}>Labels (optional)<input type="text" placeholder="e.g. linux, gpu" value={fleetTagsInput} onChange={(e) => setFleetTagsInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim()} onClick={async () => {
+                      setFleetMessage("");
+                      const res = await fetch("/api/nodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not add this computer."); return; }
+                      setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetTagsInput("");
+                      await refreshFleetNodes();
+                      setFleetMessage("Computer saved. Test the connection before selecting it for a run.");
+                    }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>Connect computer</button>
+                    <span style={{ color: "#94a3b8", fontSize: 11 }}>Remote changes always ask before acting. Removing a computer revokes this hub’s saved credential.</span>
                   </div>
-                </div>
+                  {fleetMessage && <div role="status" style={{ fontSize: 12, color: "#93c5fd" }}>{fleetMessage}</div>}
+                </section>
                 <div style={{ display: "grid", gap: 8 }}>
-                  {fleetNodes.length === 0 ? (
-                    <div style={{ fontSize: 12, opacity: 0.7 }}>No remote workstations registered yet.</div>
-                  ) : fleetNodes.map((n) => (
-                    <div key={n.node_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
-                      <div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13 }}>
-                          <span>{n.node_id}</span>
-                          <span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.15)" : "rgba(148,163,184,0.18)", color: n.online ? "#22c55e" : "#94a3b8" }}>{n.online ? "Online" : "Offline"}</span>
-                        </div>
-                        <div style={{ fontSize: 12, opacity: 0.75 }}>{n.mcp_url}{n.tags && n.tags.length > 0 ? ` · ${n.tags.join(", ")}` : ""}{n.info ? ` · ${n.info.os ?? ""} ${n.info.cpu_count ?? ""}c${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : ""}</div>
+                  {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target.</div> : fleetNodes.map((n) => (
+                    <article key={n.node_id} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.25)" }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.online ? "Connected" : "Offline"} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : "#94a3b8" }}>{n.online ? "Connected" : "Offline"}</span></div>
+                        <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
+                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(245,158,11,0.12)", color: "#fbbf24" }}>Ask before actions</span>{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
                       </div>
-                      <button type="button" onClick={async () => {
-                        await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" });
-                        await refreshFleetNodes();
-                      }} style={{ padding: "5px 10px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", fontSize: 12, cursor: "pointer" }}>Remove</button>
-                    </div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        <button type="button" onClick={async () => { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/test`, { method: "POST" }); if (!res.ok) setFleetMessage("Connection test failed. Check the node URL, token, and network."); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", fontSize: 11, cursor: "pointer" }}>Test connection</button>
+                        <button type="button" onClick={async () => { await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" }); if (selectedFleetNodeId === n.node_id) setSelectedFleetNodeId(""); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#fca5a5", fontSize: 11, cursor: "pointer" }}>Disconnect</button>
+                      </div>
+                    </article>
                   ))}
                 </div>
               </div>
@@ -3706,6 +3697,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         />
         <div className="workbench-browser-header">
           <strong>Browser tools</strong>
+          {selectedFleetNodeId && <span style={{ fontSize: 10, color: "#93c5fd", border: "1px solid rgba(59,130,246,.4)", borderRadius: 999, padding: "3px 7px" }}>On {selectedFleetNodeId}</span>}
           <div className="workbench-browser-actions">
             {(runStatus === "Running..." || isPaused || runStatus === "Waiting for approval") && runId && (
               <button
@@ -3743,15 +3735,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </button>
           </div>
         </div>
-        <p className="browser-panel-intro">See the page an agent is using, inspect its result, or take control when a run pauses.</p>
+        <p className="browser-panel-intro">{selectedFleetNodeId ? `Browser actions are sent to ${selectedFleetNodeId}.` : "See the page an agent is using, inspect its result, or take control when a run pauses."}</p>
+        {selectedFleetNode && <div aria-label="Selected computer capabilities" style={{ display: "flex", gap: 5, flexWrap: "wrap", margin: "0 0 9px" }}>{(selectedFleetNode.capabilities ?? []).map((capability) => <span key={capability} style={{ fontSize: 10, borderRadius: 999, padding: "3px 7px", color: "#93c5fd", background: "rgba(59,130,246,.14)" }}>{capability === "files" ? "Files · sandbox workspace" : capability === "browser" ? "Browser" : capability === "desktop" ? "Desktop" : capability}</span>)}</div>}
+        {!browserAvailableOnTarget && <div role="status" style={{ marginBottom: 8, padding: 8, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>Browser tools are unavailable on this computer. Choose another target or enable the browser capability on its sandbox.</div>}
         <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
-          <button type="button" title="Back" aria-label="Browser back" onClick={() => void callBrowserApi("/api/browser/back", {})} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>←</button>
-          <button type="button" title="Forward" aria-label="Browser forward" onClick={() => void callBrowserApi("/api/browser/forward", {})} disabled={browserLoading} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>→</button>
-          <button type="button" title="Reload" aria-label="Browser reload" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading || !browserUrl.trim()} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>↻</button>
+          <button type="button" title="Back" aria-label="Browser back" onClick={() => void callBrowserApi("/api/browser/back", {})} disabled={browserLoading || !browserAvailableOnTarget} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>←</button>
+          <button type="button" title="Forward" aria-label="Browser forward" onClick={() => void callBrowserApi("/api/browser/forward", {})} disabled={browserLoading || !browserAvailableOnTarget} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>→</button>
+          <button type="button" title="Reload" aria-label="Browser reload" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading || !browserAvailableOnTarget || !browserUrl.trim()} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", fontSize: 13 }}>↻</button>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0, padding: "4px 10px", borderRadius: 999, border: `1px solid ${isLight ? "#cbd5e1" : "#334155"}`, background: isLight ? "#f1f5f9" : "#18181b" }}>
             <span aria-hidden="true" style={{ fontSize: 12, color: "#94a3b8", flex: "none" }}>ⓘ</span>
             <input
               aria-label="Browser URL"
+              disabled={!browserAvailableOnTarget}
               value={browserUrl}
               onChange={(e) => setBrowserUrl(e.target.value)}
               onKeyDown={(e) => {
@@ -3761,7 +3756,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               style={{ flex: 1, minWidth: 0, border: 0, outline: "none", background: "transparent", color: isLight ? "#0f172a" : "#f8fafc", fontSize: 12 }}
             />
           </div>
-          <button type="button" aria-label="Go to URL" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading || !browserUrl.trim()} style={{ padding: "5px 9px", borderRadius: 7, border: "1px solid #3b82f6", background: "#2563eb", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Go</button>
+          <button type="button" aria-label="Go to URL" onClick={() => void callBrowserApi("/api/browser/navigate", { url: browserUrl })} disabled={browserLoading || !browserAvailableOnTarget || !browserUrl.trim()} style={{ padding: "5px 9px", borderRadius: 7, border: "1px solid #3b82f6", background: "#2563eb", color: "#fff", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>Go</button>
           <button type="button" title="Open in external browser" aria-label="Open in external browser" onClick={async () => { const u = browserUrl.trim(); if (!u) return; const res = await fetch(`${API_BASE}/api/system/open-external`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u }) }); if (!res.ok) window.open(u, "_blank", "noopener,noreferrer"); }} style={{ width: 26, height: 26, padding: 0, border: 0, borderRadius: "50%", background: "transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>
         </div>
         <div className="browser-panel-section"><strong>Current page</strong><span className="browser-panel-status" role="status">{browserLoading ? "Loading…" : previewSrc ? (liveStream ? "Live view" : "Last capture") : "No page loaded"}</span></div>
@@ -3801,6 +3796,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
               <input
+                aria-label="Text to type in browser"
+                disabled={!browserAvailableOnTarget}
                 value={browserTypeText}
                 onChange={(e) => setBrowserTypeText(e.target.value)}
                 onKeyDown={(e) => {
@@ -3809,7 +3806,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 placeholder="Type text..."
                 style={{ ...inputStyle, flex: 1, fontSize: 12 }}
               />
-              <button onClick={() => void callBrowserApi("/api/browser/type", { text: browserTypeText })} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}>
+              <button disabled={!browserAvailableOnTarget} onClick={() => void callBrowserApi("/api/browser/type", { text: browserTypeText })} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", fontSize: 12, cursor: "pointer" }}>
                 Send
               </button>
             </div>

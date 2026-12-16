@@ -169,3 +169,81 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path) -> 
     assert runtime_urls == [DEFAULT_CLOUD_TRUSSIUM_URL]
     assert store.get_project(project_id).target == "local"  # type: ignore[union-attr]
     assert client.post("/api/runs", json={"goal": "Check route", "target": "invalid"}).status_code == 422
+
+
+def test_targeted_run_uses_explicit_node_without_changing_runtime(tmp_path: Path, monkeypatch) -> None:
+    import json
+    import trussium_agent_harness.server as server_module
+
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    fleet_path = tmp_path / "fleet_nodes.json"
+    fleet_path.write_text(json.dumps({"worker-a": {
+        "node_id": "worker-a", "mcp_url": "http://100.64.0.10:8080/v1/mcp",
+        "mcp_token": "node-secret", "online": True, "tags": ["linux"],
+    }}))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(fleet_path))
+    observed = Event()
+    configs: list[object] = []
+
+    async def no_models(*_args: object, **_kwargs: object) -> object:
+        from trussium_agent_harness.model_discovery import ModelCatalog
+        return ModelCatalog(models=(), context_limits=(), cacheable=False)
+
+    monkeypatch.setattr(server_module.ModelDiscoveryCache, "get", no_models)
+    auth_headers: list[dict[str, str]] = []
+
+    class NodeResponse:
+        status_code = 200
+        def json(self) -> dict[str, object]:
+            return {"node_id": "worker-a", "os": "linux", "capabilities": ["files", "browser"]}
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs: object) -> None: pass
+        async def __aenter__(self) -> "FakeAsyncClient": return self
+        async def __aexit__(self, *_args: object) -> None: pass
+        async def get(self, _url: str, *, headers: dict[str, str]) -> NodeResponse:
+            auth_headers.append(headers)
+            return NodeResponse()
+
+    monkeypatch.setattr(server_module.httpx, "AsyncClient", FakeAsyncClient)
+
+    class FakeHarness:
+        def set_pause_hook(self, _hook: object) -> None: pass
+        def set_cancel_checker(self, _checker: object) -> None: pass
+        def set_subagent_cancel_checker(self, _checker: object) -> None: pass
+        def run(self, _goal: str, history: object = None, system_prompt: str = "") -> AgentRunResult:
+            return AgentRunResult(status="finished", steps=1, final_answer="ok")
+        def close(self) -> None: pass
+
+    def fake_factory(config: object, _prompt_fn: object, emit: object) -> FakeHarness:
+        configs.append(config)
+        emit({"type": "tool_executed", "tool": "browser_screenshot"})  # type: ignore[operator]
+        observed.set()
+        return FakeHarness()
+
+    client = TestClient(create_app(store=store, harness_factory=fake_factory))
+    response = client.post("/api/runs", json={"goal": "Check target", "node_id": "worker-a"})
+    assert response.status_code == 201
+    assert observed.wait(2)
+    assert configs[0].trussium_url == store.get_settings().trussium_url  # type: ignore[attr-defined]
+    assert configs[0].mcp_sandbox_url == "http://100.64.0.10:8080/v1/mcp"  # type: ignore[attr-defined]
+    assert configs[0].mcp_sandbox_token == "node-secret"  # type: ignore[attr-defined]
+    assert auth_headers == [{"Authorization": "Bearer node-secret"}]
+    assert response.json()["node_id"] == "worker-a"
+    assert store.list_runs()[0].node_id == "worker-a"
+    events = client.get(f"/api/runs/{response.json()['id']}/events").text
+    assert '"node_id": "worker-a"' in events
+
+
+def test_targeted_run_rejects_offline_node_without_fallback(tmp_path: Path, monkeypatch) -> None:
+    import json
+    fleet_path = tmp_path / "fleet_nodes.json"
+    fleet_path.write_text(json.dumps({"worker-a": {
+        "node_id": "worker-a", "mcp_url": "http://100.64.0.10:8080/v1/mcp",
+        "mcp_token": "node-secret", "online": False,
+    }}))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(fleet_path))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+    response = TestClient(create_app()).post("/api/runs", json={"goal": "Do not switch nodes", "node_id": "worker-a"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "fleet_node_offline"
