@@ -57,8 +57,12 @@ managed computers.
 The harness listens on loopback by default. If you intentionally expose the UI
 on a network, put it behind authenticated HTTPS access control and set
 `TRUSSIUM_HARNESS_UI_ORIGINS` to the exact trusted UI origins. Browser-origin
-checks mitigate cross-site requests; they are not a substitute for network-level
-authentication.
+checks apply to both fleet management requests and the browser WebSocket. The
+stream accepts same-origin clients and explicitly trusted UI origins only. If a
+remote node cannot provide live frames, screenshot polling continues on that
+same selected node; a failed or offline target is not redirected to the hub's
+local sandbox. These checks mitigate cross-site requests; they are not a
+substitute for network-level authentication.
 
 Node registration is manual; the harness does not scan subnets or issue pairing
 codes. This keeps discovery explicit and avoids probing unrelated devices.
