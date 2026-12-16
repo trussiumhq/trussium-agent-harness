@@ -31,6 +31,14 @@ def test_fleet_nodes_crud_and_metrics(tmp_path: Path, monkeypatch) -> None:
     client_reloaded = TestClient(app_reloaded)
     assert len(client_reloaded.get("/api/nodes").json()["nodes"]) == 1
 
+    health_res = client.get("/api/nodes/health")
+    assert health_res.status_code == 200
+    assert health_res.json()["nodes"][0]["online"] is False
+
+    scan_res = client.post("/api/nodes/scan", json={"hosts": ["127.0.0.1"], "ports": [59999]})
+    assert scan_res.status_code == 200
+    assert scan_res.json() == {"discovered": []}
+
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
     assert "trussium_harness_up 1" in metrics_res.text

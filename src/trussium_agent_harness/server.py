@@ -1366,6 +1366,67 @@ def create_app(
         _save_fleet_nodes(fleet_nodes)
         return {"removed": True, "node_id": node_id}
 
+    def _node_info_url(mcp_url: str) -> str:
+        base = mcp_url.rstrip("/")
+        if base.endswith("/v1/mcp"):
+            base = base[: -len("/v1/mcp")]
+        return f"{base}/node/info"
+
+    @app.get("/api/nodes/health")
+    async def fleet_nodes_health() -> dict[str, Any]:
+        async def _probe(node: dict[str, Any]) -> dict[str, Any]:
+            url = _node_info_url(str(node.get("mcp_url") or ""))
+            try:
+                async with httpx.AsyncClient(timeout=1.5) as client:
+                    res = await client.get(url)
+                    if res.status_code == 200:
+                        return {**node, "online": True, "info": res.json()}
+            except Exception:
+                pass
+            return {**node, "online": False, "info": None}
+
+        results = await asyncio.gather(*(_probe(n) for n in fleet_nodes.values()))
+        return {"nodes": list(results)}
+
+    @app.post("/api/nodes/scan")
+    async def scan_fleet_nodes(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = payload or {}
+        ports = body.get("ports") or [8080, 8081]
+        hosts: list[str] = ["127.0.0.1"]
+        custom_hosts = body.get("hosts")
+        if isinstance(custom_hosts, list) and custom_hosts:
+            hosts = [str(h).strip() for h in custom_hosts if str(h).strip()]
+        else:
+            try:
+                local_ip = socket.gethostbyname(socket.gethostname())
+                if "." in local_ip and not local_ip.startswith("127."):
+                    prefix = ".".join(local_ip.split(".")[:3])
+                    hosts.extend(f"{prefix}.{i}" for i in range(1, 255))
+            except Exception:
+                pass
+
+        async def _check(host: str, port: int) -> dict[str, Any] | None:
+            url = f"http://{host}:{port}/node/info"
+            try:
+                async with httpx.AsyncClient(timeout=0.35) as client:
+                    res = await client.get(url)
+                    if res.status_code == 200:
+                        info = res.json()
+                        return {
+                            "node_id": info.get("node_id") or f"{host}-{port}",
+                            "mcp_url": f"http://{host}:{port}/v1/mcp",
+                            "tags": info.get("tags") or [],
+                            "policy": info.get("policy") or "ask-first",
+                            "info": info,
+                        }
+            except Exception:
+                return None
+            return None
+
+        tasks = [_check(h, int(p)) for h in hosts for p in ports]
+        found = [r for r in await asyncio.gather(*tasks) if r is not None]
+        return {"discovered": found}
+
     @app.get("/metrics")
     async def harness_metrics() -> Response:
         lines = [

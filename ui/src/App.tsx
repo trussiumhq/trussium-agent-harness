@@ -447,15 +447,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const section = window.location.pathname.split("/")[2];
     return section === "providers" || section === "models" || section === "runtime" || section === "fleet" || section === "account" ? section : "general";
   });
-  const [fleetNodes, setFleetNodes] = useState<Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; online?: boolean }>>([]);
+  const [fleetNodes, setFleetNodes] = useState<Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; online?: boolean; info?: { os?: string; cpu_count?: number; load_1m?: number; gpu_name?: string | null } | null }>>([]);
+  const [discoveredNodes, setDiscoveredNodes] = useState<Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; info?: { os?: string; cpu_count?: number; gpu_name?: string | null } }>>([]);
+  const [scanningFleet, setScanningFleet] = useState(false);
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
   const [fleetMcpUrlInput, setFleetMcpUrlInput] = useState("");
   const [fleetTagsInput, setFleetTagsInput] = useState("");
   const refreshFleetNodes = async () => {
     try {
-      const res = await fetch("/api/nodes");
+      const res = await fetch("/api/nodes/health");
       if (res.ok) {
-        const data = (await res.json()) as { nodes?: Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; online?: boolean }> };
+        const data = (await res.json()) as { nodes?: typeof fleetNodes };
         setFleetNodes(data.nodes ?? []);
       }
     } catch {
@@ -3425,6 +3427,37 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
             {settingsSection === "fleet" && (
               <div style={{ display: "grid", gap: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="button" disabled={scanningFleet} onClick={async () => {
+                      setScanningFleet(true);
+                      try {
+                        const res = await fetch("/api/nodes/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+                        if (res.ok) {
+                          const data = (await res.json()) as { discovered?: typeof discoveredNodes };
+                          setDiscoveredNodes(data.discovered ?? []);
+                        }
+                      } finally {
+                        setScanningFleet(false);
+                      }
+                    }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>{scanningFleet ? "Scanning…" : "Scan network"}</button>
+                    <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer" }}>Refresh status</button>
+                  </div>
+                </div>
+                {discoveredNodes.length > 0 && (
+                  <div style={{ display: "grid", gap: 6, padding: 10, border: "1px solid rgba(37,99,235,0.35)", borderRadius: 10 }}>
+                    <strong style={{ fontSize: 12 }}>Discovered on network</strong>
+                    {discoveredNodes.map((d) => (
+                      <div key={d.mcp_url} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
+                        <span>{d.node_id} · {d.mcp_url}{d.info?.gpu_name ? ` · ${d.info.gpu_name}` : ""}</span>
+                        <button type="button" onClick={async () => {
+                          await fetch("/api/nodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) });
+                          await refreshFleetNodes();
+                        }} style={{ padding: "4px 10px", borderRadius: 7, border: 0, background: "#2563eb", color: "white", fontWeight: 600, cursor: "pointer" }}>Connect</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div style={{ display: "grid", gap: 8, padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
                   <strong style={{ fontSize: 13 }}>Register remote workstation</strong>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr auto", gap: 8 }}>
@@ -3458,8 +3491,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   ) : fleetNodes.map((n) => (
                     <div key={n.node_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>{n.node_id}</div>
-                        <div style={{ fontSize: 12, opacity: 0.75 }}>{n.mcp_url}{n.tags && n.tags.length > 0 ? ` · ${n.tags.join(", ")}` : ""}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13 }}>
+                          <span>{n.node_id}</span>
+                          <span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.15)" : "rgba(148,163,184,0.18)", color: n.online ? "#22c55e" : "#94a3b8" }}>{n.online ? "Online" : "Offline"}</span>
+                        </div>
+                        <div style={{ fontSize: 12, opacity: 0.75 }}>{n.mcp_url}{n.tags && n.tags.length > 0 ? ` · ${n.tags.join(", ")}` : ""}{n.info ? ` · ${n.info.os ?? ""} ${n.info.cpu_count ?? ""}c${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : ""}</div>
                       </div>
                       <button type="button" onClick={async () => {
                         await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" });
