@@ -443,10 +443,30 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [updateMessage, setUpdateMessage] = useState("");
   const [updatesEnabled, setUpdatesEnabled] = useState(() => window.localStorage.getItem("trussium_updates_enabled") !== "false");
   const [automaticUpdates, setAutomaticUpdates] = useState(() => window.localStorage.getItem("trussium_updates_automatic") !== "false");
-  const [settingsSection, setSettingsSection] = useState<"general" | "providers" | "models" | "runtime" | "account">(() => {
+  const [settingsSection, setSettingsSection] = useState<"general" | "providers" | "models" | "runtime" | "fleet" | "account">(() => {
     const section = window.location.pathname.split("/")[2];
-    return section === "providers" || section === "models" || section === "runtime" || section === "account" ? section : "general";
+    return section === "providers" || section === "models" || section === "runtime" || section === "fleet" || section === "account" ? section : "general";
   });
+  const [fleetNodes, setFleetNodes] = useState<Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; online?: boolean }>>([]);
+  const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
+  const [fleetMcpUrlInput, setFleetMcpUrlInput] = useState("");
+  const [fleetTagsInput, setFleetTagsInput] = useState("");
+  const refreshFleetNodes = async () => {
+    try {
+      const res = await fetch("/api/nodes");
+      if (res.ok) {
+        const data = (await res.json()) as { nodes?: Array<{ node_id: string; mcp_url: string; tags?: string[]; policy?: string; online?: boolean }> };
+        setFleetNodes(data.nodes ?? []);
+      }
+    } catch {
+      // ignore
+    }
+  };
+  useEffect(() => {
+    if (settingsOpen && settingsSection === "fleet") {
+      void refreshFleetNodes();
+    }
+  }, [settingsOpen, settingsSection]);
   const checkForUpdates = async () => {
     if (!isTauri || !updatesEnabled) return;
     setUpdateMessage("");
@@ -3394,15 +3414,62 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button ref={settingsClose} type="button" aria-label="Close settings" onClick={() => { setSettingsOpen(false); settingsTrigger.current?.focus(); }} style={{ fontSize: 20, border: "1px solid #475569", borderRadius: 8, padding: "4px 10px", color: "#cbd5e1", cursor: "pointer" }}>×</button>
             </header>
             <nav className="settings-tabs" aria-label="Settings sections">
-              {[["settings-general", "General", "⚙"], ["settings-providers", "Providers", "♆"], ["settings-models", "Models", "▱"], ["settings-runtime", "Runtime", "▷"], ["settings-account", "Account", "♙"]].map(([id, label, icon]) => <button key={id} type="button" aria-current={settingsSection === label.toLowerCase() ? "page" : undefined} onClick={() => { setSettingsSection(label.toLowerCase() as typeof settingsSection); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${settingsSection === label.toLowerCase() ? "#93c5fd" : "#cbd5e1"}`, borderRadius: 999, padding: "7px 12px", background: settingsSection === label.toLowerCase() ? "#dbeafe" : "#eef2f7", color: settingsSection === label.toLowerCase() ? "#1d4ed8" : "#334155", cursor: "pointer", fontSize: 12, transition: "background .15s ease, border-color .15s ease, color .15s ease" }}><span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>{icon}</span>{label}</button>)}
+              {[["settings-general", "General", "⚙"], ["settings-providers", "Providers", "♆"], ["settings-models", "Models", "▱"], ["settings-runtime", "Runtime", "▷"], ["settings-fleet", "Fleet", "⊞"], ["settings-account", "Account", "♙"]].map(([id, label, icon]) => <button key={id} type="button" aria-current={settingsSection === label.toLowerCase() ? "page" : undefined} onClick={() => { setSettingsSection(label.toLowerCase() as typeof settingsSection); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${settingsSection === label.toLowerCase() ? "#93c5fd" : "#cbd5e1"}`, borderRadius: 999, padding: "7px 12px", background: settingsSection === label.toLowerCase() ? "#dbeafe" : "#eef2f7", color: settingsSection === label.toLowerCase() ? "#1d4ed8" : "#334155", cursor: "pointer", fontSize: 12, transition: "background .15s ease, border-color .15s ease, color .15s ease" }}><span aria-hidden="true" style={{ fontSize: 14, lineHeight: 1 }}>{icon}</span>{label}</button>)}
             </nav>
             <div className="settings-content">{settingsSection === "general" && <UiBuildInfo build={uiBuild} />}
         {settings && (
           <div className="settings-fields" data-settings-section={settingsSection}>
             <div className="settings-section-intro">
-              <h3>{settingsSection === "general" ? "General" : settingsSection === "providers" ? "Providers" : settingsSection === "models" ? "Models" : settingsSection === "runtime" ? "Runtime" : "Account"}</h3>
-              <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : "Manage your Trussium account, plan, and security settings."}</p>
+              <h3>{settingsSection === "general" ? "General" : settingsSection === "providers" ? "Providers" : settingsSection === "models" ? "Models" : settingsSection === "runtime" ? "Runtime" : settingsSection === "fleet" ? "Fleet" : "Account"}</h3>
+              <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : settingsSection === "fleet" ? "Register and manage remote workstations connected to your GPU/CPU hub." : "Manage your Trussium account, plan, and security settings."}</p>
             </div>
+            {settingsSection === "fleet" && (
+              <div style={{ display: "grid", gap: 12 }}>
+                <div style={{ display: "grid", gap: 8, padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
+                  <strong style={{ fontSize: 13 }}>Register remote workstation</strong>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr auto", gap: 8 }}>
+                    <input type="text" placeholder="node_id (e.g. gpu-worker-1)" value={fleetNodeIdInput} onChange={(e) => setFleetNodeIdInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                    <input type="text" placeholder="mcp_url (e.g. http://100.x.y.z:8080/v1/mcp)" value={fleetMcpUrlInput} onChange={(e) => setFleetMcpUrlInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                    <input type="text" placeholder="tags (gpu,linux)" value={fleetTagsInput} onChange={(e) => setFleetTagsInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                    <button type="button" onClick={async () => {
+                      if (!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim()) return;
+                      const res = await fetch("/api/nodes", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          node_id: fleetNodeIdInput.trim(),
+                          mcp_url: fleetMcpUrlInput.trim(),
+                          tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean),
+                          policy: "ask-first",
+                        }),
+                      });
+                      if (res.ok) {
+                        setFleetNodeIdInput("");
+                        setFleetMcpUrlInput("");
+                        setFleetTagsInput("");
+                        await refreshFleetNodes();
+                      }
+                    }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add node</button>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gap: 8 }}>
+                  {fleetNodes.length === 0 ? (
+                    <div style={{ fontSize: 12, opacity: 0.7 }}>No remote workstations registered yet.</div>
+                  ) : fleetNodes.map((n) => (
+                    <div key={n.node_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{n.node_id}</div>
+                        <div style={{ fontSize: 12, opacity: 0.75 }}>{n.mcp_url}{n.tags && n.tags.length > 0 ? ` · ${n.tags.join(", ")}` : ""}</div>
+                      </div>
+                      <button type="button" onClick={async () => {
+                        await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" });
+                        await refreshFleetNodes();
+                      }} style={{ padding: "5px 10px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", fontSize: 12, cursor: "pointer" }}>Remove</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {settingsSection === "general" && <>
             <h3 className="settings-section-title">Appearance</h3>
             <div className="settings-row">

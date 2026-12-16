@@ -1317,7 +1317,25 @@ def create_app(
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
-    fleet_nodes: dict[str, dict[str, Any]] = {}
+    fleet_file = Path(
+        os.environ.get("TRUSSIUM_HARNESS_FLEET_FILE")
+        or str(Path.home() / ".trussium" / "fleet_nodes.json")
+    )
+
+    def _load_fleet_nodes() -> dict[str, dict[str, Any]]:
+        if not fleet_file.is_file():
+            return {}
+        try:
+            raw = json.loads(fleet_file.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_fleet_nodes(nodes: dict[str, dict[str, Any]]) -> None:
+        fleet_file.parent.mkdir(parents=True, exist_ok=True)
+        fleet_file.write_text(json.dumps(nodes, indent=2), encoding="utf-8")
+
+    fleet_nodes: dict[str, dict[str, Any]] = _load_fleet_nodes()
 
     @app.get("/api/nodes")
     async def list_fleet_nodes() -> dict[str, Any]:
@@ -1337,6 +1355,7 @@ def create_app(
             "online": bool(payload.get("online", True)),
         }
         fleet_nodes[node_id] = node
+        _save_fleet_nodes(fleet_nodes)
         return {"node": node}
 
     @app.delete("/api/nodes/{node_id}")
@@ -1344,6 +1363,7 @@ def create_app(
         removed = fleet_nodes.pop(node_id, None) is not None
         if not removed:
             raise HTTPException(status_code=404, detail="Node not found")
+        _save_fleet_nodes(fleet_nodes)
         return {"removed": True, "node_id": node_id}
 
     @app.get("/metrics")
