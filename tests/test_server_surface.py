@@ -247,3 +247,47 @@ def test_targeted_run_rejects_offline_node_without_fallback(tmp_path: Path, monk
     response = TestClient(create_app()).post("/api/runs", json={"goal": "Do not switch nodes", "node_id": "worker-a"})
     assert response.status_code == 409
     assert response.json()["detail"] == "fleet_node_offline"
+
+
+def test_browser_stream_forwards_token_in_header_without_url_query(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from trussium_agent_harness import server
+
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    settings = store.get_settings().model_copy(
+        update={
+            "mcp_sandbox_url": "https://sandbox.internal/v1/mcp",
+            "mcp_sandbox_token": "node-secret",
+        }
+    )
+    store.update_settings(settings)
+    captured: dict[str, object] = {}
+
+    class FakeUpstream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def __aiter__(self):
+            async def frames():
+                yield '{"media_type":"image/png","data":"aGVsbG8="}'
+
+            return frames()
+
+    def fake_connect(url: str, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakeUpstream()
+
+    monkeypatch.setattr(server.websockets, "connect", fake_connect)
+    client = TestClient(create_app(store=store))
+
+    with client.websocket_connect("/api/browser/stream") as ws:
+        assert ws.receive_text() == '{"media_type":"image/png","data":"aGVsbG8="}'
+
+    assert captured["url"] == "wss://sandbox.internal/v1/browser/stream"
+    assert "node-secret" not in str(captured["url"])
+    assert captured["additional_headers"] == {"Authorization": "Bearer node-secret"}
