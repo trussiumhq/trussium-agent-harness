@@ -47,7 +47,14 @@ interface FleetNode {
   online?: boolean;
   last_seen?: string | null;
   capabilities?: string[];
-  info?: { os?: string; arch?: string; cpu_count?: number; load_1m?: number; gpu_name?: string | null } | null;
+  info?: {
+    os?: string;
+    arch?: string;
+    cpu_count?: number;
+    load_1m?: number;
+    gpu_name?: string | null;
+    allowed_tools?: string[];
+  } | null;
 }
 
 interface SessionRecord {
@@ -3604,6 +3611,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.online ? "Connected" : "Offline"} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : "#94a3b8" }}>{n.online ? "Connected" : "Offline"}</span></div>
                         <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
                         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(245,158,11,0.12)", color: "#fbbf24" }}>Ask before actions</span>{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
+                        <div role="group" aria-label={`Sandbox permissions for ${n.node_id}`} style={{ display: "grid", gap: 5, marginTop: 9 }}>
+                          <span style={{ fontSize: 10, color: "#94a3b8", fontWeight: 650 }}>Allowed tools</span>
+                          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                            {!n.online ? <span style={{ fontSize: 10, color: "#94a3b8" }}>Unavailable while offline</span>
+                              : !Array.isArray(n.info?.allowed_tools) ? <span style={{ fontSize: 10, color: "#fbbf24" }}>Not reported by Sandbox</span>
+                                : n.info.allowed_tools.includes("all") ? <span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(245,158,11,0.15)", color: "#fbbf24" }}>All tools allowed by Sandbox</span>
+                                  : n.info.allowed_tools.length === 0 ? <span style={{ fontSize: 10, color: "#94a3b8" }}>No tools allowed</span>
+                                    : n.info.allowed_tools.map((tool) => <span key={tool} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(148,163,184,0.13)", color: "#cbd5e1", overflowWrap: "anywhere" }}>{tool}</span>)}
+                          </div>
+                        </div>
                       </div>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                         <button type="button" onClick={async () => { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/test`, { method: "POST" }); if (!res.ok) setFleetMessage("Connection test failed. Check the node URL, token, and network."); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", fontSize: 11, cursor: "pointer" }}>Test connection</button>
