@@ -47,6 +47,7 @@ interface FleetNode {
   online?: boolean;
   last_seen?: string | null;
   capabilities?: string[];
+  approval_configured?: boolean;
   info?: {
     os?: string;
     arch?: string;
@@ -484,6 +485,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
   const [fleetMcpUrlInput, setFleetMcpUrlInput] = useState("");
   const [fleetMcpTokenInput, setFleetMcpTokenInput] = useState("");
+  const [fleetApprovalSecretInput, setFleetApprovalSecretInput] = useState("");
   const [fleetTagsInput, setFleetTagsInput] = useState("");
   const [fleetMessage, setFleetMessage] = useState("");
   const refreshFleetNodes = async () => {
@@ -1461,7 +1463,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const res = await fetch(`${API_BASE}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(body ?? {}), node_id: selectedFleetNodeId || null }),
+        body: JSON.stringify({ ...(body ?? {}), node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
       });
       const text = await res.text();
       let data: { url?: string; image_data?: string; image_media_type?: string; detail?: string } = {};
@@ -3582,28 +3584,29 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             {settingsSection === "fleet" && (
               <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use a unique <code>MCP_SANDBOX_TOKEN</code> for each node and connect over a trusted private network. This hub stores the bearer token and does not show it again.</p>
+                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use unique <code>MCP_SANDBOX_TOKEN</code> and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> values for each node, and connect over a trusted private network. This hub stores both credentials locally and never returns them from its API.</p>
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
                 <section aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
-                  <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Set <code>SANDBOX_NODE_ID</code> and <code>MCP_SANDBOX_TOKEN</code> on the Sandbox host, then enter the matching node ID, private-network endpoint, and token here.</p></div>
+                  <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here.</p></div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => setFleetNodeIdInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://100.x.y.z:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => setFleetMcpUrlInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node bearer token<input aria-label="Node bearer token" type="password" autoComplete="new-password" placeholder="Paste the node token" value={fleetMcpTokenInput} onChange={(e) => setFleetMcpTokenInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Fleet approval secret<input aria-label="Fleet approval secret" type="password" autoComplete="new-password" placeholder="At least 32 random bytes" value={fleetApprovalSecretInput} onChange={(e) => setFleetApprovalSecretInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   </div>
                   <label style={{ display: "grid", gap: 4, fontSize: 11, maxWidth: 420 }}>Labels (optional)<input type="text" placeholder="e.g. linux, gpu" value={fleetTagsInput} onChange={(e) => setFleetTagsInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim()} onClick={async () => {
+                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32} onClick={async () => {
                       setFleetMessage("");
-                      const res = await fetch("/api/nodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
+                      const res = await fetch("/api/nodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
                       const data = await res.json().catch(() => ({}));
                       if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not add this computer."); return; }
-                      setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetTagsInput("");
+                      setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetTagsInput("");
                       await refreshFleetNodes();
                       setFleetMessage("Computer saved. Test the connection before selecting it for a run.");
                     }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>Connect computer</button>
-                    <span style={{ color: "#94a3b8", fontSize: 11 }}>Harness approval settings apply to hub-routed actions. Disconnecting removes this hub’s saved token; rotate the Sandbox token to revoke other holders.</span>
+                    <span style={{ color: "#94a3b8", fontSize: 11 }}>Mutating actions require Harness approval and a matching Sandbox approval secret. Disconnecting removes this hub’s saved credentials; rotate both Sandbox credentials to revoke other holders.</span>
                   </div>
                   {fleetMessage && <div role="status" style={{ fontSize: 12, color: "#93c5fd" }}>{fleetMessage}</div>}
                 </section>
@@ -3613,7 +3616,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.online ? "Connected" : "Offline"} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : "#94a3b8" }}>{n.online ? "Connected" : "Offline"}</span></div>
                         <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
-                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
+                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: n.approval_configured ? "rgba(34,197,94,0.13)" : "rgba(245,158,11,0.12)", color: n.approval_configured ? "#4ade80" : "#fbbf24" }}>{n.approval_configured ? "Approval secret configured" : "Mutations disabled: configure approval secret"}</span>{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
                         <div role="group" aria-label={`Sandbox permissions for ${n.node_id}`} style={{ display: "grid", gap: 5, marginTop: 9 }}>
                           <span style={{ fontSize: 10, color: "#94a3b8", fontWeight: 650 }}>Allowed tools</span>
                           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>

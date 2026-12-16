@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,9 +29,10 @@ from trussium_agent_harness.server import create_app
 
 
 class _SandboxProcess:
-    def __init__(self, node_id: str, token: str, workspace: Path, port: int, log: Path) -> None:
+    def __init__(self, node_id: str, token: str, approval_secret: str, workspace: Path, port: int, log: Path) -> None:
         self.node_id = node_id
         self.token = token
+        self.approval_secret = approval_secret
         self.workspace = workspace
         self.port = port
         self.log = log
@@ -56,6 +58,7 @@ class _SandboxProcess:
             ),
             "SANDBOX_NODE_TOKEN": self.token,
             "MCP_SANDBOX_TOKEN": self.token,
+            "SANDBOX_FLEET_APPROVAL_SECRET": self.approval_secret,
         }
         self.process = subprocess.Popen(
             [
@@ -170,10 +173,10 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
     page_url = f"http://127.0.0.1:{web_server.server_port}/node-a"
 
     node_a = _SandboxProcess(
-        "node-a", "node-a-token-v1", tmp_path / "workspace-a", _free_port(), tmp_path / "node-a.log"
+        "node-a", "node-a-token-v1", "a" * 40, tmp_path / "workspace-a", _free_port(), tmp_path / "node-a.log"
     )
     node_b = _SandboxProcess(
-        "node-b", "node-b-token", tmp_path / "workspace-b", _free_port(), tmp_path / "node-b.log"
+        "node-b", "node-b-token", "b" * 40, tmp_path / "workspace-b", _free_port(), tmp_path / "node-b.log"
     )
     node_a.workspace.mkdir(parents=True)
     (node_a.workspace / "a-only.txt").write_text("belongs to node A", encoding="utf-8")
@@ -182,6 +185,8 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
 
     approval_seen = threading.Event()
     approval_payload: dict[str, Any] = {}
+    direct_run_started = threading.Event()
+    direct_run_release = threading.Event()
 
     class DeterministicHarness:
         def __init__(self, config: Any, prompt: Any, on_event: Any) -> None:
@@ -198,12 +203,26 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
         def set_subagent_cancel_checker(self, _checker: Any) -> None:
             return
 
+        def set_approval_header_provider(self, provider: Any) -> None:
+            self.approval_header_provider = provider
+
+        def set_approval_run_id_provider(self, provider: Any) -> None:
+            self.approval_run_id_provider = provider
+
         def run(self, _goal: str, **_kwargs: Any) -> SimpleNamespace:
+            if _goal == "Hold for direct computer control":
+                direct_run_started.set()
+                direct_run_release.wait(timeout=15)
+                return SimpleNamespace(status="complete", steps=1, final_answer="ready")
             args = {"url": page_url}
             if not self.prompt("browser_navigate", args):
                 self.on_event({"type": "tool_denied", "step": 1, "tool": "browser_navigate"})
                 return SimpleNamespace(status="complete", steps=1, final_answer="denied")
-            result = self.sandbox.call_tool("browser_navigate", args)
+            result = self.sandbox.call_tool(
+                "browser_navigate", args,
+                approval_header=self.approval_header_provider("browser_navigate", args),
+                run_id=self.approval_run_id_provider(),
+            )
             self.on_event(
                 {
                     "type": "tool_executed",
@@ -238,19 +257,28 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                         "node_id": node.node_id,
                         "mcp_url": node.mcp_url,
                         "mcp_token": node.token,
+                        "approval_secret": node.approval_secret,
                         "policy": "ask-first",
                     },
                 )
                 assert response.status_code == 200
                 assert node.token not in response.text
+                assert node.approval_secret not in response.text
                 connected = client.post(f"/api/nodes/{node.node_id}/test")
                 assert connected.status_code == 200
                 assert connected.json()["node"]["online"] is True
 
+            unscoped_remote_action = client.post(
+                "/api/browser/navigate", json={"node_id": "node-a", "url": page_url}
+            )
+            assert unscoped_remote_action.status_code == 409
+            assert unscoped_remote_action.json()["detail"] == "remote_mutation_requires_active_run"
+            assert _PageHandler.requested_paths == []
+
             offline_url = f"http://127.0.0.1:{_free_port()}/v1/mcp"
             assert client.post(
                 "/api/nodes",
-                json={"node_id": "node-offline", "mcp_url": offline_url, "mcp_token": "offline-token"},
+                json={"node_id": "node-offline", "mcp_url": offline_url, "mcp_token": "offline-token", "approval_secret": "c" * 40},
             ).status_code == 200
             assert client.post("/api/nodes/node-offline/test").json()["node"]["online"] is False
 
@@ -268,6 +296,13 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
 
             allowed = _mcp_call(node_a.mcp_url, node_a.token, "tools/list", {})
             assert allowed.status_code == 200
+            unauthenticated_mutation = _mcp_call(
+                node_a.mcp_url, node_a.token, "tools/call",
+                {"name": "browser_navigate", "arguments": {"url": page_url}},
+            )
+            assert unauthenticated_mutation.status_code == 200
+            assert "approval permit required" in unauthenticated_mutation.text
+            assert page_url not in _PageHandler.requested_paths
             tools = {tool["name"] for tool in allowed.json()["result"]["tools"]}
             assert {"read_file", "browser_navigate"}.issubset(tools)
             assert "run_command" not in tools
@@ -433,6 +468,53 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert denied_action["node_id"] == "node-a"
             assert "/node-a" in _PageHandler.requested_paths
 
+            direct_run = client.post(
+                "/api/runs",
+                json={"goal": "Hold for direct computer control", "node_id": "node-a"},
+            )
+            assert direct_run.status_code == 201
+            direct_run_id = direct_run.json()["id"]
+            assert direct_run_started.wait(timeout=10)
+            panel_url = f"http://127.0.0.1:{web_server.server_port}/panel-control"
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                action_future = pool.submit(
+                    client.post,
+                    "/api/browser/navigate",
+                    json={"node_id": "node-a", "run_id": direct_run_id, "url": panel_url},
+                )
+                decision = None
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    decision = client.post(
+                        f"/api/runs/{direct_run_id}/approve", json={"approved": True}
+                    )
+                    if decision.status_code == 200:
+                        break
+                    assert decision.status_code == 409
+                    time.sleep(0.05)
+                assert decision is not None and decision.status_code == 200
+                panel_response = action_future.result(timeout=10)
+            assert panel_response.status_code == 200, panel_response.text
+            assert "/panel-control" in _PageHandler.requested_paths
+            direct_run_release.set()
+            assert _wait_for_run(client, direct_run_id)["status"] == "complete"
+            direct_events = _events_for_run(client, direct_run_id)
+            direct_approval = next(
+                event for event in direct_events if event["type"] == "approval_required"
+            )
+            direct_action = next(
+                event for event in direct_events
+                if event["type"] == "computer_use"
+                and event.get("tool") == "browser_navigate"
+                and event.get("success")
+            )
+            assert direct_approval["run_id"] == direct_run_id
+            assert direct_approval["node_id"] == "node-a"
+            assert direct_approval["tool"] == "browser_navigate"
+            assert direct_approval["arguments"] == {"url": panel_url}
+            assert direct_action["run_id"] == direct_run_id
+            assert direct_action["node_id"] == "node-a"
+
             # A disconnected/offline target is rejected. The run keeps its
             # persisted node ID and is never redirected to the healthy peer.
             node_b.stop()
@@ -456,6 +538,7 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             # old hub secret; refreshing the registration restores health.
             node_a.stop()
             node_a.token = "node-a-token-v2"
+            node_a.approval_secret = "d" * 40
             node_a.start()
             assert httpx.get(
                 f"http://127.0.0.1:{node_a.port}/node/info",
@@ -469,6 +552,7 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                     "node_id": "node-a",
                     "mcp_url": node_a.mcp_url,
                     "mcp_token": node_a.token,
+                    "approval_secret": node_a.approval_secret,
                     "policy": "ask-first",
                 },
             )
@@ -483,6 +567,7 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                 "/api/runs", json={"goal": "Deleted nodes cannot be targeted", "node_id": "node-a"}
             ).status_code == 404
     finally:
+        direct_run_release.set()
         node_a.stop()
         node_b.stop()
         web_server.shutdown()

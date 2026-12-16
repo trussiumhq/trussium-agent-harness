@@ -324,6 +324,7 @@ def test_browser_stream_screenshot_fallback_stays_on_selected_node(
                     "mcp_url": "http://node-b.internal:8080/v1/mcp",
                     "mcp_token": "node-b-secret",
                     "online": True,
+                    "capabilities": ["browser"],
                 }
             }
         ),
@@ -359,7 +360,9 @@ def test_browser_stream_screenshot_fallback_stays_on_selected_node(
         async def __aexit__(self, *_args):
             return None
 
-    monkeypatch.setattr(server.websockets, "connect", lambda *_args, **_kwargs: FailedUpstream())
+    monkeypatch.setattr(
+        server.websockets, "connect", lambda *_args, **_kwargs: FailedUpstream()
+    )
     store = HarnessStore(db_path=tmp_path / "harness.db")
     client = TestClient(create_app(store=store, sandbox_factory=FakeSandbox))
 
@@ -374,3 +377,43 @@ def test_browser_stream_screenshot_fallback_stays_on_selected_node(
     assert requests == [
         ("http://node-b.internal:8080/v1/mcp", "node-b-secret", "browser_screenshot")
     ]
+
+
+def test_browser_stream_closes_when_screenshot_fallback_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trussium_agent_harness import server
+
+    fleet_path = tmp_path / "fleet_nodes.json"
+    fleet_path.write_text(
+        json.dumps(
+            {
+                "node-b": {
+                    "node_id": "node-b",
+                    "mcp_url": "http://node-b.internal:8080/v1/mcp",
+                    "mcp_token": "node-b-secret",
+                    "online": True,
+                    "capabilities": [],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(fleet_path))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+
+    class FailedUpstream:
+        async def __aenter__(self):
+            raise OSError("live stream unavailable")
+
+        async def __aexit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(server.websockets, "connect", lambda *_args, **_kwargs: FailedUpstream())
+    client = TestClient(create_app(store=HarnessStore(db_path=tmp_path / "harness.db")))
+
+    with client.websocket_connect("/api/browser/stream?node_id=node-b") as ws:
+        close_message = ws.receive()
+
+    assert close_message["type"] == "websocket.close"
+    assert close_message["code"] == 1011

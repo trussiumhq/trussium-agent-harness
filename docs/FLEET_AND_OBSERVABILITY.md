@@ -19,6 +19,8 @@ export SANDBOX_NODE_TOKEN="$NODE_TOKEN"
 export SANDBOX_NODE_TAGS="gpu,linux"
 export SANDBOX_NODE_POLICY="ask-first"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
+# Generate a unique approval secret per node and enter the same value in Harness.
+export SANDBOX_FLEET_APPROVAL_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 # Optional: this explicit list replaces the restricted fleet default.
 export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
 trussium-mcp-sandbox
@@ -38,12 +40,15 @@ permission list is unavailable while the node is offline, and offline nodes
 cannot be selected for runs.
 
 In **Settings → Fleet → Add a computer**, enter the exact `SANDBOX_NODE_ID`,
-the node's private MCP URL (for example `http://100.x.y.z:8080/v1/mcp`), and its
-token. Click **Test connection**. The token is saved on the hub in
+the node's private MCP URL (for example `http://100.x.y.z:8080/v1/mcp`), its
+bearer token, and the matching `SANDBOX_FLEET_APPROVAL_SECRET`. Use a unique
+approval secret for each node. Both credentials must be at least 32 bytes for
+remote mutations; nodes without the approval secret remain read-only through
+the Harness. Click **Test connection**. The credentials are saved on the hub in
 `~/.trussium/fleet_nodes.json`; the directory is restricted to mode `0700`, the
-file to `0600`, and the API never returns the credential. The local file is not
-encrypted, so protect the hub's OS account and disk. Disconnect the node in the
-Harness and rotate its token on the node to revoke/replace access.
+file to `0600`, and the API never returns either credential. The local file is
+not encrypted, so protect the hub's OS account and disk. Disconnect the node
+in the Harness and rotate both node credentials to revoke/replace access.
 
 Select a verified node in the composer’s **Run on** control. Remote side effects
 always ask for approval, even when local runs use automatic approval; a
@@ -67,7 +72,10 @@ denied action, and checks Files isolation across workspaces, unavailable Desktop
 capabilities, offline-node rejection, credential rotation, and workspace/tool
 policy boundaries. This is a deterministic CI integration test;
 it does not replace validation on a real private network with independently
-managed computers.
+managed computers. Each approved remote mutation receives a short-lived,
+single-use signed permit bound to the node, run ID, tool, and exact arguments.
+The Sandbox checks `X-Trussium-Run-ID` against the signed claim and consumes
+each permit once.
 
 The harness listens on loopback by default. If you intentionally expose the UI
 on a network, put it behind authenticated HTTPS access control and set
