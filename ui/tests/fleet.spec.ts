@@ -5,7 +5,8 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.goto("/settings/fleet");
 
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-  await expect(page.getByText(/Set SANDBOX_NODE_ID, MCP_SANDBOX_TOKEN, and SANDBOX_FLEET_APPROVAL_SECRET/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
+  await expect(page.getByLabel("Fleet approval secret")).toBeVisible();
   await expect(page.getByText(/Mutating actions require Harness approval/)).toBeVisible();
   await expect(page.getByText("Ask before actions", { exact: true })).toHaveCount(0);
 

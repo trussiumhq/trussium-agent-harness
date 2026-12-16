@@ -120,9 +120,14 @@ Tempo or ships preconfigured fleet dashboards.
 Start the lightweight observability stack on your hub machine:
 
 ```bash
+cp .env.example .env
+# Edit .env and replace the placeholder with a unique long random password.
+chmod 600 .env
 docker compose -f docker-compose.observability.yml up -d
 ```
 
-- **Prometheus**: `http://localhost:9090` (scrapes `/metrics` on `:8787` and `:8080`)
-- **Tempo**: `http://localhost:3200` (OTLP gRPC on `:4317`, HTTP on `:4318`)
-- **Grafana**: `http://localhost:3000`
+- Published ports bind to `127.0.0.1`; this compose file is for local use and is not a remotely exposed observability service.
+- **Prometheus**: `http://localhost:9090`. Its scrape targets are configured in `observability/prometheus.yml`; verify they match services reachable from the Prometheus container before relying on collected metrics.
+- **Tempo**: query endpoint `http://localhost:3200` with OTLP listeners on `:4317` and `:4318`. Harness traces are not currently exported to Tempo, so it remains empty unless another instrumented service sends traces.
+- **Grafana**: `http://localhost:3000`, sign in as `admin` using the password set in `.env`.
+- Do not commit `.env`. The checked-in `.env.example` contains only a placeholder.
