@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: trussium-agent-harness
+    static_configs:
+      - targets: ["host.docker.internal:8787"]
+
+  - job_name: trussium-mcp-sandbox
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
