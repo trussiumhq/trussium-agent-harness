@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from trussium_agent_harness.server import create_app
 
 
-def test_fleet_nodes_crud_and_metrics() -> None:
+def test_fleet_nodes_crud_and_metrics(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet_nodes.json"))
     app = create_app()
     client = TestClient(app)
 
@@ -22,6 +25,11 @@ def test_fleet_nodes_crud_and_metrics() -> None:
     )
     assert create_res.status_code == 200
     assert create_res.json()["node"]["node_id"] == "workstation-1"
+
+    # Verify persistence across app restarts
+    app_reloaded = create_app()
+    client_reloaded = TestClient(app_reloaded)
+    assert len(client_reloaded.get("/api/nodes").json()["nodes"]) == 1
 
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
