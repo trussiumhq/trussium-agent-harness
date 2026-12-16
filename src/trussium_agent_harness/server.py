@@ -1788,7 +1788,14 @@ def create_app(
                         }
                     )
                     await asyncio.sleep(1.0)
-            except (WebSocketDisconnect, HTTPException):
+            except WebSocketDisconnect:
+                return
+            except HTTPException:
+                # The accepted websocket must not remain open without frames when
+                # screenshot fallback cannot reach the selected sandbox.
+                await websocket.close(
+                    code=1011, reason="Browser screenshot unavailable"
+                )
                 return
 
     assets_dir = ui_dir / "assets"
