@@ -3763,7 +3763,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         {browserError && <div role="alert" style={{ fontSize: 11, color: isLight ? "#b91c1c" : "#fca5a5", marginBottom: 6 }}>{browserError}</div>}
         {previewSrc ? (
           <div>
-            <div style={{ position: "relative" }}>
+            <div
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (browserLoading) return;
+                if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab" || e.key === "Backspace") {
+                  e.preventDefault();
+                  void callBrowserApi("/api/browser/key", { key: e.key });
+                }
+              }}
+              style={{ position: "relative", outline: "none" }}
+            >
               <img
                 src={previewSrc}
                 alt="Live agent viewport"
@@ -3772,7 +3782,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   if (browserLoading) return;
                   void callBrowserApi("/api/browser/scroll", { delta_y: Math.round(e.deltaY) });
                 }}
-                title="Click or scroll on the viewport to interact with the browser"
+                title="Click, scroll, or press Enter/Tab/Escape on the viewport to interact with the browser"
                 style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
               />
               {viewportCursor && (
@@ -3782,16 +3792,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     position: "absolute",
                     left: `${viewportCursor.xPct}%`,
                     top: `${viewportCursor.yPct}%`,
-                    width: 14,
-                    height: 14,
-                    borderRadius: "50%",
-                    border: "2px solid #3b82f6",
-                    background: "rgba(59, 130, 246, 0.28)",
-                    transform: "translate(-50%, -50%)",
+                    transform: "translate(-2px, -2px)",
+                    transition: "left 160ms ease-out, top 160ms ease-out",
                     pointerEvents: "none",
-                    boxShadow: "0 0 0 2px rgba(255,255,255,0.7)",
+                    filter: "drop-shadow(0 1px 3px rgba(0,0,0,0.45))",
                   }}
-                />
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                    <path d="M5 3L19 12L12 13.5L9 20L5 3Z" fill="#2563eb" stroke="#ffffff" strokeWidth="1.6" strokeLinejoin="round" />
+                  </svg>
+                </span>
               )}
             </div>
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
