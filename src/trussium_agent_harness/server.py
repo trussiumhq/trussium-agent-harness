@@ -12,6 +12,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
@@ -25,8 +26,6 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from trussium_agent_harness.harness_surface import HarnessSurface
-from trussium_agent_harness.trace_refiner import propose_from_trace
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
@@ -35,6 +34,7 @@ from trussium_agent_harness.config import (
     HarnessConfig,
     RuntimeTarget,
 )
+from trussium_agent_harness.harness_surface import HarnessSurface
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
 from trussium_agent_harness.model_discovery import (
     ModelCatalog,
@@ -54,6 +54,7 @@ from trussium_agent_harness.store import (
     SessionRecord,
     SessionUpdate,
 )
+from trussium_agent_harness.trace_refiner import propose_from_trace
 
 
 class ProjectMemoryUpdate(BaseModel):
@@ -1353,16 +1354,30 @@ def create_app(
         capability: str,
         run_id: str | None = None,
     ) -> dict[str, Any]:
+        tool_started = time.monotonic()
+        metric_recorded = False
+
+        def record_tool(outcome: str) -> None:
+            nonlocal metric_recorded
+            if metric_recorded:
+                return
+            metric_recorded = True
+            _record_fleet_tool_metric(
+                node_id or "local", tool_name, outcome, time.monotonic() - tool_started
+            )
+
         run_state: _ActiveRun | None = None
         if run_id:
             with runs_lock:
                 run_state = active_runs.get(run_id)
             if run_state is None:
+                record_tool("failure")
                 raise HTTPException(status_code=404, detail="run_not_active")
 
         node_name = node_id or "This computer"
 
         def reject(status_code: int, detail: str) -> None:
+            record_tool("failure")
             if run_state is not None:
                 run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": detail})
             raise HTTPException(status_code=status_code, detail=detail)
@@ -1392,20 +1407,24 @@ def create_app(
                 raise HTTPException(status_code=502, detail=str(error or f"{tool_name}_failed"))
             output = dict(structured)
         except HTTPException as exc:
+            record_tool("failure")
             if run_state is not None:
                 run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": exc.detail})
             raise
         except httpx.RequestError as exc:
+            record_tool("failure")
             detail = "Computer tools are unavailable. Check the selected Sandbox connection."
             if run_state is not None:
                 run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": detail})
             raise HTTPException(status_code=503, detail=detail) from exc
         except httpx.HTTPStatusError as exc:
+            record_tool("failure")
             detail = f"Sandbox rejected {tool_name} (HTTP {exc.response.status_code})."
             if run_state is not None:
                 run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": detail})
             raise HTTPException(status_code=502, detail=detail) from exc
         except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            record_tool("failure")
             if run_state is not None:
                 run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": False, "error": str(exc)})
             raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -1414,6 +1433,7 @@ def create_app(
 
         if run_state is not None:
             run_state.push({"type": "computer_use", "run_id": run_id, "node_id": node_id, "node_name": node_name, "tool": tool_name, "success": True})
+        record_tool("success")
         return output
 
     @app.post("/api/desktop/screenshot")
@@ -1691,6 +1711,64 @@ def create_app(
 
     fleet_nodes: dict[str, dict[str, Any]] = _load_fleet_nodes()
 
+    # Process-local observations intentionally reset on restart. Persisted node
+    # status can be stale, so metrics start offline until an authenticated probe.
+    metrics_lock = threading.Lock()
+    probe_observations: dict[str, dict[str, Any]] = {}
+    probe_duration_buckets = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0)
+    probe_histograms: dict[str, dict[str, Any]] = {}
+    tool_histograms: dict[tuple[str, str, str], dict[str, Any]] = {}
+    tool_call_counts: dict[tuple[str, str, str], int] = {}
+
+    def _metric_label(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+    def _record_histogram(store: dict[Any, dict[str, Any]], key: Any, duration: float) -> None:
+        histogram = store.setdefault(
+            key,
+            {"count": 0, "sum": 0.0, "buckets": [0] * len(probe_duration_buckets)},
+        )
+        histogram["count"] += 1
+        histogram["sum"] += duration
+        for index, bound in enumerate(probe_duration_buckets):
+            if duration <= bound:
+                histogram["buckets"][index] += 1
+
+    def _stored_last_seen(node: Mapping[str, Any]) -> float:
+        value = node.get("last_seen")
+        if not isinstance(value, str) or not value:
+            return 0.0
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+
+    def _record_probe_metric(node_id: str, online: bool, duration: float) -> None:
+        with metrics_lock:
+            observation = probe_observations.setdefault(node_id, {"online": False, "last_seen": 0.0})
+            observation["online"] = online
+            if online:
+                observation["last_seen"] = time.time()
+            _record_histogram(probe_histograms, node_id, duration)
+
+    def _record_fleet_tool_metric(
+        node_id: str, tool_name: str, outcome: str, duration: float
+    ) -> None:
+        # Tool names come from the fixed computer-tools API; normalize any
+        # unexpected internal caller to keep Prometheus cardinality bounded.
+        allowed_tools = {
+            "browser_navigate", "browser_click", "browser_click_at", "browser_type_text",
+            "browser_scroll", "browser_back", "browser_forward", "browser_screenshot",
+            "desktop_screenshot", "desktop_click", "desktop_type", "desktop_scroll",
+            "search_files", "read_file",
+        }
+        tool = tool_name if tool_name in allowed_tools else "other"
+        result = outcome if outcome in {"success", "failure"} else "failure"
+        key = (node_id, tool, result)
+        with metrics_lock:
+            tool_call_counts[key] = tool_call_counts.get(key, 0) + 1
+            _record_histogram(tool_histograms, key, duration)
+
     @app.get("/api/nodes")
     async def list_fleet_nodes() -> dict[str, Any]:
         return {"nodes": [_public_fleet_node(node) for node in fleet_nodes.values()]}
@@ -1719,6 +1797,8 @@ def create_app(
         }
         fleet_nodes[node_id] = node
         _save_fleet_nodes(fleet_nodes)
+        with metrics_lock:
+            probe_observations[node_id] = {"online": False, "last_seen": 0.0}
         return {"node": _public_fleet_node(node)}
 
     @app.delete("/api/nodes/{node_id}")
@@ -1727,6 +1807,9 @@ def create_app(
         if not removed:
             raise HTTPException(status_code=404, detail="Node not found")
         _save_fleet_nodes(fleet_nodes)
+        with metrics_lock:
+            probe_observations.pop(node_id, None)
+            probe_histograms.pop(node_id, None)
         return {"removed": True, "node_id": node_id}
 
     def _node_info_url(mcp_url: str) -> str:
@@ -1736,17 +1819,24 @@ def create_app(
         return f"{base}/node/info"
 
     async def _probe(node: dict[str, Any]) -> dict[str, Any]:
+        started = time.monotonic()
         url = _node_info_url(str(node.get("mcp_url") or ""))
+        online = False
+        info: dict[str, Any] | None = None
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:
-                res = await client.get(url, headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"})
+                res = await client.get(
+                    url,
+                    headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"},
+                )
                 if res.status_code == 200:
                     info = _safe_node_info(res.json())
                     if info.get("node_id") == node.get("node_id"):
-                        return {**node, "online": True, "info": info}
-        except Exception:
+                        online = True
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             pass
-        return {**node, "online": False, "info": None}
+        _record_probe_metric(str(node.get("node_id") or "unknown"), online, time.monotonic() - started)
+        return {**node, "online": online, "info": info if online else None}
 
     @app.get("/api/nodes/health")
     async def fleet_nodes_health() -> dict[str, Any]:
@@ -1784,7 +1874,62 @@ def create_app(
             "# HELP trussium_harness_fleet_nodes_total Registered fleet workstation nodes.",
             "# TYPE trussium_harness_fleet_nodes_total gauge",
             f"trussium_harness_fleet_nodes_total {len(fleet_nodes)}",
+            "# HELP trussium_harness_fleet_node_online Whether the node passed its latest authenticated health probe.",
+            "# TYPE trussium_harness_fleet_node_online gauge",
+            "# HELP trussium_harness_fleet_node_last_seen_timestamp_seconds Unix timestamp of the last successful authenticated probe; 0 means never seen in this process.",
+            "# TYPE trussium_harness_fleet_node_last_seen_timestamp_seconds gauge",
+            "# HELP trussium_harness_fleet_node_probe_duration_seconds Authenticated fleet health probe duration.",
+            "# TYPE trussium_harness_fleet_node_probe_duration_seconds histogram",
+            "# HELP trussium_harness_computer_tool_calls_total Direct Browser, Desktop, and Files panel tool calls.",
+            "# TYPE trussium_harness_computer_tool_calls_total counter",
+            "# HELP trussium_harness_computer_tool_duration_seconds Duration of direct Browser, Desktop, and Files panel tool calls.",
+            "# TYPE trussium_harness_computer_tool_duration_seconds histogram",
         ]
+        with metrics_lock:
+            for node_id in fleet_nodes:
+                node = fleet_nodes[node_id]
+                observation = probe_observations.get(
+                    node_id, {"online": False, "last_seen": _stored_last_seen(node)}
+                )
+                labels = f'node_id="{_metric_label(node_id)}"'
+                lines.append(
+                    f"trussium_harness_fleet_node_online{{{labels}}} "
+                    f"{1 if observation['online'] else 0}"
+                )
+                lines.append(
+                    f"trussium_harness_fleet_node_last_seen_timestamp_seconds{{{labels}}} "
+                    f"{observation['last_seen']:.3f}"
+                )
+                histogram = probe_histograms.get(
+                    node_id,
+                    {"count": 0, "sum": 0.0, "buckets": [0] * len(probe_duration_buckets)},
+                )
+                for index, bound in enumerate(probe_duration_buckets):
+                    lines.append(
+                        "trussium_harness_fleet_node_probe_duration_seconds_bucket"
+                        f'{{{labels},le="{bound:g}"}} {histogram["buckets"][index]}'
+                    )
+                lines.extend([
+                    f'trussium_harness_fleet_node_probe_duration_seconds_bucket{{{labels},le="+Inf"}} {histogram["count"]}',
+                    f"trussium_harness_fleet_node_probe_duration_seconds_sum{{{labels}}} {histogram['sum']:.6f}",
+                    f"trussium_harness_fleet_node_probe_duration_seconds_count{{{labels}}} {histogram['count']}",
+                ])
+            for (node_id, tool, outcome), count in sorted(tool_call_counts.items()):
+                labels = f'node_id="{_metric_label(node_id)}",tool="{_metric_label(tool)}",outcome="{outcome}"'
+                lines.append(
+                    f"trussium_harness_computer_tool_calls_total{{{labels}}} {count}"
+                )
+                histogram = tool_histograms[(node_id, tool, outcome)]
+                for index, bound in enumerate(probe_duration_buckets):
+                    lines.append(
+                        "trussium_harness_computer_tool_duration_seconds_bucket"
+                        f'{{{labels},le="{bound:g}"}} {histogram["buckets"][index]}'
+                    )
+                lines.extend([
+                    f'trussium_harness_computer_tool_duration_seconds_bucket{{{labels},le="+Inf"}} {histogram["count"]}',
+                    f"trussium_harness_computer_tool_duration_seconds_sum{{{labels}}} {histogram['sum']:.6f}",
+                    f"trussium_harness_computer_tool_duration_seconds_count{{{labels}}} {histogram['count']}",
+                ])
         return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     @app.get("/")

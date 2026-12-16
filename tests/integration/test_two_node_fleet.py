@@ -310,6 +310,26 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             )
             assert cross_node_file.status_code == 502
 
+            # Fleet metrics expose useful health, latency, and bounded tool
+            # outcomes without leaking endpoint URLs, credentials, or paths.
+            metrics = client.get("/metrics")
+            assert metrics.status_code == 200
+            metric_text = metrics.text
+            assert 'trussium_harness_fleet_node_online{node_id="node-a"} 1' in metric_text
+            assert 'trussium_harness_fleet_node_online{node_id="node-b"} 1' in metric_text
+            probe_count = next(
+                int(line.rsplit(" ", 1)[1])
+                for line in metric_text.splitlines()
+                if line.startswith('trussium_harness_fleet_node_probe_duration_seconds_count{node_id="node-a"}')
+            )
+            assert probe_count >= 1
+            assert 'trussium_harness_computer_tool_calls_total{node_id="node-a",tool="read_file",outcome="failure"} 1' in metric_text
+            assert 'trussium_harness_computer_tool_calls_total{node_id="node-b",tool="read_file",outcome="success"} 1' in metric_text
+            assert node_a.token not in metric_text
+            assert node_b.token not in metric_text
+            assert node_a.mcp_url not in metric_text
+            assert "b-only.txt" not in metric_text
+
             node_capabilities = client.get("/api/computer/capabilities?node_id=node-a")
             assert node_capabilities.status_code == 200
             assert node_capabilities.json()["capabilities"] == ["browser", "files"]
@@ -376,6 +396,9 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert panel_event["node_id"] == "node-a"
             assert panel_event["tool"] == "read_file"
             assert panel_event["success"] is True
+            post_run_metrics = client.get("/metrics").text
+            assert 'trussium_harness_computer_tool_calls_total{node_id="node-a",tool="read_file",outcome="success"} 1' in post_run_metrics
+            assert 'trussium_harness_computer_tool_duration_seconds_count{node_id="node-a",tool="read_file",outcome="success"} 1' in post_run_metrics
             assert "/node-a" in _PageHandler.requested_paths
             assert "/node-b" not in _PageHandler.requested_paths
 
