@@ -21,6 +21,7 @@ def test_fleet_nodes_crud_and_metrics(tmp_path: Path, monkeypatch) -> None:
             "node_id": "workstation-1",
             "mcp_url": "http://10.0.0.5:8080/v1/mcp",
             "mcp_token": "node-secret",
+            "confirm_insecure_http": True,
             "tags": ["gpu"],
             "policy": "ask-first",
         },
@@ -66,6 +67,7 @@ def test_metrics_escape_node_id_labels(tmp_path: Path, monkeypatch) -> None:
             "node_id": node_id,
             "mcp_url": "http://127.0.0.1:8080/v1/mcp",
             "mcp_token": "secret",
+            "confirm_insecure_http": True,
         },
     )
     assert response.status_code == 200
@@ -83,7 +85,7 @@ def test_fleet_registration_requires_and_redacts_node_credentials(tmp_path: Path
 
     assert client.post("/api/nodes", json=body).status_code == 400
     approval_secret = "a" * 40
-    response = client.post("/api/nodes", json={**body, "mcp_token": "secret", "approval_secret": approval_secret})
+    response = client.post("/api/nodes", json={**body, "mcp_token": "secret", "approval_secret": approval_secret, "confirm_insecure_http": True})
     assert response.status_code == 200
     assert "mcp_token" not in response.json()["node"]
     assert "approval_secret" not in response.json()["node"]

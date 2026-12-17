@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -48,10 +49,12 @@ class _SandboxProcess:
         self._log_stream = self.log.open("ab")
         env = {
             **os.environ,
-            "HOST": "127.0.0.1",
+            "HOST": "0.0.0.0",
             "PORT": str(self.port),
             "WORKSPACE_ROOT": str(self.workspace),
             "SANDBOX_NODE_ID": self.node_id,
+            "SANDBOX_MDNS_ENABLED": "true",
+            "SANDBOX_MDNS_HOSTNAME": f"{self.node_id}.local",
             "SANDBOX_NODE_POLICY": "ask-first",
             "SANDBOX_ALLOWED_TOOLS": (
                 "read_file,search_files,browser_navigate,browser_screenshot"
@@ -250,15 +253,37 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
         node_b.start()
         app = create_app(harness_factory=factory)
         with TestClient(app) as client:
+            discovery_response = client.get("/api/nodes/discovered?timeout_seconds=3")
+            assert discovery_response.status_code == 200, discovery_response.text
+            discovery = discovery_response.json()
+            hints = {node["node_id"]: node for node in discovery["nodes"]}
+            assert {node_a.node_id, node_b.node_id} <= set(hints), discovery
+            assert client.get("/api/nodes").json() == {"nodes": []}, "discovery must not auto-connect nodes"
+
+            # The CI runner has no system mDNS resolver configured. Keep the
+            # service hostnames in the advertised endpoint, but resolve their
+            # authenticated loopback test listeners as a local DNS shim.
+            real_getaddrinfo = socket.getaddrinfo
+            mdns_hosts = {
+                urlparse(hints[node.node_id]["endpoint"]).hostname: "127.0.0.1"
+                for node in (node_a, node_b)
+            }
+            def resolve_test_mdns(host: Any, *args: Any, **kwargs: Any):
+                host = mdns_hosts.get(host, host)
+                return real_getaddrinfo(host, *args, **kwargs)
+            monkeypatch.setattr(socket, "getaddrinfo", resolve_test_mdns)
+
             for node in (node_a, node_b):
                 response = client.post(
-                    "/api/nodes",
+                    "/api/nodes/connect",
                     json={
                         "node_id": node.node_id,
-                        "mcp_url": node.mcp_url,
+                        "hostname": hints[node.node_id]["hostname"],
+                        "discovery_source": "mdns",
+                        "mcp_url": hints[node.node_id]["endpoint"],
                         "mcp_token": node.token,
                         "approval_secret": node.approval_secret,
-                        "policy": "ask-first",
+                        "confirm_insecure_http": True,
                     },
                 )
                 assert response.status_code == 200
@@ -267,6 +292,22 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                 connected = client.post(f"/api/nodes/{node.node_id}/test")
                 assert connected.status_code == 200
                 assert connected.json()["node"]["online"] is True
+
+            spoofed = client.post(
+                "/api/nodes/connect",
+                json={
+                    "node_id": "spoofed-node",
+                    "hostname": hints[node_a.node_id]["hostname"],
+                    "discovery_source": "mdns",
+                    "mcp_url": hints[node_a.node_id]["endpoint"],
+                    "mcp_token": node_a.token,
+                    "approval_secret": "s" * 40,
+                    "confirm_insecure_http": True,
+                },
+            )
+            assert spoofed.status_code == 409
+            assert spoofed.json()["detail"].endswith("identity_mismatch. No credentials were saved.")
+            assert all(node["node_id"] != "spoofed-node" for node in client.get("/api/nodes").json()["nodes"])
 
             unscoped_remote_action = client.post(
                 "/api/browser/navigate", json={"node_id": "node-a", "url": page_url}
@@ -278,7 +319,7 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             offline_url = f"http://127.0.0.1:{_free_port()}/v1/mcp"
             assert client.post(
                 "/api/nodes",
-                json={"node_id": "node-offline", "mcp_url": offline_url, "mcp_token": "offline-token", "approval_secret": "c" * 40},
+                json={"node_id": "node-offline", "mcp_url": offline_url, "mcp_token": "offline-token", "approval_secret": "c" * 40, "confirm_insecure_http": True},
             ).status_code == 200
             assert client.post("/api/nodes/node-offline/test").json()["node"]["online"] is False
 
@@ -554,6 +595,7 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                     "mcp_token": node_a.token,
                     "approval_secret": node_a.approval_secret,
                     "policy": "ask-first",
+                    "confirm_insecure_http": True,
                 },
             )
             assert refreshed.status_code == 200

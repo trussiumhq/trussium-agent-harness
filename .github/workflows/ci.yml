@@ -29,6 +29,16 @@ jobs:
         env:
           PYTHONPATH: src
         run: .venv/bin/pytest -q --ignore=tests/integration
+      - name: Install MCP Sandbox for LAN fleet integration test
+        run: >-
+          .venv/bin/pip install
+          'trussium-mcp-sandbox[browser] @ git+https://github.com/trussiumhq/trussium-mcp-sandbox.git@main'
+      - name: Install browser for MCP Sandbox actions
+        run: .venv/bin/python -m playwright install --with-deps chromium
+      - name: Test discovery and authenticated actions across two Sandbox nodes
+        env:
+          PYTHONPATH: src
+        run: .venv/bin/pytest -q tests/integration/test_two_node_fleet.py
       - name: Build UI and run Playwright E2E
         working-directory: ui
         env:

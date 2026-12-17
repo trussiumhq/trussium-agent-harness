@@ -47,13 +47,15 @@ cannot be selected for runs.
 For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**
 and click **Scan local network**. The scan listens briefly for the Trussium
 Sandbox mDNS/DNS-SD service on the local link; it does not scan IP ranges or
-require internet access. Optionally enter the Harness computer's private
-interface IP to scope discovery when it has multiple network interfaces. Select
-a discovered computer, then enter its bearer token and matching
-`SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates `/node/info` and
-checks the returned node ID and hostname against the discovered record before it
-saves credentials. Discovery records are untrusted hints, not authorization.
-The node is not selected for a run automatically.
+require internet access. After the first scan, results refresh every 30 seconds
+while Fleet Settings remains open and discovery stays enabled. Optionally enter
+the Harness computer's private interface IP to scope discovery when it has
+multiple network interfaces. Select a discovered computer, then enter its bearer
+token and matching `SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
+`/node/info` and checks the returned node ID and hostname against the discovered
+record before it saves credentials. Discovery records are untrusted hints, not
+authorization. The node is not selected for a run automatically. Duplicate
+hostnames are distinguished by stable node ID.
 
 Manual setup remains available under **Add a computer**. Enter the exact
 `SANDBOX_NODE_ID`, the node's MCP URL (for example
@@ -127,6 +129,13 @@ TCP port between nodes. Client isolation or multicast filtering can prevent
 discovery, and mDNS normally does not cross routers or VLANs. If discovery fails,
 check network settings or use manual endpoint entry.
 
+The Sandbox must advertise the service with `SANDBOX_MDNS_ENABLED=true`; its
+advertising is opt-in. See the Sandbox
+[fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
+for host firewall and listening requirements. Discovery has been exercised in
+automated tests, but a physical Wi-Fi test with the internet gateway disconnected
+is not part of that validation.
+
 Use HTTPS for node credentials and tool traffic where possible. The Sandbox
 accepts TLS when configured with both `SANDBOX_TLS_CERTFILE` and
 `SANDBOX_TLS_KEYFILE`; the certificate and its issuing CA must be trusted by the
@@ -138,6 +147,10 @@ bearer token before the Harness has verified the node identity. The UI requires
 an explicit acknowledgement before it sends credentials to a discovered HTTP
 endpoint. Prefer trusted HTTPS; use HTTP only on a trusted private LAN. mDNS
 does not authenticate or encrypt service records.
+Discovery requires no internet gateway, cloud account, or DNS server.
+Container bridge networking and Kubernetes pod networks can also block mDNS;
+automatic discovery in those environments is not verified. Manual endpoints
+remain available in all cases.
 
 ## Fleet and observability status
 

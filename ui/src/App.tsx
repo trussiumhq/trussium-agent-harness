@@ -42,13 +42,16 @@ interface Settings {
 
 interface FleetNode {
   node_id: string;
+  hostname?: string;
   mcp_url: string;
   tags?: string[];
   online?: boolean;
+  connection_state?: "discovered" | "connected" | "offline" | "authentication_failed" | "identity_mismatch" | "disconnected";
   last_seen?: string | null;
   capabilities?: string[];
   approval_configured?: boolean;
   info?: {
+    hostname?: string;
     os?: string;
     arch?: string;
     cpu_count?: number;
@@ -505,6 +508,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetDiscoveryInterface, setFleetDiscoveryInterface] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_interface") ?? "");
   const [discoveredFleetNodes, setDiscoveredFleetNodes] = useState<DiscoveredFleetNode[]>([]);
   const [fleetDiscoveryBusy, setFleetDiscoveryBusy] = useState(false);
+  const [fleetDiscoveryStarted, setFleetDiscoveryStarted] = useState(false);
   const [fleetDiscoveryMessage, setFleetDiscoveryMessage] = useState("");
   const [fleetConnectCandidate, setFleetConnectCandidate] = useState<string | null>(null);
   const [fleetConnectHostname, setFleetConnectHostname] = useState<string | null>(null);
@@ -522,6 +526,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   };
   const refreshDiscoveredFleetNodes = async () => {
     if (!fleetDiscoveryEnabled) return;
+    setFleetDiscoveryStarted(true);
     setFleetDiscoveryBusy(true);
     setFleetDiscoveryMessage("Scanning this local network…");
     try {
@@ -554,6 +559,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       void refreshFleetNodes();
     }
   }, [settingsOpen, settingsSection]);
+  useEffect(() => {
+    if (!settingsOpen || settingsSection !== "fleet" || !fleetDiscoveryEnabled || !fleetDiscoveryStarted) return;
+    const timer = window.setInterval(() => { void refreshDiscoveredFleetNodes(); }, 30000);
+    return () => window.clearInterval(timer);
+  }, [settingsOpen, settingsSection, fleetDiscoveryEnabled, fleetDiscoveryStarted]);
   const checkForUpdates = async () => {
     if (!isTauri || !updatesEnabled) return;
     setUpdateMessage("");
@@ -3702,7 +3712,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       <div><strong style={{ fontSize: 14 }}>Local network discovery</strong><div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, color: fleetDiscoveryBusy ? "#93c5fd" : "#94a3b8", fontSize: 11 }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: fleetDiscoveryBusy ? "#3b82f6" : fleetDiscoveryEnabled ? "#64748b" : "#64748b" }} />{fleetDiscoveryBusy ? "Scanning this network…" : fleetDiscoveryEnabled ? "Discovery enabled · scans only when requested" : "Discovery off"}</div></div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setFleetDiscoveryStarted(false); setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
                       <button type="button" disabled={!fleetDiscoveryEnabled || fleetDiscoveryBusy} onClick={() => { void refreshDiscoveredFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.45)", background: "transparent", color: "inherit", fontSize: 12, cursor: fleetDiscoveryEnabled && !fleetDiscoveryBusy ? "pointer" : "not-allowed", opacity: fleetDiscoveryEnabled ? 1 : 0.55 }}>{fleetDiscoveryBusy ? "Scanning…" : "Scan local network"}</button>
                     </div>
                   </div>
@@ -3737,13 +3747,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node bearer token<input aria-label="Node bearer token" type="password" autoComplete="new-password" placeholder="Paste the node token" value={fleetMcpTokenInput} onChange={(e) => setFleetMcpTokenInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Fleet approval secret<input aria-label="Fleet approval secret" type="password" autoComplete="new-password" placeholder="At least 32 random bytes" value={fleetApprovalSecretInput} onChange={(e) => setFleetApprovalSecretInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   </div>
-                  {fleetConnectCandidate && fleetMcpUrlInput.startsWith("http://") && <div role="alert" style={{ display: "grid", gap: 8, padding: "8px 10px", borderRadius: 8, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", color: "#fbbf24", fontSize: 11 }}><span>This node uses unencrypted HTTP. A spoofed local advertisement could capture the bearer token before identity verification, and tool traffic is visible on the LAN. HTTPS with a trusted certificate is strongly preferred.</span><label style={{ display: "flex", alignItems: "flex-start", gap: 7 }}><input type="checkbox" checked={fleetAllowInsecureHttp} onChange={(event) => setFleetAllowInsecureHttp(event.target.checked)} /><span>I understand the credential exposure risk and want to continue on this trusted private network.</span></label></div>}
+                  {fleetMcpUrlInput.trim().toLowerCase().startsWith("http://") && <div role="alert" style={{ display: "grid", gap: 8, padding: "8px 10px", borderRadius: 8, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", color: "#fbbf24", fontSize: 11 }}><span>This node uses unencrypted HTTP. A spoofed local advertisement could capture the bearer token before identity verification, and tool traffic is visible on the LAN. HTTPS with a trusted certificate is strongly preferred.</span><label style={{ display: "flex", alignItems: "flex-start", gap: 7 }}><input type="checkbox" checked={fleetAllowInsecureHttp} onChange={(event) => setFleetAllowInsecureHttp(event.target.checked)} /><span>I understand the credential exposure risk and want to continue on this trusted private network.</span></label></div>}
                   <label style={{ display: "grid", gap: 4, fontSize: 11, maxWidth: 420 }}>Labels (optional)<input type="text" placeholder="e.g. linux, gpu" value={fleetTagsInput} onChange={(e) => setFleetTagsInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32 || Boolean(fleetConnectCandidate && fleetMcpUrlInput.startsWith("http://") && !fleetAllowInsecureHttp)} onClick={async () => {
+                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32 || Boolean(fleetMcpUrlInput.trim().toLowerCase().startsWith("http://") && !fleetAllowInsecureHttp)} onClick={async () => {
                       setFleetMessage("");
                       const connectPath = fleetConnectCandidate ? "/api/nodes/discovered/connect" : "/api/nodes";
-                      const res = await fetch(connectPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), ...(fleetConnectCandidate && fleetConnectHostname ? { hostname: fleetConnectHostname } : {}), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), allow_insecure_http: fleetAllowInsecureHttp, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
+                      const res = await fetch(connectPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), ...(fleetConnectCandidate && fleetConnectHostname ? { hostname: fleetConnectHostname } : {}), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), allow_insecure_http: fleetAllowInsecureHttp, confirm_insecure_http: fleetAllowInsecureHttp, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
                       const data = await res.json().catch(() => ({}));
                       if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not add this computer."); return; }
                       setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetTagsInput(""); setFleetConnectCandidate(null); setFleetConnectHostname(null);
@@ -3758,8 +3768,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target.</div> : fleetNodes.map((n) => (
                     <article key={n.node_id} className="fleet-node-card" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.25)" }}>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.online ? "Connected" : "Offline"} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : "#94a3b8" }}>{n.online ? "Connected" : "Offline"}</span></div>
-                        <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.connection_state ?? (n.online ? "connected" : "offline")} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "rgba(239,68,68,0.14)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "#fca5a5" : "#94a3b8" }}>{n.online ? "Connected" : n.connection_state === "authentication_failed" ? "Authentication failed" : n.connection_state === "identity_mismatch" ? "Identity mismatch" : "Offline"}</span></div>
+                        <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.hostname && <span>{n.hostname} · </span>}{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
                         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: n.approval_configured ? "rgba(34,197,94,0.13)" : "rgba(245,158,11,0.12)", color: n.approval_configured ? "#4ade80" : "#fbbf24" }}>{n.approval_configured ? "Approval secret configured" : "Mutations disabled: configure approval secret"}</span>{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
                         <div role="group" aria-label={`Sandbox permissions for ${n.node_id}`} style={{ display: "grid", gap: 5, marginTop: 9 }}>
                           <span style={{ fontSize: 10, color: "#94a3b8", fontWeight: 650 }}>Allowed tools</span>

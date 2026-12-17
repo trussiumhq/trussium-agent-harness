@@ -66,7 +66,7 @@ def test_parse_sandbox_service_rejects_malformed_or_non_local_records(
     assert fleet_discovery.parse_sandbox_service(info) is None
 
 
-def test_discovery_listener_expires_removed_records_and_closes_browser() -> None:
+def test_discovery_listener_removes_records_and_closes_browser() -> None:
     info = _service_info()
 
     class FakeZeroconf:

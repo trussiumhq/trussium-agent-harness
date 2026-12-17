@@ -1930,7 +1930,6 @@ def create_app(
             "interface_scoped": bool(interface),
             "message": "Discovered records are untrusted hints. Authenticate a node before connecting.",
         }
-
     @app.post("/api/nodes")
     async def register_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
         node_id = str(payload.get("node_id") or "").strip()
@@ -1942,6 +1941,8 @@ def create_app(
             raise HTTPException(status_code=400, detail="A node name and valid http(s) MCP URL are required")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise HTTPException(status_code=400, detail="Credentials and query strings must not be embedded in the MCP URL")
+        if parsed.scheme == "http" and payload.get("confirm_insecure_http") is not True:
+            raise HTTPException(status_code=400, detail="HTTP is unencrypted. Explicitly acknowledge the trusted-network risk before sending credentials.")
         if not mcp_token:
             raise HTTPException(status_code=400, detail="A node bearer token is required")
         if approval_secret and len(approval_secret.encode()) < 32:
@@ -1961,6 +1962,57 @@ def create_app(
         _save_fleet_nodes(fleet_nodes)
         with metrics_lock:
             probe_observations[node_id] = {"online": False, "last_seen": 0.0}
+        return {"node": _public_fleet_node(node)}
+
+    @app.post("/api/nodes/connect")
+    @app.post("/api/nodes/connect-discovered")
+    async def connect_discovered_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
+        """Authenticate a user-selected node before persisting it."""
+        node_id = str(payload.get("node_id") or "").strip()
+        hostname = str(payload.get("hostname") or "").strip().rstrip(".")
+        mcp_url = str(payload.get("mcp_url") or "").strip()
+        mcp_token = str(payload.get("mcp_token") or "").strip()
+        approval_secret = str(payload.get("approval_secret") or "").strip()
+        parsed = urlparse(mcp_url)
+        if not node_id or not parsed.hostname or parsed.scheme not in {"http", "https"}:
+            raise HTTPException(status_code=400, detail="A node identity and valid http(s) MCP URL are required")
+        if payload.get("discovery_source") == "mdns" and not hostname:
+            raise HTTPException(status_code=400, detail="A discovered node hostname is required")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise HTTPException(status_code=400, detail="Credentials and query strings must not be embedded in the MCP URL")
+        if parsed.scheme == "http" and payload.get("confirm_insecure_http") is not True:
+            raise HTTPException(status_code=400, detail="HTTP is unencrypted. Explicitly acknowledge the trusted-network risk before sending credentials.")
+        if not mcp_token:
+            raise HTTPException(status_code=400, detail="A node bearer token is required")
+        if len(approval_secret.encode()) < 32:
+            raise HTTPException(status_code=400, detail="Fleet approval secret must be at least 32 bytes")
+        if node_id in fleet_nodes and payload.get("discovery_source") == "mdns":
+            raise HTTPException(status_code=409, detail="This node ID is already registered. Review or disconnect the saved node first.")
+        node = {
+            "node_id": node_id,
+            "hostname": hostname,
+            "mcp_url": mcp_url,
+            "mcp_token": mcp_token,
+            "approval_secret": approval_secret,
+            "tags": payload.get("tags") or [],
+            "policy": "ask-first",
+            "online": False,
+            "connection_state": "discovered",
+            "last_seen": None,
+            "capabilities": [],
+            "discovery_source": "mdns" if hostname else "manual",
+        }
+        result = await _probe(node)
+        if not result["online"]:
+            state = str(result.get("connection_state") or "offline")
+            status = 401 if state == "authentication_failed" else 409
+            raise HTTPException(status_code=status, detail=f"Node connection failed: {state}. No credentials were saved.")
+        node.update({"online": True, "connection_state": "connected", "info": result.get("info"), "capabilities": (result.get("info") or {}).get("capabilities", [])})
+        node["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        fleet_nodes[node_id] = node
+        _save_fleet_nodes(fleet_nodes)
+        with metrics_lock:
+            probe_observations[node_id] = {"online": True, "last_seen": time.time()}
         return {"node": _public_fleet_node(node)}
 
     @app.delete("/api/nodes/{node_id}")
@@ -1984,6 +2036,7 @@ def create_app(
         started = time.monotonic()
         url = _node_info_url(str(node.get("mcp_url") or ""))
         online = False
+        connection_state = "offline"
         info: dict[str, Any] | None = None
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:
@@ -1991,14 +2044,24 @@ def create_app(
                     url,
                     headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"},
                 )
-                if res.status_code == 200:
+                if res.status_code in {401, 403}:
+                    connection_state = "authentication_failed"
+                elif res.status_code == 200:
                     info = _safe_node_info(res.json())
-                    if info.get("node_id") == node.get("node_id"):
+                    if info.get("node_id") != node.get("node_id"):
+                        connection_state = "identity_mismatch"
+                    elif node.get("hostname") and _normalize_hostname(str(info.get("hostname") or "")) != _normalize_hostname(str(node.get("hostname") or "")):
+                        connection_state = "identity_mismatch"
+                    else:
                         online = True
+                        connection_state = "connected"
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             pass
         _record_probe_metric(str(node.get("node_id") or "unknown"), online, time.monotonic() - started)
-        return {**node, "online": online, "info": info if online else None}
+        return {**node, "online": online, "connection_state": connection_state, "info": info if online else None}
+
+    def _normalize_hostname(hostname: str) -> str:
+        return hostname.strip().rstrip(".").removesuffix(".local").casefold()
 
     @app.get("/api/nodes/health")
     async def fleet_nodes_health() -> dict[str, Any]:
@@ -2007,6 +2070,7 @@ def create_app(
             saved = fleet_nodes.get(str(result["node_id"]))
             if saved is not None:
                 saved["online"] = bool(result.get("online"))
+                saved["connection_state"] = result.get("connection_state", "offline")
                 saved["info"] = result.get("info")
                 saved["capabilities"] = (result.get("info") or {}).get("capabilities", [])
                 if result.get("online"):
@@ -2087,6 +2151,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="fleet_node_not_found")
         result = await _probe(node)
         node.update({"online": result["online"], "info": result.get("info")})
+        node["connection_state"] = result.get("connection_state", "offline")
         node["capabilities"] = (result.get("info") or {}).get("capabilities", [])
         if result["online"]:
             node["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

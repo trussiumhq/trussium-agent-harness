@@ -6,9 +6,9 @@ For shipped behavior, setup steps, security boundaries, and the current validati
 
 ## Design intent
 
-- The Harness is the fleet hub. It stores authenticated Sandbox nodes, presents their connection state and capabilities, and dispatches a run to the selected node. Model/provider routing remains the Trussium Runtime's responsibility.
+- The Harness is the fleet hub. It stores explicitly connected Sandbox nodes, presents their connection state and advertised capabilities, and dispatches a run to the selected node. Model/provider routing remains the Trussium Runtime's responsibility.
 - A run can target the local computer or a specific registered node. The selected node is associated with run actions. If a remote node is offline or unavailable, the request fails against that target; it must not silently fall back to another node.
-- Optional LAN discovery uses mDNS/DNS-SD and only scans after the user requests it. Discovered metadata is untrusted, and connecting requires credentials plus an authenticated node ID/hostname check. Manual endpoint entry remains available. There is no pairing-code issuance, broad subnet scan, NAT traversal, or cloud relay in this preview.
+- Fleet registration can use an explicit local-link mDNS search or manual endpoint entry. Each Sandbox must be started and configured separately; mDNS advertising is opt-in with `SANDBOX_MDNS_ENABLED=true`. A discovered record remains an untrusted hint until the user selects it, supplies credentials, and the Harness authenticates `/node/info` and verifies node identity. There is no pairing-code issuance, subnet scan, NAT traversal, or cloud relay.
 - The hub stores the per-node MCP bearer token and fleet approval secret in `~/.trussium/fleet_nodes.json` with restrictive file permissions (directory `0700`, file `0600` where supported). These values are not encrypted at rest. Protect the hub account and disk. Disconnecting removes this hub's stored credentials; rotate both Sandbox credentials to revoke any copied credentials.
 - Health and tool calls to the Sandbox require that node's token. Treat the health/liveness and metrics endpoints as operational endpoints and restrict network access to them.
 - Remote side-effecting tools require Harness approval and a matching Sandbox approval secret. Configure a unique `SANDBOX_FLEET_APPROVAL_SECRET` per node, at least 32 bytes, in both the Sandbox and Fleet Settings. The Sandbox verifies a short-lived, single-use signed permit bound to the node, run ID, tool, and exact arguments. If the secret is missing or mismatched, remote mutations are disabled; remote requests never fall back to local execution. Approval UI identifies the selected node and action. Sandbox tool allowlists constrain advertised/executable tools.
@@ -25,6 +25,7 @@ Credentials are static per-node bearer tokens and approval secrets in this previ
 
 - Authenticated pairing-code issuance with expiry and revocation.
 - NAT traversal or remote relay.
+- Cross-router/VLAN automatic discovery.
 - Hardware-backed or encrypted-at-rest node credential storage.
 - OS-level workspace confinement for shell execution.
 - A guarantee of real-time desktop streaming on every node; Desktop depends on the configured capture/control backend.
