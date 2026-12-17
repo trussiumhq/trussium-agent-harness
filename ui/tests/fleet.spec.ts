@@ -206,6 +206,28 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test("saved fleet nodes show disconnected as a distinct state", async ({ page }) => {
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "disconnected-node",
+      hostname: "studio-mac.local",
+      mcp_url: "http://studio-mac.local:8080/v1/mcp",
+      online: false,
+      connection_state: "disconnected",
+      capabilities: ["files"],
+      approval_configured: false,
+      last_seen: null,
+    }] }),
+  }));
+
+  await page.goto("/settings/fleet");
+  const node = page.getByRole("article").filter({ hasText: "disconnected-node" });
+  await expect(node.getByText("Disconnected", { exact: true })).toBeVisible();
+  await expect(node.getByText("Offline", { exact: true })).toHaveCount(0);
+});
+
 test("LAN discovery starts automatically and refreshes only while enabled and Fleet settings are open", async ({ page }) => {
   await page.clock.install();
   let discoveryCalls = 0;
