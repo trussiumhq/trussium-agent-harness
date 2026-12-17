@@ -232,12 +232,42 @@ test("LAN discovery starts automatically and refreshes only while enabled and Fl
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Fleet" }).click();
-  await page.clock.fastForward(30_000);
   await expect.poll(() => discoveryCalls).toBe(3);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => discoveryCalls).toBe(4);
   await page.getByLabel("Enable LAN discovery").uncheck();
   await page.clock.fastForward(60_000);
-  expect(discoveryCalls).toBe(3);
+  expect(discoveryCalls).toBe(4);
   await expect(page.getByText("Discovery off")).toBeVisible();
+});
+
+test("disabling LAN discovery discards an in-flight scan result", async ({ page }) => {
+  let releaseResponse: (() => void) | undefined;
+  await page.route("**/api/nodes/discovered?**", async (route) => {
+    await new Promise<void>((resolve) => { releaseResponse = resolve; });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ nodes: [{
+        node_id: "late-node",
+        hostname: "late-node.local",
+        endpoint_hostname: "late-node-identity.local",
+        port: 8080,
+        endpoint: "http://late-node-identity.local:8080/v1/mcp",
+        addresses: ["192.168.1.43"],
+        capabilities: ["files"],
+        status: "discovered",
+        authenticated: false,
+      }] }),
+    });
+  });
+  await page.goto("/settings/fleet");
+  await page.getByLabel("Enable LAN discovery").check();
+  await expect.poll(() => releaseResponse !== undefined).toBe(true);
+  await page.getByLabel("Enable LAN discovery").uncheck();
+  releaseResponse?.();
+  await expect(page.getByText("Discovery is off.")).toBeVisible();
+  await expect(page.getByText("late-node.local", { exact: true })).toHaveCount(0);
 });
 
 test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ page }) => {

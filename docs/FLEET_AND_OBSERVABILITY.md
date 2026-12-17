@@ -44,13 +44,14 @@ access. If an older Sandbox does not report the field, the UI says so. The live
 permission list is unavailable while the node is offline, and offline nodes
 cannot be selected for runs.
 
-For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**
-and click **Scan local network**. The scan listens briefly for the Trussium
-Sandbox mDNS/DNS-SD service on the local link; it does not scan IP ranges or
-require internet access. The displayed hostname is the configured node
+For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**.
+The Harness starts scanning while the Fleet section is open; use **Scan local
+network** to refresh immediately after a network change. It listens briefly for
+the Trussium Sandbox mDNS/DNS-SD service on the local link; it does not scan IP
+ranges or require internet access. The displayed hostname is the configured node
 hostname; the DNS-SD endpoint hostname may include a stable node-ID suffix so
 duplicate friendly names can resolve without changing node identity. After
-the first scan, results refresh every 30 seconds while Fleet Settings remains
+the initial scan, results refresh every 30 seconds while Fleet Settings remains
 open and discovery stays enabled. Optionally enter
 the Harness computer's private interface IP to scope discovery when it has
 multiple network interfaces. Select a discovered computer, then enter its bearer
@@ -61,6 +62,12 @@ authorization. The node is not selected for a run automatically. Duplicate
 friendly hostnames are distinguished by stable node ID; the UI also shows the
 unique mDNS endpoint hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
 for this discovery and trust decision.
+
+Within the broader Trussium platform, mDNS is the local-link discovery adapter
+for candidate fleet nodes. It is not a remote registry, relay, or cross-network
+transport. Future remote fleet sources can enter the same explicit registration
+and trust flow; local discovery continues to work without Trussium Cloud or an
+internet gateway.
 
 Manual setup remains available under **Add a computer**. Enter the exact
 `SANDBOX_NODE_ID`, the node's MCP URL (for example
@@ -172,7 +179,8 @@ TCP firewall rule before debugging mDNS. If it is reachable but discovery finds
 no node, check UDP 5353, multicast filtering, and Wi-Fi client isolation; manual
 endpoint entry remains available.
 
-In Harness **Settings → Fleet**, enable discovery, scan, verify the friendly
+In Harness **Settings → Fleet**, enable discovery, wait for the automatic scan
+or use **Scan local network** for an immediate refresh, verify the friendly
 hostname and stable node ID, then explicitly connect using that node's
 credentials. For an HTTP advertisement, acknowledge the plaintext-transport
 warning only on a trusted private network: the bearer token and tool traffic are

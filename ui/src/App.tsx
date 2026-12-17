@@ -539,6 +539,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetDiscoveryEnabled, setFleetDiscoveryEnabled] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_enabled") === "true");
   const [fleetDiscoveryInterface, setFleetDiscoveryInterface] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_interface") ?? "");
   const [discoveredFleetNodes, setDiscoveredFleetNodes] = useState<DiscoveredFleetNode[]>([]);
+  const fleetDiscoveryRequestId = useRef(0);
+  const fleetAutoScanActive = useRef(false);
   const [fleetDiscoveryBusy, setFleetDiscoveryBusy] = useState(false);
   const [fleetDiscoveryStarted, setFleetDiscoveryStarted] = useState(false);
   const [fleetDiscoveryMessage, setFleetDiscoveryMessage] = useState("");
@@ -558,6 +560,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   };
   const refreshDiscoveredFleetNodes = async () => {
     if (!fleetDiscoveryEnabled) return;
+    const requestId = ++fleetDiscoveryRequestId.current;
     setFleetDiscoveryStarted(true);
     setFleetDiscoveryBusy(true);
     setFleetDiscoveryMessage("Scanning this local network…");
@@ -567,13 +570,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const res = await fetch(`/api/nodes/discovered?${query.toString()}`);
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
+      if (requestId !== fleetDiscoveryRequestId.current) return;
       setDiscoveredFleetNodes(data.nodes ?? []);
       setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, Sandbox discovery is enabled, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; manual endpoint entry remains available below.");
     } catch (error) {
+      if (requestId !== fleetDiscoveryRequestId.current) return;
       setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. Manual endpoint entry remains available below.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. Manual endpoint entry remains available below.");
       setDiscoveredFleetNodes([]);
     } finally {
-      setFleetDiscoveryBusy(false);
+      if (requestId === fleetDiscoveryRequestId.current) setFleetDiscoveryBusy(false);
     }
   };
   useEffect(() => { void refreshFleetNodes(); }, []);
@@ -589,14 +594,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   useEffect(() => {
     if (settingsOpen && settingsSection === "fleet") {
       void refreshFleetNodes();
-      // Enabling LAN discovery starts browsing as soon as Fleet settings are
-      // open. The explicit scan button remains available for an immediate
-      // retry after the initial result or a network change.
-      if (fleetDiscoveryEnabled && !fleetDiscoveryStarted) {
+      // Browse when Fleet is opened or LAN discovery is enabled while open.
+      // The explicit scan button remains available for an immediate retry.
+      if (fleetDiscoveryEnabled && !fleetAutoScanActive.current) {
+        fleetAutoScanActive.current = true;
         void refreshDiscoveredFleetNodes();
+      } else if (!fleetDiscoveryEnabled) {
+        fleetAutoScanActive.current = false;
       }
+    } else {
+      fleetAutoScanActive.current = false;
     }
-  }, [settingsOpen, settingsSection, fleetDiscoveryEnabled, fleetDiscoveryStarted]);
+  }, [settingsOpen, settingsSection, fleetDiscoveryEnabled]);
   useEffect(() => {
     if (!settingsOpen || settingsSection !== "fleet" || !fleetDiscoveryEnabled || !fleetDiscoveryStarted) return;
     const timer = window.setInterval(() => { void refreshDiscoveredFleetNodes(); }, 30000);
@@ -3879,7 +3888,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       <div><strong style={{ fontSize: 14 }}>Local network discovery</strong><div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, color: fleetDiscoveryBusy ? "#93c5fd" : "#94a3b8", fontSize: 11 }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: fleetDiscoveryBusy ? "#3b82f6" : fleetDiscoveryEnabled ? "#64748b" : "#64748b" }} />{fleetDiscoveryBusy ? "Scanning this network…" : fleetDiscoveryEnabled ? fleetDiscoveryStarted ? "Refreshing every 30 seconds while this section is open" : "Discovery will scan when Fleet settings opens" : "Discovery off"}</div></div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setFleetDiscoveryStarted(false); setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { fleetDiscoveryRequestId.current += 1; setFleetDiscoveryBusy(false); setFleetDiscoveryStarted(false); setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
                       <button type="button" disabled={!fleetDiscoveryEnabled || fleetDiscoveryBusy} onClick={() => { void refreshDiscoveredFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.45)", background: "transparent", color: "inherit", fontSize: 12, cursor: fleetDiscoveryEnabled && !fleetDiscoveryBusy ? "pointer" : "not-allowed", opacity: fleetDiscoveryEnabled ? 1 : 0.55 }}>{fleetDiscoveryBusy ? "Scanning…" : "Scan local network"}</button>
                     </div>
                   </div>
