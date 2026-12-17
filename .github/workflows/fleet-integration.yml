@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      require_live_mdns:
+        description: Fail unless both Sandbox nodes are discovered through live mDNS (requires a multicast-capable runner)
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: fleet-integration-${{ github.workflow }}-${{ github.ref }}
@@ -47,6 +53,7 @@ jobs:
         env:
           PYTHONPATH: src
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          TRUSSIUM_REQUIRE_LIVE_MDNS: ${{ inputs.require_live_mdns && '1' || '0' }}
         run: python -m pytest -q tests/integration/test_two_node_fleet.py
 
       - name: Collect failure diagnostics

@@ -193,7 +193,11 @@ advertising is opt-in. The two-node CI test attempts real mDNS discovery first.
 When the runner cannot receive multicast records, it uses service-record
 fixtures to continue validating explicit authentication, approval, and
 node-bound dispatch against two live Sandbox HTTP processes. This does not
-verify multicast discovery itself. A real Wi-Fi test with the internet gateway
+verify multicast discovery itself. The workflow summary labels whether live
+mDNS or fixture fallback was used. On a host where multicast should work, run
+the same integration test with `TRUSSIUM_REQUIRE_LIVE_MDNS=1` to fail instead
+of falling back; the `workflow_dispatch` workflow offers the same strict mode
+for a multicast-capable runner. A real Wi-Fi test with the internet gateway
 disconnected is still required before claiming that environment is validated.
 See the Sandbox
 [fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)

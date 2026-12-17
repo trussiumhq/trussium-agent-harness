@@ -259,14 +259,22 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert discovery_response.status_code == 200, discovery_response.text
             discovery = discovery_response.json()
             hints = {node["node_id"]: node for node in discovery["nodes"]}
-            if not {node_a.node_id, node_b.node_id} <= set(hints):
+            missing_nodes = {node_a.node_id, node_b.node_id} - set(hints)
+            live_mdns_confirmed = not missing_nodes
+            if not live_mdns_confirmed:
+                missing_message = (
+                    "Live mDNS did not discover both Sandbox processes; "
+                    f"missing: {', '.join(sorted(missing_nodes))}."
+                )
+                if os.environ.get("TRUSSIUM_REQUIRE_LIVE_MDNS") == "1":
+                    pytest.fail(missing_message)
                 # Shared CI runners and local sandboxes may disable multicast.
                 # Keep the real discovery attempt visible, then use parsed
                 # service-shaped records to validate the remaining live HTTP,
                 # authentication, approval, and selected-node dispatch path.
                 print(
-                    "mDNS multicast was unavailable; continuing the two-node "
-                    "authentication/dispatch integration with service-record fixtures."
+                    f"{missing_message} Continuing the two-node authentication/"
+                    "dispatch integration with service-record fixtures."
                 )
                 monkeypatch.setattr(
                     harness_server,
@@ -294,6 +302,17 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                 assert discovery_response.status_code == 200, discovery_response.text
                 discovery = discovery_response.json()
                 hints = {node["node_id"]: node for node in discovery["nodes"]}
+            discovery_mode = (
+                "Live mDNS discovery confirmed for both Sandbox processes."
+                if live_mdns_confirmed
+                else "Fixture fallback used; this run does not confirm multicast discovery."
+            )
+            print(f"Discovery verification: {discovery_mode}")
+            summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary_path:
+                with Path(summary_path).open("a", encoding="utf-8") as summary:
+                    summary.write("### Fleet discovery verification\n\n")
+                    summary.write(f"{discovery_mode}\n")
             assert {node_a.node_id, node_b.node_id} <= set(hints), discovery
             assert client.get("/api/nodes").json() == {"nodes": []}, "discovery must not auto-connect nodes"
 
