@@ -40,9 +40,13 @@ results.
 
 The two-node CI job uses fixture-backed mDNS records when its hosted runner
 cannot receive multicast. That validates authentication, approval, and dispatch
-against two Sandbox processes, but does not prove real LAN discovery. Physical
-validation with a second device on Wi-Fi, including with the internet gateway
-disconnected, is still outstanding. See
+against two Sandbox processes, but does not prove real LAN discovery. A local
+Mac same-host check also succeeded: a temporary Sandbox advertised on the Wi-Fi
+interface, `/health/live` returned 200, and the Harness discovery endpoint
+returned its node ID, hostname, unique endpoint hostname, address, and
+capabilities. The temporary service and its data were removed afterward. This
+does not verify discovery between separate devices or with the internet gateway
+disconnected; both remain outstanding. See
 [Fleet and observability](FLEET_AND_OBSERVABILITY.md) for the manual validation
 procedure and the evidence boundary. Do not treat CI success alone as completion
 of the LAN discovery acceptance criteria.
