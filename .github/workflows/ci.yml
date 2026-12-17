@@ -46,6 +46,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          git diff --exit-code -- ../src/trussium_agent_harness/static
           npx playwright install --with-deps chromium
           npm run test:e2e
 
