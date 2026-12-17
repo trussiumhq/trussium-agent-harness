@@ -174,9 +174,8 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   const enableDiscovery = page.getByLabel("Enable LAN discovery");
   await expect(enableDiscovery).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Scan local network" })).toBeDisabled();
-  await enableDiscovery.check();
   await page.getByLabel("Discovery interface IP").fill("192.168.1.20");
-  await page.getByRole("button", { name: "Scan local network" }).click();
+  await enableDiscovery.check();
   await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
@@ -207,7 +206,7 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
-test("LAN discovery refreshes only while enabled and the Fleet settings section is open", async ({ page }) => {
+test("LAN discovery starts automatically and refreshes only while enabled and Fleet settings are open", async ({ page }) => {
   await page.clock.install();
   let discoveryCalls = 0;
   await page.route("**/api/nodes/health", async (route) => route.fulfill({
@@ -222,9 +221,6 @@ test("LAN discovery refreshes only while enabled and the Fleet settings section 
 
   await page.goto("/settings/fleet");
   await page.getByLabel("Enable LAN discovery").check();
-  expect(discoveryCalls).toBe(0);
-  await expect(page.getByText("Enabled · scan once to start 30-second refresh")).toBeVisible();
-  await page.getByRole("button", { name: "Scan local network" }).click();
   await expect.poll(() => discoveryCalls).toBe(1);
   await expect(page.getByText("Refreshing every 30 seconds while this section is open")).toBeVisible();
   await page.clock.fastForward(30_000);
@@ -263,7 +259,6 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
   }));
   await page.goto("/settings/fleet");
   await page.getByLabel("Enable LAN discovery").check();
-  await page.getByRole("button", { name: "Scan local network" }).click();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const warning = page.getByRole("alert");
   await expect(warning).toContainText("A spoofed local advertisement could capture the bearer token");
@@ -312,7 +307,6 @@ test("a failed rescan clears old discovery results and keeps manual fallback ava
   await page.goto("/settings/fleet");
   await page.getByLabel("Enable LAN discovery").check();
   const scan = page.getByRole("button", { name: "Scan local network" });
-  await scan.click();
   await expect(page.getByText("worker-a.local", { exact: true })).toBeVisible();
 
   await scan.click();

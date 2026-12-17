@@ -589,8 +589,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   useEffect(() => {
     if (settingsOpen && settingsSection === "fleet") {
       void refreshFleetNodes();
+      // Enabling LAN discovery starts browsing as soon as Fleet settings are
+      // open. The explicit scan button remains available for an immediate
+      // retry after the initial result or a network change.
+      if (fleetDiscoveryEnabled && !fleetDiscoveryStarted) {
+        void refreshDiscoveredFleetNodes();
+      }
     }
-  }, [settingsOpen, settingsSection]);
+  }, [settingsOpen, settingsSection, fleetDiscoveryEnabled, fleetDiscoveryStarted]);
   useEffect(() => {
     if (!settingsOpen || settingsSection !== "fleet" || !fleetDiscoveryEnabled || !fleetDiscoveryStarted) return;
     const timer = window.setInterval(() => { void refreshDiscoveredFleetNodes(); }, 30000);
@@ -3870,7 +3876,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                       <span aria-hidden="true" style={{ display: "grid", placeItems: "center", width: 38, height: 38, borderRadius: 10, background: "rgba(59,130,246,0.15)", color: "#93c5fd", fontSize: 20 }}>◉</span>
-                      <div><strong style={{ fontSize: 14 }}>Local network discovery</strong><div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, color: fleetDiscoveryBusy ? "#93c5fd" : "#94a3b8", fontSize: 11 }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: fleetDiscoveryBusy ? "#3b82f6" : fleetDiscoveryEnabled ? "#64748b" : "#64748b" }} />{fleetDiscoveryBusy ? "Scanning this network…" : fleetDiscoveryEnabled ? fleetDiscoveryStarted ? "Refreshing every 30 seconds while this section is open" : "Enabled · scan once to start 30-second refresh" : "Discovery off"}</div></div>
+                      <div><strong style={{ fontSize: 14 }}>Local network discovery</strong><div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, color: fleetDiscoveryBusy ? "#93c5fd" : "#94a3b8", fontSize: 11 }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: fleetDiscoveryBusy ? "#3b82f6" : fleetDiscoveryEnabled ? "#64748b" : "#64748b" }} />{fleetDiscoveryBusy ? "Scanning this network…" : fleetDiscoveryEnabled ? fleetDiscoveryStarted ? "Refreshing every 30 seconds while this section is open" : "Discovery will scan when Fleet settings opens" : "Discovery off"}</div></div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setFleetDiscoveryStarted(false); setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
