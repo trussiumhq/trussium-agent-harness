@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import queue
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -20,7 +23,15 @@ from urllib.parse import quote, urlparse, urlunparse
 import httpx
 import uvicorn
 import websockets
-from fastapi import FastAPI, File, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -64,6 +75,8 @@ FLEET_MUTATING_TOOLS = frozenset({
     "desktop_hotkey", "desktop_scroll", "app_focus",
 })
 from trussium_agent_harness.trace_refiner import propose_from_trace
+
+logger = logging.getLogger(__name__)
 
 
 class ProjectMemoryUpdate(BaseModel):
@@ -2169,12 +2182,28 @@ def create_app(
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Empty audio payload")
 
+        # Use the browser's actual recording format. MediaRecorder may produce
+        # MP4 on Safari/iOS rather than WebM; a misleading suffix can prevent
+        # ffmpeg/av from recognizing the audio container.
+        content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+        suffix = {
+            "audio/webm": ".webm",
+            "audio/ogg": ".ogg",
+            "audio/mp4": ".mp4",
+            "audio/m4a": ".m4a",
+            "audio/wav": ".wav",
+            "audio/x-wav": ".wav",
+            "audio/aiff": ".aiff",
+            "audio/x-aiff": ".aiff",
+            "audio/mpeg": ".mp3",
+        }.get(content_type, ".audio")
+        local_whisper_error: Exception | None = None
+
         # 1. Local faster-whisper (if installed)
         try:
             from faster_whisper import WhisperModel  # type: ignore[import-not-found]
-            import tempfile
 
-            with tempfile.NamedTemporaryFile(suffix=".webm") as tmp:
+            with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
                 tmp.write(audio_bytes)
                 tmp.flush()
                 model = WhisperModel(os.getenv("WHISPER_MODEL", "base"), compute_type="int8")
@@ -2182,17 +2211,21 @@ def create_app(
                 text = " ".join(seg.text.strip() for seg in segments).strip()
                 return {"text": text, "provider": "faster-whisper"}
         except ImportError:
-            stt_python = Path(os.getenv("TRUSSIUM_STT_PYTHON") or (Path.cwd() / ".venv-stt" / "bin" / "python"))
-            if stt_python.is_file():
-                import subprocess
-                import tempfile
-
-                with tempfile.NamedTemporaryFile(suffix=".webm") as tmp:
-                    tmp.write(audio_bytes)
-                    tmp.flush()
-                    model_name = os.getenv("WHISPER_MODEL", "base")
-                    proc = subprocess.run(
-                        [
+            configured_python = os.getenv("TRUSSIUM_STT_PYTHON", "").strip()
+            repo_root = Path(__file__).resolve().parents[2]
+            stt_venv = repo_root / ".venv-stt"
+            candidates = [Path(configured_python)] if configured_python else []
+            candidates.extend((stt_venv / "bin" / "python", stt_venv / "Scripts" / "python.exe"))
+            # Prefer the explicitly configured interpreter, then a project-local
+            # STT environment, and finally the current interpreter (already tried).
+            stt_python = next((candidate for candidate in candidates if candidate.is_file()), None)
+            if stt_python is not None and stt_python.resolve() != Path(sys.executable).resolve():
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+                        tmp.write(audio_bytes)
+                        tmp.flush()
+                        model_name = os.getenv("WHISPER_MODEL", "base")
+                        proc = await asyncio.create_subprocess_exec(
                             str(stt_python),
                             "-c",
                             (
@@ -2203,16 +2236,32 @@ def create_app(
                             ),
                             tmp.name,
                             model_name,
-                        ],
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                    )
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        try:
+                            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=180)
+                        except TimeoutError:
+                            proc.kill()
+                            await proc.wait()
+                            raise
                     if proc.returncode == 0:
-                        return {"text": proc.stdout.strip(), "provider": "faster-whisper"}
+                        return {"text": stdout.decode().strip(), "provider": "faster-whisper"}
+                    local_whisper_error = RuntimeError(
+                        stderr.decode(errors="replace")[-500:] or "faster-whisper exited unsuccessfully"
+                    )
+                except (OSError, asyncio.SubprocessError, TimeoutError) as exc:
+                    local_whisper_error = exc
+        except Exception as exc:  # noqa: BLE001 - model load/decode errors must fall through to configured providers
+            # Model initialization and lazy segment decoding can fail even when
+            # faster-whisper is installed. Continue to configured hosted STT
+            # providers instead of failing before reaching them.
+            local_whisper_error = exc
+            logger.warning("Local faster-whisper transcription failed: %s", exc)
 
-        # 2. OpenAI Whisper (if OPENAI_API_KEY is configured)
-        openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+        # 2. OpenAI Whisper (if a Settings key or OPENAI_API_KEY is configured)
+        settings = active_store.get_settings()
+        openai_key = (settings.openai_api_key or os.getenv("OPENAI_API_KEY", "")).strip()
         if openai_key:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 res = await client.post(
@@ -2240,10 +2289,51 @@ def create_app(
                     return {"text": text, "provider": "cloudflare"}
                 raise HTTPException(status_code=res.status_code, detail=f"cf_stt_failed: {res.text[:200]}")
 
+        if local_whisper_error is not None:
+            logger.warning("No transcription fallback was available after local Whisper failed: %s", local_whisper_error)
+            raise HTTPException(
+                status_code=503,
+                detail="Local Whisper could not transcribe this recording. Check the Whisper model and audio format, or configure an OpenAI/Cloudflare transcription provider.",
+            )
         raise HTTPException(
             status_code=503,
-            detail="No STT backend configured. Install faster-whisper or set OPENAI_API_KEY / CF_API_TOKEN.",
+            detail="No speech-to-text backend is available. Install the optional faster-whisper dependency or configure an OpenAI/Cloudflare transcription provider.",
         )
+
+    @app.get("/api/services/health")
+    async def services_health() -> dict[str, Any]:
+        issues: list[dict[str, str]] = []
+        trussium_url = os.getenv("TRUSSIUM_URL", "http://127.0.0.1:9000").strip().rstrip("/")
+        sandbox_url = os.getenv("MCP_SANDBOX_URL", "").strip().rstrip("/")
+        ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+        if ollama_url.endswith("/v1"):
+            ollama_url = ollama_url[:-3]
+
+        async def _check_url(name: str, url: str) -> bool:
+            if not url:
+                return False
+            try:
+                async with httpx.AsyncClient(timeout=1.5) as client:
+                    res = await client.get(url)
+                    return res.status_code < 500
+            except Exception:
+                return False
+
+        rt_ok = await _check_url("Trussium Runtime", f"{trussium_url}/health/live")
+        if not rt_ok:
+            issues.append({"service": "Trussium Runtime", "severity": "error", "message": f"Trussium Runtime ({trussium_url}) is offline or unreachable."})
+
+        if not sandbox_url:
+            issues.append({"service": "MCP Sandbox", "severity": "warning", "message": "MCP_SANDBOX_URL is not configured."})
+        else:
+            sb_base = sandbox_url[:-7] if sandbox_url.endswith("/v1/mcp") else sandbox_url
+            if not await _check_url("MCP Sandbox", f"{sb_base}/health/live"):
+                issues.append({"service": "MCP Sandbox", "severity": "warning", "message": f"MCP Sandbox ({sandbox_url}) is unreachable."})
+
+        if ollama_url and not await _check_url("Ollama", f"{ollama_url}/api/tags"):
+            issues.append({"service": "Ollama", "severity": "warning", "message": f"Ollama ({ollama_url}) is not running."})
+
+        return {"ok": len(issues) == 0, "issues": issues}
 
     @app.get("/metrics")
     async def harness_metrics() -> Response:
