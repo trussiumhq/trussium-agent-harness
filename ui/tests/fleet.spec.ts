@@ -66,53 +66,6 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await expect(page.getByText("e2e-fleet-node", { exact: true })).toHaveCount(0);
 });
 
-test("LAN discovery is opt-in, unauthenticated until explicit credential verification, and responsive", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  let registered: Array<{ node_id: string; mcp_url: string; online: boolean }> = [];
-  let connectBody: Record<string, unknown> | null = null;
-  await page.route("**/api/nodes/health", async (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify({ nodes: registered }),
-  }));
-  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify({ nodes: [{
-      node_id: "node-a", hostname: "workstation.local", port: 8080,
-      endpoint: "http://workstation.local:8080/v1/mcp", addresses: ["192.168.1.25"],
-      status: "discovered", authenticated: false, capabilities: ["browser", "files"],
-    }] }),
-  }));
-  await page.route("**/api/nodes/discovered/connect", async (route) => {
-    connectBody = route.request().postDataJSON() as Record<string, unknown>;
-    registered = [{ node_id: "node-a", mcp_url: "http://workstation.local:8080/v1/mcp", online: true }];
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ node: { node_id: "node-a", hostname: "workstation.local", online: true, connection_state: "connected" } }) });
-  });
-  await page.goto("/settings/fleet");
-  await expect(page.getByRole("region", { name: "Local network discovery" })).toBeVisible();
-  await page.getByLabel("Enable LAN discovery").check();
-  await page.getByRole("button", { name: "Scan local network" }).click();
-  await expect(page.getByText("workstation.local", { exact: true })).toBeVisible();
-  await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
-  expect(connectBody).toBeNull();
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByLabel("Node ID")).toHaveValue("node-a");
-  await page.getByLabel("Node bearer token").fill("node-secret");
-  await page.getByLabel("Fleet approval secret").fill("e2e-approval-secret-with-at-least-32-bytes");
-  const connect = page.getByRole("button", { name: "Verify and connect" });
-  await expect(connect).toBeDisabled();
-  await page.getByLabel(/I understand the credential exposure risk/).check();
-  await connect.click();
-  await expect.poll(() => connectBody).not.toBeNull();
-  expect(connectBody?.node_id).toBe("node-a");
-  expect(connectBody?.hostname).toBe("workstation.local");
-  expect(connectBody?.allow_insecure_http).toBe(true);
-  expect(connectBody?.mcp_token).toBe("node-secret");
-  await expect(page.getByText(/Node authenticated and connected/)).toBeVisible();
-  await expect(page.getByLabel("Node bearer token")).toHaveValue("");
-});
-
 test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let permissions: string[] | undefined = ["read_file", "search_files", "browser_navigate"];
@@ -224,6 +177,7 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
     mcp_token: "private-node-token",
     approval_secret: "studio-approval-secret-is-at-least-thirty-two-bytes",
     allow_insecure_http: false,
+    confirm_insecure_http: false,
     tags: [],
   });
 

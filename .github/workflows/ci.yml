@@ -32,7 +32,7 @@ jobs:
       - name: Install MCP Sandbox for LAN fleet integration test
         run: >-
           .venv/bin/pip install
-          'trussium-mcp-sandbox[browser] @ git+https://github.com/trussiumhq/trussium-mcp-sandbox.git@main'
+          'trussium-mcp-sandbox[browser] @ git+https://github.com/trussiumhq/trussium-mcp-sandbox.git@fix/issue-40-mdns-default-interface'
       - name: Install browser for MCP Sandbox actions
         run: .venv/bin/python -m playwright install --with-deps chromium
       - name: Test discovery and authenticated actions across two Sandbox nodes

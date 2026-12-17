@@ -171,17 +171,18 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
         "mcp_token": "private-node-token",
         "approval_secret": "a" * 40,
         "allow_insecure_http": True,
+        "confirm_insecure_http": True,
     }
     unacknowledged = client.post(
         "/api/nodes/discovered/connect",
-        json={**body, "allow_insecure_http": False},
+        json={**body, "allow_insecure_http": False, "confirm_insecure_http": False},
     )
     assert unacknowledged.status_code == 400
     assert "credential exposure" in unacknowledged.json()["detail"]
     assert client.get("/api/nodes").json() == {"nodes": []}
 
     connected = client.post("/api/nodes/discovered/connect", json=body)
-    assert connected.status_code == 200
+    assert connected.status_code == 200, connected.text
     assert connected.json()["node"]["online"] is True
     assert "private-node-token" not in connected.text
     assert "a" * 40 not in connected.text
