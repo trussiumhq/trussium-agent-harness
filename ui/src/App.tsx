@@ -434,6 +434,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
   const [viewportCursor, setViewportCursor] = useState<{ xPct: number; yPct: number } | null>(null);
+  const [browserActionLog, setBrowserActionLog] = useState<string[]>([]);
+  const logBrowserAction = (entry: string) => setBrowserActionLog((prev) => [entry, ...prev].slice(0, 5));
   const [browserError, setBrowserError] = useState<string | null>(null);
   const [liveStream, setLiveStream] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -3985,7 +3987,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 if (browserLoading) return;
                 if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab" || e.key === "Backspace") {
                   e.preventDefault();
+                  logBrowserAction(`key(${e.key})`);
                   void callBrowserApi("/api/browser/key", { key: e.key });
+                } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  logBrowserAction(`type("${e.key}")`);
+                  void callBrowserApi("/api/browser/type", { text: e.key });
                 }
               }}
               style={{ position: "relative", outline: "none" }}
@@ -4014,12 +4021,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     filter: "drop-shadow(0 1px 3px rgba(0,0,0,0.45))",
                   }}
                 >
+                  <span style={{ position: "absolute", left: -6, top: -6, width: 16, height: 16, borderRadius: "50%", border: "2px solid rgba(37,99,235,0.55)", pointerEvents: "none" }} />
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
                     <path d="M5 3L19 12L12 13.5L9 20L5 3Z" fill="#2563eb" stroke="#ffffff" strokeWidth="1.6" strokeLinejoin="round" />
                   </svg>
                 </span>
               )}
             </div>
+            {browserActionLog.length > 0 && (
+              <div aria-label="Recent browser actions" style={{ marginTop: 6, fontSize: 11, opacity: 0.78, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {browserActionLog.map((item, idx) => (
+                  <span key={`${idx}-${item}`} style={{ padding: "2px 6px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.3)" }}>{item}</span>
+                ))}
+              </div>
+            )}
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
               <input
                 aria-label="Text to type in browser"
