@@ -19,6 +19,11 @@ export SANDBOX_NODE_TOKEN="$NODE_TOKEN"
 export SANDBOX_NODE_TAGS="gpu,linux"
 export SANDBOX_NODE_POLICY="ask-first"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
+# Optional: advertise this node using mDNS/DNS-SD on the local network.
+export SANDBOX_DISCOVERY_ENABLED=true
+export SANDBOX_DISCOVERY_HOSTNAME="gpu-worker-1" # defaults to the system hostname
+# Optional: limit advertisement to one private LAN interface.
+# export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
 # Generate a unique approval secret per node and enter the same value in Harness.
 export SANDBOX_FLEET_APPROVAL_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 # Optional: this explicit list replaces the restricted fleet default.
@@ -39,15 +44,26 @@ access. If an older Sandbox does not report the field, the UI says so. The live
 permission list is unavailable while the node is offline, and offline nodes
 cannot be selected for runs.
 
-In **Settings → Fleet → Add a computer**, enter the exact `SANDBOX_NODE_ID`,
-the node's private MCP URL (for example `http://100.x.y.z:8080/v1/mcp`), its
-bearer token, and the matching `SANDBOX_FLEET_APPROVAL_SECRET`. Use a unique
-approval secret for each node. Both credentials must be at least 32 bytes for
-remote mutations; nodes without the approval secret remain read-only through
-the Harness. Click **Connect computer** to register the node; the Harness saves
-the registration and refreshes the node list. Then click **Test connection** on
-that node's card to verify reachability and refresh its reported status. A
-failed test does not remove the registration. The credentials are saved on the hub in
+For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**
+and click **Scan local network**. The scan listens briefly for the Trussium
+Sandbox mDNS/DNS-SD service on the local link; it does not scan IP ranges or
+require internet access. Optionally enter the Harness computer's private
+interface IP to scope discovery when it has multiple network interfaces. Select
+a discovered computer, then enter its bearer token and matching
+`SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates `/node/info` and
+checks the returned node ID and hostname against the discovered record before it
+saves credentials. Discovery records are untrusted hints, not authorization.
+The node is not selected for a run automatically.
+
+Manual setup remains available under **Add a computer**. Enter the exact
+`SANDBOX_NODE_ID`, the node's MCP URL (for example
+`http://gpu-worker-1.local:8080/v1/mcp`), its bearer token, and the matching
+`SANDBOX_FLEET_APPROVAL_SECRET`. Use a unique approval secret for each node.
+Both credentials must be at least 32 bytes for remote mutations; nodes without
+the approval secret remain read-only through the Harness. Click
+**Connect computer** to register the node; then click **Test connection** to
+verify reachability. A failed manual test does not remove the registration.
+The credentials are saved on the hub in
 `~/.trussium/fleet_nodes.json`; the directory is restricted to mode `0700`, the
 file to `0600`, and the API never returns either credential. The local file is
 not encrypted, so protect the hub's OS account and disk. Disconnect the node
@@ -99,8 +115,29 @@ same selected node; a failed or offline target is not redirected to the hub's
 local sandbox. These checks mitigate cross-site requests; they are not a
 substitute for network-level authentication.
 
-Node registration is manual; the harness does not scan subnets or issue pairing
-codes. This keeps discovery explicit and avoids probing unrelated devices.
+LAN discovery is optional and only runs after the user requests a scan. It uses
+mDNS/DNS-SD on the local link, not subnet scans. A discovered node is never
+trusted or connected automatically; the user must provide its credentials, and
+the Harness authenticates its node ID and hostname before saving it. Pairing
+codes, NAT traversal, and cloud relay are not supported.
+
+An internet gateway is not needed when both computers share a Wi-Fi access point
+that passes local traffic. Allow UDP 5353 for mDNS and the configured Sandbox
+TCP port between nodes. Client isolation or multicast filtering can prevent
+discovery, and mDNS normally does not cross routers or VLANs. If discovery fails,
+check network settings or use manual endpoint entry.
+
+Use HTTPS for node credentials and tool traffic where possible. The Sandbox
+accepts TLS when configured with both `SANDBOX_TLS_CERTFILE` and
+`SANDBOX_TLS_KEYFILE`; the certificate and its issuing CA must be trusted by the
+Harness host and the certificate name must match the advertised hostname. The
+Sandbox advertises the HTTPS scheme when TLS is configured. Otherwise discovered
+endpoints use HTTP: the bearer token and tool requests are plaintext and may be
+observed by devices on the Wi-Fi. A spoofed advertisement can capture the
+bearer token before the Harness has verified the node identity. The UI requires
+an explicit acknowledgement before it sends credentials to a discovered HTTP
+endpoint. Prefer trusted HTTPS; use HTTP only on a trusted private LAN. mDNS
+does not authenticate or encrypt service records.
 
 ## Fleet and observability status
 

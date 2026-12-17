@@ -34,9 +34,10 @@ from trussium_agent_harness.config import (
     HarnessConfig,
     RuntimeTarget,
 )
+from trussium_agent_harness.fleet_approval import canonical_json, issue_approval_header
+from trussium_agent_harness.fleet_discovery import discover_sandbox_nodes
 from trussium_agent_harness.harness_surface import HarnessSurface
 from trussium_agent_harness.loop import AgentHarness, MCPSandboxClient
-from trussium_agent_harness.fleet_approval import canonical_json, issue_approval_header
 from trussium_agent_harness.model_discovery import (
     ModelCatalog,
     ModelDiscoveryCache,
@@ -1832,7 +1833,7 @@ def create_app(
 
     def _safe_node_info(info: Mapping[str, Any]) -> dict[str, Any]:
         public_fields = {
-            "node_id", "os", "arch", "cpu_count", "load_1m", "disk_free_bytes",
+            "node_id", "hostname", "os", "arch", "cpu_count", "load_1m", "disk_free_bytes",
             "gpu_name", "tags", "policy", "capabilities", "allowed_tools",
         }
         return {key: value for key, value in info.items() if key in public_fields}
@@ -1905,6 +1906,30 @@ def create_app(
     @app.get("/api/nodes")
     async def list_fleet_nodes() -> dict[str, Any]:
         return {"nodes": [_public_fleet_node(node) for node in fleet_nodes.values()]}
+
+    @app.get("/api/nodes/discovered")
+    async def discover_fleet_nodes(
+        timeout_seconds: float = 1.5, interface: str | None = None
+    ) -> dict[str, Any]:
+        if not 0.25 <= timeout_seconds <= 5.0:
+            raise HTTPException(status_code=400, detail="Discovery timeout must be between 0.25 and 5 seconds")
+        interface = interface or os.environ.get("TRUSSIUM_HARNESS_DISCOVERY_INTERFACE") or None
+        try:
+            nodes = await asyncio.to_thread(
+                discover_sandbox_nodes,
+                timeout_seconds=timeout_seconds,
+                interface=interface,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail="Local network discovery is unavailable") from exc
+        return {
+            "nodes": nodes,
+            "authenticated": False,
+            "interface_scoped": bool(interface),
+            "message": "Discovered records are untrusted hints. Authenticate a node before connecting.",
+        }
 
     @app.post("/api/nodes")
     async def register_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1988,6 +2013,72 @@ def create_app(
                     saved["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _save_fleet_nodes(fleet_nodes)
         return {"nodes": [_public_fleet_node(node) for node in results]}
+
+    @app.post("/api/nodes/discovered/connect")
+    async def connect_discovered_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
+        """Authenticate the selected advertised node before persisting credentials."""
+        node_id = str(payload.get("node_id") or "").strip()
+        expected_hostname = str(payload.get("hostname") or "").strip().rstrip(".").lower()
+        mcp_url = str(payload.get("mcp_url") or "").strip()
+        mcp_token = str(payload.get("mcp_token") or "").strip()
+        approval_secret = str(payload.get("approval_secret") or "").strip()
+        parsed = urlparse(mcp_url)
+        if not node_id or not expected_hostname.endswith(".local") or not parsed.hostname or parsed.scheme not in {"http", "https"}:
+            raise HTTPException(status_code=400, detail="A discovered node and valid http(s) MCP URL are required")
+        if parsed.hostname.lower().rstrip(".") != expected_hostname:
+            raise HTTPException(status_code=400, detail="The endpoint must match the selected discovered hostname")
+        if not parsed.hostname.lower().endswith(".local"):
+            raise HTTPException(status_code=400, detail="Discovered Sandbox endpoints must use an mDNS .local hostname")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise HTTPException(status_code=400, detail="Credentials and query strings must not be embedded in the MCP URL")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="MCP URL contains an invalid port") from exc
+        if (port is not None and not 1 <= port <= 65535) or parsed.path.rstrip("/") != "/v1/mcp":
+            raise HTTPException(status_code=400, detail="Discovered MCP URL must use a valid port and /v1/mcp path")
+        if parsed.scheme == "http" and payload.get("allow_insecure_http") is not True:
+            raise HTTPException(
+                status_code=400,
+                detail="Explicitly acknowledge plaintext credential exposure before connecting to an HTTP discovery result.",
+            )
+        if not mcp_token:
+            raise HTTPException(status_code=400, detail="A node bearer token is required")
+        if len(approval_secret.encode()) < 32:
+            raise HTTPException(status_code=400, detail="Fleet approval secret must be at least 32 bytes")
+        candidate = {
+            "node_id": node_id,
+            "mcp_url": mcp_url,
+            "mcp_token": mcp_token,
+            "approval_secret": approval_secret,
+            "tags": payload.get("tags") or [],
+            "policy": "ask-first",
+            "online": False,
+            "last_seen": None,
+            "capabilities": [],
+        }
+        probe = await _probe(candidate)
+        if not probe.get("online"):
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication or advertised node identity verification failed; credentials were not saved.",
+            )
+        authenticated_hostname = str((probe.get("info") or {}).get("hostname") or "").strip().rstrip(".").lower()
+        if authenticated_hostname != expected_hostname:
+            raise HTTPException(
+                status_code=401,
+                detail="Authenticated Sandbox hostname did not match the selected discovery record; credentials were not saved.",
+            )
+        await register_fleet_node(payload)
+        node = fleet_nodes[node_id]
+        node.update({
+            "online": True,
+            "info": probe.get("info"),
+            "capabilities": (probe.get("info") or {}).get("capabilities", []),
+            "last_seen": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        })
+        _save_fleet_nodes(fleet_nodes)
+        return {"node": _public_fleet_node(node)}
 
     @app.post("/api/nodes/{node_id}/test")
     async def test_fleet_node(node_id: str) -> dict[str, Any]:
