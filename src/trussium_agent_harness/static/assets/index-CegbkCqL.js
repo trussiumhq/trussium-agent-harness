@@ -579,7 +579,7 @@ Error generating stack: `+a.message+`
           .run-model-actions { width: 100%; }
           .run-model-actions > select, .run-details-control { flex: 1 1 0; min-width: 0; }
           .run-model-actions > select { max-width: none !important; font-size: 12px !important; }
-          .settings-tabs { flex: 0 0 auto; flex-direction: row; min-width: 0; overflow-x: auto; padding-inline: 16px; border-right: 0; border-bottom: 1px solid #334155; }
+          .settings-tabs { flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; min-width: 0; max-width: 100%; overflow: visible; box-sizing: border-box; padding: 10px 16px; border-right: 0; border-bottom: 1px solid #334155; }
           .settings-tabs button { flex: 0 0 auto; }
           .settings-tabs button:hover { border-color: #60a5fa !important; background: #eff6ff !important; color: #1d4ed8 !important; }
         .workbench-working-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 11px; font-weight: 700; animation: working-pulse 1.8s ease-in-out infinite; }

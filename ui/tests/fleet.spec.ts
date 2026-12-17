@@ -5,6 +5,23 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.goto("/settings/fleet");
 
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  const settingsTabs = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(settingsTabs.getByRole("button")).toHaveCount(6);
+  const tabBounds = await settingsTabs.getByRole("button").evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const rect = button.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    }),
+  );
+  const navBounds = await settingsTabs.evaluate((nav) => {
+    const rect = nav.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, width: nav.clientWidth, scrollWidth: nav.scrollWidth };
+  });
+  expect(navBounds.scrollWidth).toBeLessThanOrEqual(navBounds.width);
+  for (const bounds of tabBounds) {
+    expect(bounds.left).toBeGreaterThanOrEqual(navBounds.left);
+    expect(bounds.right).toBeLessThanOrEqual(navBounds.right);
+  }
   await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
   await expect(page.getByLabel("Fleet approval secret")).toBeVisible();
   await expect(page.getByText(/Mutating actions require Harness approval/)).toBeVisible();
