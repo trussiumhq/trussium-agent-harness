@@ -157,11 +157,17 @@ Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
 trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
 the Python/Sandbox listener when the system firewall prompts; on Windows, create
 private-network inbound rules for UDP 5353 and the Sandbox TCP port; on Linux,
-allow those ports in the host firewall and ensure an mDNS responder/service is
-available. Firewall interfaces differ by OS and distribution, so verify the
+allow those ports in the host firewall. The Sandbox uses an embedded Zeroconf
+advertiser, so a separate system mDNS daemon is not required. Firewall
+interfaces differ by OS and distribution, so verify the
 rule is scoped to the private LAN rather than a public network. Both devices
 must be on the same link and the access point must permit peer-to-peer multicast
-and client traffic.
+and client traffic. From the Harness computer, first open
+`http://<sandbox-hostname-or-ip>:8080/health/live` (replace `8080` if you chose
+another port). If this health URL is unreachable, fix the listener address or
+TCP firewall rule before debugging mDNS. If it is reachable but discovery finds
+no node, check UDP 5353, multicast filtering, and Wi-Fi client isolation; manual
+endpoint entry remains available.
 
 In Harness **Settings → Fleet**, enable discovery, scan, verify the friendly
 hostname and stable node ID, then explicitly connect using that node's

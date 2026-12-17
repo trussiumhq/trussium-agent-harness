@@ -207,6 +207,41 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test("LAN discovery refreshes only while enabled and the Fleet settings section is open", async ({ page }) => {
+  await page.clock.install();
+  let discoveryCalls = 0;
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => {
+    discoveryCalls += 1;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ nodes: [] }) });
+  });
+
+  await page.goto("/settings/fleet");
+  await page.getByLabel("Enable LAN discovery").check();
+  expect(discoveryCalls).toBe(0);
+  await page.getByRole("button", { name: "Scan local network" }).click();
+  await expect.poll(() => discoveryCalls).toBe(1);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => discoveryCalls).toBe(2);
+
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.clock.fastForward(60_000);
+  expect(discoveryCalls).toBe(2);
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Fleet" }).click();
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => discoveryCalls).toBe(3);
+  await page.getByLabel("Enable LAN discovery").uncheck();
+  await page.clock.fastForward(60_000);
+  expect(discoveryCalls).toBe(3);
+  await expect(page.getByText("Discovery off")).toBeVisible();
+});
+
 test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
@@ -236,4 +271,50 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
   await expect(connect).toBeDisabled();
   await warning.getByLabel(/I understand the credential exposure risk/).check();
   await expect(connect).toBeEnabled();
+});
+
+test("a failed rescan clears old discovery results and keeps manual fallback available", async ({ page }) => {
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
+  let scanCount = 0;
+  await page.route("**/api/nodes/discovered?**", async (route) => {
+    scanCount += 1;
+    if (scanCount > 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Local network discovery is unavailable" }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ nodes: [{
+        node_id: "worker-a",
+        hostname: "worker-a.local",
+        endpoint_hostname: "worker-a-identity.local",
+        port: 8080,
+        endpoint: "http://worker-a-identity.local:8080/v1/mcp",
+        addresses: ["192.168.1.42"],
+        capabilities: ["files"],
+        status: "discovered",
+        authenticated: false,
+      }] }),
+    });
+  });
+
+  await page.goto("/settings/fleet");
+  await page.getByLabel("Enable LAN discovery").check();
+  const scan = page.getByRole("button", { name: "Scan local network" });
+  await scan.click();
+  await expect(page.getByText("worker-a.local", { exact: true })).toBeVisible();
+
+  await scan.click();
+  await expect(page.getByText("worker-a.local", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Local network discovery is unavailable/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
 });

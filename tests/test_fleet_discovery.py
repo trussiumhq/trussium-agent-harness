@@ -116,6 +116,73 @@ def test_discovery_listener_removes_records_and_closes_browser() -> None:
     assert nodes == []
 
 
+def test_discovery_listener_preserves_duplicate_names_and_refreshes_addresses() -> None:
+    address_a = ["192.168.1.42"]
+    info_a = _service_info(
+        node_id=b"node-a", server_name=b"studio-mac-a1b2.local."
+    )
+    info_a.parsed_addresses = lambda: list(address_a)
+    info_b = _service_info(
+        node_id=b"node-b", server_name=b"studio-mac-b2c3.local."
+    )
+    info_b.parsed_addresses = lambda: ["192.168.1.43"]
+    records = {
+        "Trussium-a._trussium-mcp._tcp.local.": info_a,
+        "Trussium-b._trussium-mcp._tcp.local.": info_b,
+    }
+
+    class FakeZeroconf:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def get_service_info(self, _service_type: str, name: str, timeout: int) -> Any:
+            assert timeout <= 700
+            return records[name]
+
+        def close(self) -> None:
+            pass
+
+    class FakeBrowser:
+        def __init__(self, zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            listener.add_service(zc, service_type, "Trussium-a._trussium-mcp._tcp.local.")
+            listener.add_service(zc, service_type, "Trussium-b._trussium-mcp._tcp.local.")
+            address_a[:] = ["192.168.1.44"]
+            listener.update_service(
+                zc, service_type, "Trussium-a._trussium-mcp._tcp.local."
+            )
+
+        def cancel(self) -> None:
+            pass
+
+    nodes = fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    )
+
+    assert [node["node_id"] for node in nodes] == ["node-a", "node-b"]
+    assert {node["hostname"] for node in nodes} == {"studio-mac.local"}
+    assert nodes[0]["addresses"] == ["192.168.1.44"]
+    assert nodes[0]["endpoint_hostname"] == "studio-mac-a1b2.local"
+
+
+def test_discovery_api_reports_unavailable_multicast_as_service_unavailable(
+    monkeypatch: Any, tmp_path
+) -> None:
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+
+    def unavailable(**_kwargs: Any) -> list[dict[str, Any]]:
+        raise OSError("multicast socket unavailable")
+
+    monkeypatch.setattr(server, "discover_sandbox_nodes", unavailable)
+    with TestClient(create_app()) as client:
+        response = client.get("/api/nodes/discovered?timeout_seconds=0.25")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Local network discovery is unavailable"}
+
+
 def test_discovery_timeout_and_interface_are_bounded() -> None:
     with pytest.raises(ValueError, match="between 0.25 and 5 seconds"):
         fleet_discovery.discover_sandbox_nodes(timeout_seconds=5.1)
