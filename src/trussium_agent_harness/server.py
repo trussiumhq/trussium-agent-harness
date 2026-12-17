@@ -20,7 +20,7 @@ from urllib.parse import quote, urlparse, urlunparse
 import httpx
 import uvicorn
 import websockets
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -2092,6 +2092,61 @@ def create_app(
             node["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _save_fleet_nodes(fleet_nodes)
         return {"node": _public_fleet_node(node)}
+
+    @app.post("/api/audio/transcribe")
+    async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
+        audio_bytes = await file.read()
+        if not audio_bytes:
+            raise HTTPException(status_code=400, detail="Empty audio payload")
+
+        # 1. Local faster-whisper (if installed)
+        try:
+            from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+            import tempfile
+
+            with tempfile.NamedTemporaryFile(suffix=".webm") as tmp:
+                tmp.write(audio_bytes)
+                tmp.flush()
+                model = WhisperModel(os.getenv("WHISPER_MODEL", "base"), compute_type="int8")
+                segments, _ = model.transcribe(tmp.name)
+                text = " ".join(seg.text.strip() for seg in segments).strip()
+                return {"text": text, "provider": "faster-whisper"}
+        except ImportError:
+            pass
+
+        # 2. OpenAI Whisper (if OPENAI_API_KEY is configured)
+        openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if openai_key:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                res = await client.post(
+                    "https://api.openai.com/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {openai_key}"},
+                    data={"model": "whisper-1"},
+                    files={"file": (file.filename or "audio.webm", audio_bytes, file.content_type or "audio/webm")},
+                )
+                if res.status_code == 200:
+                    return {"text": str(res.json().get("text") or "").strip(), "provider": "openai"}
+                raise HTTPException(status_code=res.status_code, detail=f"openai_stt_failed: {res.text[:200]}")
+
+        # 3. Cloudflare Workers AI @cf/openai/whisper
+        cf_account_id = (settings.cf_account_id or os.getenv("CF_ACCOUNT_ID", "")).strip()
+        cf_api_token = (settings.cf_api_token or os.getenv("CF_API_TOKEN", "")).strip()
+        if cf_account_id and cf_api_token:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                res = await client.post(
+                    f"https://api.cloudflare.com/client/v4/accounts/{cf_account_id}/ai/run/@cf/openai/whisper",
+                    headers={"Authorization": f"Bearer {cf_api_token}"},
+                    content=audio_bytes,
+                )
+                if res.status_code == 200:
+                    text = str((res.json().get("result") or {}).get("text") or "").strip()
+                    return {"text": text, "provider": "cloudflare"}
+                raise HTTPException(status_code=res.status_code, detail=f"cf_stt_failed: {res.text[:200]}")
+
+        raise HTTPException(
+            status_code=503,
+            detail="No STT backend configured. Install faster-whisper or set OPENAI_API_KEY / CF_API_TOKEN.",
+        )
 
     @app.get("/metrics")
     async def harness_metrics() -> Response:
