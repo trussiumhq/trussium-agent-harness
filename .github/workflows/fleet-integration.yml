@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       require_live_mdns:
-        description: Fail unless both Sandbox nodes are discovered through live mDNS (requires a multicast-capable runner)
+        description: Require live mDNS (runs only on a self-hosted Linux runner labeled multicast)
         required: false
         type: boolean
         default: false
@@ -22,7 +22,10 @@ permissions:
 jobs:
   two-node-computer-use:
     name: Two-node authenticated browser dispatch (CPU)
-    runs-on: ubuntu-latest
+    # GitHub-hosted runners do not reliably deliver multicast between local
+    # processes. Keep normal CI on hosted Ubuntu, but send strict live-mDNS
+    # verification to an explicitly provisioned self-hosted LAN runner.
+    runs-on: ${{ inputs.require_live_mdns && fromJSON('["self-hosted","linux","x64","multicast"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - name: Check out harness
