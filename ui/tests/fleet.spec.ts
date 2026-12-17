@@ -5,6 +5,7 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.goto("/settings/fleet");
 
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByText("Register and manage the computers connected to this Harness.")).toBeVisible();
   const settingsTabs = page.getByRole("navigation", { name: "Settings sections" });
   await expect(settingsTabs.getByRole("button")).toHaveCount(6);
   const tabBounds = await settingsTabs.getByRole("button").evaluateAll((buttons) =>
