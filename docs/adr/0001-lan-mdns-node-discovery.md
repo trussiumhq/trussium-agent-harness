@@ -14,8 +14,10 @@ bearer credentials and authenticated `/node/info` identity.
 ## Decision
 
 - Sandbox mDNS/DNS-SD advertising is opt-in and uses a Trussium-specific service
-  type. The Harness scans only after the user enables discovery and requests a
-  scan; refreshes are bounded and local-link scoped.
+  type. In the Harness, discovery is disabled until the user enables it. While
+  enabled, the Fleet settings panel scans on entry and refreshes periodically
+  while open; users can also request an immediate scan. Refreshes are bounded
+  and local-link scoped.
 - Advertisements contain only node ID, friendly hostname, unique resolvable
   service hostname, listener port, transport scheme, and bounded capabilities.
   They never contain credentials, approval material, workspace paths, or
@@ -38,6 +40,11 @@ bearer credentials and authenticated `/node/info` identity.
   unencrypted traffic suitable only for a trusted private LAN.
 - mDNS is best-effort local-link discovery. It is not expected to cross routers
   or VLANs and may be blocked by multicast filtering or Wi-Fi client isolation.
+- Trussium is a broader platform, so local mDNS is one discovery adapter rather
+  than the fleet architecture itself. Any future Cloud or cross-network fleet
+  path must use a separate transport and preserve the same explicit node
+  registration, authenticated identity check, policy enforcement, and
+  run-target selection; it must not make local discovery depend on the Cloud.
 
 ## Consequences
 
