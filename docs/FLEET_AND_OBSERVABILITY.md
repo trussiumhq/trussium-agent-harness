@@ -150,6 +150,15 @@ TCP port between nodes. Client isolation or multicast filtering can prevent
 discovery, and mDNS normally does not cross routers or VLANs. If discovery fails,
 check network settings or use manual endpoint entry.
 
+On macOS 15 and later, Bonjour access is also controlled by Local Network
+privacy. Allow the process running the Harness Python service to use the local
+network in **System Settings → Privacy & Security → Local Network**. The Tauri
+desktop package is only a UI wrapper and does not bundle or run that service, so
+granting access to the desktop shell alone does not enable its server-side
+discovery. If the service is launched from another host app, check the permission
+for the app macOS attributes to that process. Apple documents the platform
+requirements in [TN3179: Understanding local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+
 ### Test with a second computer on the same Wi-Fi
 
 Use the Harness computer as the hub and run the Sandbox on the second computer.
