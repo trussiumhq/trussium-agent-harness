@@ -114,3 +114,104 @@ test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ p
   await expect(permissionSummary.getByText("Unavailable while offline")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
+
+test("LAN discovery is opt-in, unauthenticated until explicit credential verification, and responsive", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let registered: Array<{ node_id: string; mcp_url: string; online: boolean }> = [];
+  let connectBody: Record<string, unknown> | null = null;
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: registered }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      authenticated: false,
+      nodes: [{
+        node_id: "studio-mac",
+        hostname: "studio-mac.local",
+        port: 8443,
+        endpoint: "https://studio-mac.local:8443/v1/mcp",
+        addresses: ["192.168.1.42"],
+        capabilities: ["browser", "desktop", "files"],
+        status: "discovered",
+        authenticated: false,
+      }],
+    }),
+  }));
+  await page.route("**/api/nodes/discovered/connect", async (route) => {
+    connectBody = route.request().postDataJSON() as Record<string, unknown>;
+    registered = [{ node_id: "studio-mac", mcp_url: "https://studio-mac.local:8443/v1/mcp", online: true }];
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ node: { node_id: "studio-mac", online: true } }),
+    });
+  });
+
+  await page.goto("/settings/fleet");
+  const enableDiscovery = page.getByLabel("Enable LAN discovery");
+  await expect(enableDiscovery).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Scan local network" })).toBeDisabled();
+  await enableDiscovery.check();
+  await page.getByLabel("Discovery interface IP").fill("192.168.1.20");
+  await page.getByRole("button", { name: "Scan local network" }).click();
+  await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
+  await expect(page.getByText(/does not connect a computer or grant access/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByLabel("Node ID")).toHaveValue("studio-mac");
+  await expect(page.getByLabel("MCP endpoint")).toHaveValue("https://studio-mac.local:8443/v1/mcp");
+  await page.getByLabel("Node bearer token").fill("private-node-token");
+  await page.getByLabel("Fleet approval secret").fill("studio-approval-secret-is-at-least-thirty-two-bytes");
+  await page.getByRole("button", { name: "Verify and connect" }).click();
+  await expect(page.getByText("Node authenticated and connected. It was not selected for a run.")).toBeVisible();
+  expect(connectBody).toEqual({
+    node_id: "studio-mac",
+    hostname: "studio-mac.local",
+    mcp_url: "https://studio-mac.local:8443/v1/mcp",
+    mcp_token: "private-node-token",
+    approval_secret: "studio-approval-secret-is-at-least-thirty-two-bytes",
+    allow_insecure_http: false,
+    tags: [],
+  });
+
+  await page.getByRole("button", { name: "Close settings" }).click();
+  const runTarget = page.getByRole("combobox", { name: "Run on computer" });
+  await expect(runTarget).toHaveValue("");
+  await expect(runTarget.locator("option").nth(1)).toContainText("studio-mac");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "worker-1",
+      hostname: "worker-1.local",
+      port: 8080,
+      endpoint: "http://worker-1.local:8080/v1/mcp",
+      addresses: ["10.0.0.9"],
+      capabilities: ["files"],
+      status: "discovered",
+      authenticated: false,
+    }] }),
+  }));
+  await page.goto("/settings/fleet");
+  await page.getByLabel("Enable LAN discovery").check();
+  await page.getByRole("button", { name: "Scan local network" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const warning = page.getByRole("alert");
+  await expect(warning).toContainText("A spoofed local advertisement could capture the bearer token");
+  await page.getByLabel("Node bearer token").fill("private-node-token");
+  await page.getByLabel("Fleet approval secret").fill("worker-approval-secret-is-at-least-thirty-two-bytes");
+  const connect = page.getByRole("button", { name: "Verify and connect" });
+  await expect(connect).toBeDisabled();
+  await warning.getByLabel(/I understand the credential exposure risk/).check();
+  await expect(connect).toBeEnabled();
+});

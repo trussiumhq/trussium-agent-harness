@@ -58,6 +58,17 @@ interface FleetNode {
   } | null;
 }
 
+interface DiscoveredFleetNode {
+  node_id: string;
+  hostname: string;
+  port: number;
+  endpoint: string;
+  addresses: string[];
+  capabilities: string[];
+  status: "discovered";
+  authenticated: false;
+}
+
 interface SessionRecord {
   id: string;
   project_id?: string | null;
@@ -488,6 +499,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetApprovalSecretInput, setFleetApprovalSecretInput] = useState("");
   const [fleetTagsInput, setFleetTagsInput] = useState("");
   const [fleetMessage, setFleetMessage] = useState("");
+  const [fleetDiscoveryEnabled, setFleetDiscoveryEnabled] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_enabled") === "true");
+  const [fleetDiscoveryInterface, setFleetDiscoveryInterface] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_interface") ?? "");
+  const [discoveredFleetNodes, setDiscoveredFleetNodes] = useState<DiscoveredFleetNode[]>([]);
+  const [fleetDiscoveryBusy, setFleetDiscoveryBusy] = useState(false);
+  const [fleetDiscoveryMessage, setFleetDiscoveryMessage] = useState("");
+  const [fleetConnectCandidate, setFleetConnectCandidate] = useState<string | null>(null);
+  const [fleetConnectHostname, setFleetConnectHostname] = useState<string | null>(null);
+  const [fleetAllowInsecureHttp, setFleetAllowInsecureHttp] = useState(false);
   const refreshFleetNodes = async () => {
     try {
       const res = await fetch("/api/nodes/health");
@@ -497,6 +516,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       }
     } catch {
       // ignore
+    }
+  };
+  const refreshDiscoveredFleetNodes = async () => {
+    if (!fleetDiscoveryEnabled) return;
+    setFleetDiscoveryBusy(true);
+    setFleetDiscoveryMessage("Scanning this local network…");
+    try {
+      const query = new URLSearchParams({ timeout_seconds: "1.5" });
+      if (fleetDiscoveryInterface.trim()) query.set("interface", fleetDiscoveryInterface.trim());
+      const res = await fetch(`/api/nodes/discovered?${query.toString()}`);
+      const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
+      if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
+      setDiscoveredFleetNodes(data.nodes ?? []);
+      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that discovery is enabled on the Sandbox and that this Wi-Fi allows local device traffic.");
+    } catch (error) {
+      setFleetDiscoveryMessage(error instanceof Error ? error.message : "Local network discovery is unavailable.");
+      setDiscoveredFleetNodes([]);
+    } finally {
+      setFleetDiscoveryBusy(false);
     }
   };
   useEffect(() => { void refreshFleetNodes(); }, []);
@@ -3583,29 +3621,61 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
             {settingsSection === "fleet" && (
               <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
+                <section aria-label="Local network discovery" style={{ display: "grid", gap: 12, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                      <span aria-hidden="true" style={{ display: "grid", placeItems: "center", width: 38, height: 38, borderRadius: 10, background: "rgba(59,130,246,0.15)", color: "#93c5fd", fontSize: 20 }}>◉</span>
+                      <div><strong style={{ fontSize: 14 }}>Local network discovery</strong><div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, color: fleetDiscoveryBusy ? "#93c5fd" : "#94a3b8", fontSize: 11 }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: fleetDiscoveryBusy ? "#3b82f6" : fleetDiscoveryEnabled ? "#64748b" : "#64748b" }} />{fleetDiscoveryBusy ? "Scanning this network…" : fleetDiscoveryEnabled ? "Discovery enabled · scans only when requested" : "Discovery off"}</div></div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
+                      <button type="button" disabled={!fleetDiscoveryEnabled || fleetDiscoveryBusy} onClick={() => { void refreshDiscoveredFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.45)", background: "transparent", color: "inherit", fontSize: 12, cursor: fleetDiscoveryEnabled && !fleetDiscoveryBusy ? "pointer" : "not-allowed", opacity: fleetDiscoveryEnabled ? 1 : 0.55 }}>{fleetDiscoveryBusy ? "Scanning…" : "Scan local network"}</button>
+                    </div>
+                  </div>
+                  <label style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 4, maxWidth: 480, fontSize: 11, color: "#cbd5e1" }}>Limit discovery to this interface IP (optional)<input aria-label="Discovery interface IP" type="text" inputMode="decimal" placeholder="e.g. 192.168.1.20" value={fleetDiscoveryInterface} onChange={(event) => { setFleetDiscoveryInterface(event.target.value); window.localStorage.setItem("trussium_fleet_discovery_interface", event.target.value); }} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 7, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)", color: "#94a3b8", fontSize: 11 }}><span aria-hidden="true">ⓘ</span><span>Discovery uses mDNS on your local network only. It does not connect a computer or grant access. Discovered details are unauthenticated hints; you must verify each node before use. Internet access is not required.</span></div>
+                  {fleetDiscoveryMessage && <div role="status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
+                  {discoveredFleetNodes.map((node) => {
+                    const alreadyConnected = fleetNodes.some((registered) => registered.node_id === node.node_id);
+                    return <article key={`${node.node_id}:${node.hostname}`} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.2)" }}>
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{node.hostname}</strong>
+                        <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 3 }}>ID: {node.node_id} · {node.addresses.length ? node.addresses.join(", ") : "address resolved by mDNS"}:{node.port}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
+                          <span style={{ fontSize: 10, color: "#94a3b8" }}>Advertised capabilities</span>
+                          {node.capabilities.length ? node.capabilities.map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>) : <span style={{ fontSize: 10, color: "#94a3b8" }}>Not reported</span>}
+                          <span style={{ fontSize: 10, color: "#fbbf24" }}>Not authenticated · Not connected</span>
+                        </div>
+                      </div>
+                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetMessage(`Enter this node’s credentials to authenticate ${node.hostname}. It will not be selected for a run automatically.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : "Connect"}</button>
+                    </article>;
+                  })}
+                </section>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use unique <code>MCP_SANDBOX_TOKEN</code> and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> values for each node, and connect over a trusted private network. This hub stores both credentials locally and never returns them from its API.</p>
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
-                <section aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
+                <section id="fleet-add-computer" aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
                   <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here.</p></div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
-                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => setFleetNodeIdInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
-                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://100.x.y.z:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => setFleetMcpUrlInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => { setFleetNodeIdInput(e.target.value); setFleetConnectCandidate(null); }} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://sandbox-host.local:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => { setFleetMcpUrlInput(e.target.value); setFleetConnectCandidate(null); }} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node bearer token<input aria-label="Node bearer token" type="password" autoComplete="new-password" placeholder="Paste the node token" value={fleetMcpTokenInput} onChange={(e) => setFleetMcpTokenInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Fleet approval secret<input aria-label="Fleet approval secret" type="password" autoComplete="new-password" placeholder="At least 32 random bytes" value={fleetApprovalSecretInput} onChange={(e) => setFleetApprovalSecretInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   </div>
+                  {fleetConnectCandidate && fleetMcpUrlInput.startsWith("http://") && <div role="alert" style={{ display: "grid", gap: 8, padding: "8px 10px", borderRadius: 8, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", color: "#fbbf24", fontSize: 11 }}><span>This node uses unencrypted HTTP. A spoofed local advertisement could capture the bearer token before identity verification, and tool traffic is visible on the LAN. HTTPS with a trusted certificate is strongly preferred.</span><label style={{ display: "flex", alignItems: "flex-start", gap: 7 }}><input type="checkbox" checked={fleetAllowInsecureHttp} onChange={(event) => setFleetAllowInsecureHttp(event.target.checked)} /><span>I understand the credential exposure risk and want to continue on this trusted private network.</span></label></div>}
                   <label style={{ display: "grid", gap: 4, fontSize: 11, maxWidth: 420 }}>Labels (optional)<input type="text" placeholder="e.g. linux, gpu" value={fleetTagsInput} onChange={(e) => setFleetTagsInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32} onClick={async () => {
+                    <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32 || Boolean(fleetConnectCandidate && fleetMcpUrlInput.startsWith("http://") && !fleetAllowInsecureHttp)} onClick={async () => {
                       setFleetMessage("");
-                      const res = await fetch("/api/nodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
+                      const connectPath = fleetConnectCandidate ? "/api/nodes/discovered/connect" : "/api/nodes";
+                      const res = await fetch(connectPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), ...(fleetConnectCandidate && fleetConnectHostname ? { hostname: fleetConnectHostname } : {}), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), allow_insecure_http: fleetAllowInsecureHttp, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
                       const data = await res.json().catch(() => ({}));
                       if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not add this computer."); return; }
-                      setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetTagsInput("");
+                      setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetTagsInput(""); setFleetConnectCandidate(null); setFleetConnectHostname(null);
                       await refreshFleetNodes();
-                      setFleetMessage("Computer saved. Test the connection before selecting it for a run.");
-                    }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>Connect computer</button>
+                      setFleetMessage(fleetConnectCandidate ? "Node authenticated and connected. It was not selected for a run." : "Computer saved. Test the connection before selecting it for a run.");
+                    }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>{fleetConnectCandidate ? "Verify and connect" : "Connect computer"}</button>
                     <span style={{ color: "#94a3b8", fontSize: 11 }}>Mutating actions require Harness approval and a matching Sandbox approval secret. Disconnecting removes this hub’s saved credentials; rotate both Sandbox credentials to revoke other holders.</span>
                   </div>
                   {fleetMessage && <div role="status" style={{ fontSize: 12, color: "#93c5fd" }}>{fleetMessage}</div>}

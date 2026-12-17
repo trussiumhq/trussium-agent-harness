@@ -1,14 +1,14 @@
 # Fleet computer use UI concepts
 
-This page documents the **design references only**. The accompanying images—[Fleet Settings](fleet-settings-concept.png) and [Fleet computer use](fleet-computer-use-concept.png)—are conceptual mockups. They do not define the current implementation or prove that depicted controls or states are available.
+This page documents the **design references only**. The accompanying images—[Fleet Settings](fleet-settings-concept.png), [Fleet computer use](fleet-computer-use-concept.png), and [LAN discovery](fleet-mdns-discovery-concept.png)—are conceptual mockups. They do not prove that depicted controls or states are available; use the canonical Fleet guide for shipped behavior.
 
 For shipped behavior, setup steps, security boundaries, and the current validation contract, use the canonical [Fleet computer use guide](../FLEET_AND_OBSERVABILITY.md). Update that guide when implementation changes; keep this page focused on design intent.
 
 ## Design intent
 
-- The Harness is the fleet hub. It stores manually registered Sandbox nodes, presents their connection state and advertised capabilities, and dispatches a run to the selected node. Model/provider routing remains the Trussium Runtime's responsibility.
+- The Harness is the fleet hub. It stores authenticated Sandbox nodes, presents their connection state and capabilities, and dispatches a run to the selected node. Model/provider routing remains the Trussium Runtime's responsibility.
 - A run can target the local computer or a specific registered node. The selected node is associated with run actions. If a remote node is offline or unavailable, the request fails against that target; it must not silently fall back to another node.
-- Fleet registration uses a node MCP URL and a per-node bearer token. Each Sandbox must be started and configured separately. There is no automatic pairing-code issuance, subnet scan, NAT traversal, or cloud relay in this preview.
+- Optional LAN discovery uses mDNS/DNS-SD and only scans after the user requests it. Discovered metadata is untrusted, and connecting requires credentials plus an authenticated node ID/hostname check. Manual endpoint entry remains available. There is no pairing-code issuance, broad subnet scan, NAT traversal, or cloud relay in this preview.
 - The hub stores the per-node MCP bearer token and fleet approval secret in `~/.trussium/fleet_nodes.json` with restrictive file permissions (directory `0700`, file `0600` where supported). These values are not encrypted at rest. Protect the hub account and disk. Disconnecting removes this hub's stored credentials; rotate both Sandbox credentials to revoke any copied credentials.
 - Health and tool calls to the Sandbox require that node's token. Treat the health/liveness and metrics endpoints as operational endpoints and restrict network access to them.
 - Remote side-effecting tools require Harness approval and a matching Sandbox approval secret. Configure a unique `SANDBOX_FLEET_APPROVAL_SECRET` per node, at least 32 bytes, in both the Sandbox and Fleet Settings. The Sandbox verifies a short-lived, single-use signed permit bound to the node, run ID, tool, and exact arguments. If the secret is missing or mismatched, remote mutations are disabled; remote requests never fall back to local execution. Approval UI identifies the selected node and action. Sandbox tool allowlists constrain advertised/executable tools.
@@ -17,14 +17,14 @@ For shipped behavior, setup steps, security boundaries, and the current validati
 
 ## Network and security boundary
 
-Use fleet connections only on a trusted private network or VPN. The Harness UI binds to loopback by default. If exposing the hub or a Sandbox beyond loopback, put it behind authenticated HTTPS access control and apply network restrictions/firewall rules. Origin checks are a browser CSRF defense, not user authentication. Do not expose node tokens in logs, screenshots, URLs, or support bundles.
+Use fleet connections only on a trusted private network or VPN. mDNS/DNS-SD is local-link discovery, works without internet, and may be blocked by Wi-Fi client isolation or multicast filtering; it normally does not cross routers or VLANs. Open UDP 5353 and the configured Sandbox TCP port only between trusted devices. Discovery records never contain credentials and do not authenticate the sender. HTTPS protects bearer credentials and tool traffic when a trusted certificate matches the advertised hostname. Plain HTTP sends them unencrypted and is suitable only for a trusted private LAN. The Harness UI binds to loopback by default. If exposing the hub or a Sandbox beyond loopback, put it behind authenticated HTTPS access control and apply network restrictions/firewall rules. Origin checks are a browser CSRF defense, not user authentication. Do not expose node tokens in logs, screenshots, URLs, or support bundles.
 
 Credentials are static per-node bearer tokens and approval secrets in this preview. The short-lived permits used for approved mutations are signed by the Harness and consumed by the Sandbox, but there is no automated node credential issuance or pairing workflow. Rotate both credentials manually on the Sandbox and update the hub registration. Do not rely on disconnect alone to revoke credentials that may have been copied elsewhere.
 
 ## Not yet provided
 
 - Authenticated pairing-code issuance with expiry and revocation.
-- Broad or scoped network discovery, NAT traversal, or remote relay.
+- NAT traversal or remote relay.
 - Hardware-backed or encrypted-at-rest node credential storage.
 - OS-level workspace confinement for shell execution.
 - A guarantee of real-time desktop streaming on every node; Desktop depends on the configured capture/control backend.
