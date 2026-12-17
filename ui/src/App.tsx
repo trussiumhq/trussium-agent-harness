@@ -282,6 +282,37 @@ const inputStyle: React.CSSProperties = {
   fontSize: 13,
 };
 
+function encodePcmWav(samples: Float32Array[], sampleRate: number): Blob {
+  const sampleCount = samples.reduce((total, chunk) => total + chunk.length, 0);
+  const buffer = new ArrayBuffer(44 + sampleCount * 2);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, value: string) => {
+    for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + sampleCount * 2, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, sampleCount * 2, true);
+  let offset = 44;
+  for (const chunk of samples) {
+    for (const sample of chunk) {
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
 export function App({ uiBuild }: { uiBuild: UiBuild }) {
   if (isTauri && !savedRuntimeUrl) {
     const selectRuntime = (url: string) => {
@@ -633,8 +664,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   }, []);
   const [voiceTranscribing, setVoiceTranscribing] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState("");
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceAudioContextRef = useRef<AudioContext | null>(null);
+  const voiceSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const voiceProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const voiceSamplesRef = useRef<Float32Array[]>([]);
+  const voiceSampleRateRef = useRef(0);
+  const voiceBaseGoalRef = useRef("");
+  const voiceTranscriptRef = useRef("");
+  const voiceQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const voiceIntervalRef = useRef<number | null>(null);
+  const voiceHadErrorRef = useRef(false);
+  useEffect(() => () => {
+    if (voiceIntervalRef.current !== null) window.clearInterval(voiceIntervalRef.current);
+    voiceProcessorRef.current?.disconnect();
+    voiceSourceRef.current?.disconnect();
+    voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    const context = voiceAudioContextRef.current;
+    if (context && context.state !== "closed") void context.close();
+  }, []);
   const lastEscRef = useRef<number>(0);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -776,6 +824,105 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   function updateGoal(text: string) {
     latestGoal.current = text;
     setGoal(text);
+  }
+
+  function queueVoiceChunk() {
+    const samples = voiceSamplesRef.current.splice(0);
+    const sampleRate = voiceSampleRateRef.current;
+    if (!sampleRate || samples.reduce((total, chunk) => total + chunk.length, 0) < sampleRate / 2) return;
+    const blob = encodePcmWav(samples, sampleRate);
+    voiceQueueRef.current = voiceQueueRef.current.then(async () => {
+      const form = new FormData();
+      form.append("file", blob, "voice.wav");
+      try {
+        const res = await fetch("/api/audio/transcribe", { method: "POST", body: form });
+        const data = (await res.json().catch(() => ({}))) as { text?: string; detail?: string; provider?: string };
+        if (!res.ok) throw new Error(data.detail || `Transcription failed (${res.status}).`);
+        const transcript = (data.text || "").trim();
+        if (!transcript) return;
+        voiceTranscriptRef.current = [voiceTranscriptRef.current, transcript].filter(Boolean).join(" ");
+        const base = voiceBaseGoalRef.current;
+        updateGoal(`${base}${base && voiceTranscriptRef.current ? " " : ""}${voiceTranscriptRef.current}`);
+        setVoiceMessage(data.provider === "faster-whisper"
+          ? "Listening · live transcript from local Whisper."
+          : `Listening · live transcript via ${data.provider || "speech recognition"}; audio is sent to that provider.`);
+      } catch (error) {
+        voiceHadErrorRef.current = true;
+        const message = error instanceof Error ? error.message : "Transcription failed. Please try again.";
+        setVoiceMessage(message);
+      }
+    });
+  }
+
+  async function stopVoiceInput() {
+    if (voiceIntervalRef.current !== null) {
+      window.clearInterval(voiceIntervalRef.current);
+      voiceIntervalRef.current = null;
+    }
+    voiceProcessorRef.current?.disconnect();
+    voiceSourceRef.current?.disconnect();
+    voiceProcessorRef.current = null;
+    voiceSourceRef.current = null;
+    voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    voiceStreamRef.current = null;
+    setVoiceListening(false);
+    queueVoiceChunk();
+    setVoiceTranscribing(true);
+    setVoiceMessage("Finishing the last transcription…");
+    await voiceQueueRef.current;
+    const context = voiceAudioContextRef.current;
+    voiceAudioContextRef.current = null;
+    if (context && context.state !== "closed") await context.close().catch(() => undefined);
+    setVoiceTranscribing(false);
+    if (!voiceTranscriptRef.current && !voiceHadErrorRef.current) {
+      setVoiceMessage("No speech was recognized. Try speaking closer to the microphone.");
+    }
+  }
+
+  async function startVoiceInput() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
+      setVoiceMessage("Voice input is unavailable in this browser. Try the desktop app or a modern browser over HTTPS/localhost.");
+      return;
+    }
+    let stream: MediaStream | null = null;
+    let context: AudioContext | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      context = new AudioContext();
+      if (context.state === "suspended") await context.resume();
+      if (!context.createScriptProcessor) throw new Error("Audio capture is unavailable in this browser.");
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      voiceBaseGoalRef.current = latestGoal.current.trimEnd();
+      voiceTranscriptRef.current = "";
+      voiceHadErrorRef.current = false;
+      voiceSamplesRef.current = [];
+      voiceQueueRef.current = Promise.resolve();
+      voiceSampleRateRef.current = context.sampleRate;
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        voiceSamplesRef.current.push(new Float32Array(input));
+        event.outputBuffer.getChannelData(0).fill(0);
+      };
+      source.connect(processor);
+      processor.connect(context.destination);
+      voiceStreamRef.current = stream;
+      voiceAudioContextRef.current = context;
+      voiceSourceRef.current = source;
+      voiceProcessorRef.current = processor;
+      voiceIntervalRef.current = window.setInterval(queueVoiceChunk, 5000);
+      setVoiceMessage("Listening · transcript appears here as you speak. Audio is sent in short segments for transcription.");
+      setVoiceListening(true);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      voiceStreamRef.current = null;
+      if (context && context.state !== "closed") await context.close().catch(() => undefined);
+      voiceAudioContextRef.current = null;
+      const name = error instanceof DOMException ? error.name : "";
+      setVoiceMessage(name === "NotAllowedError" || name === "SecurityError"
+        ? "Microphone access was blocked. Allow microphone access for Trussium in your browser or system settings."
+        : error instanceof Error ? error.message : "Could not start the microphone. Check that a microphone is connected and try again.");
+    }
   }
 
   useEffect(() => {
@@ -2816,17 +2963,35 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <span role="status" style={{ fontSize: 11, color: "#94a3b8" }}>Status: {stopStatusLabel ?? runStatus}</span>
               {visibleRunActive && <span className="workbench-working-pill" role="status"><span aria-hidden="true">◌</span> Working</span>}
               {!visibleRunActive && runTiming && runTiming.runId === visibleLiveSteps?.runId && <span className="workbench-worked-pill" role="status">Worked for {Math.max(0, Math.round(runTiming.elapsedMs / 1000))}s</span>}
-              <div style={{ position: "relative" }}>
+              <div
+                style={{ position: "relative" }}
+                onMouseEnter={() => setShowTelemetryPopover(true)}
+                onMouseLeave={() => setShowTelemetryPopover(false)}
+              >
                 <button
                   type="button"
                   onClick={() => setShowTelemetryPopover((v) => !v)}
-                  title="Aggregate runtime token and cost utilization"
+                  title={runtimeTotals ? `Runtime total: ${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}` : "Aggregate runtime token and cost utilization"}
                   aria-expanded={showTelemetryPopover}
-                  style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px solid #334155", color: "#cbd5e1", cursor: "pointer" }}
+                  style={{ fontSize: 12, padding: "3px 8px", borderRadius: 999, border: "1px solid transparent", background: "transparent", color: isLight ? "#475569" : "#94a3b8", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
-                  {runtimeTotals
-                    ? `Runtime total: ${runtimeTotals.total_tokens.toLocaleString()} tokens · est. $${runtimeTotals.estimated_cost_usd.toFixed(4)}`
-                    : "Runtime usage unavailable"}
+                  {(() => {
+                    const tokens = runtimeTotals?.total_tokens ?? 0;
+                    const limit = 128000;
+                    const pct = Math.min(1, Math.max(0.02, tokens / Math.max(1, limit)));
+                    const r = 7;
+                    const c = 2 * Math.PI * r;
+                    const label = tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : `${tokens}`;
+                    return (
+                      <>
+                        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style={{ transform: "rotate(-90deg)" }}>
+                          <circle cx="9" cy="9" r={r} fill="none" stroke={isLight ? "#cbd5e1" : "#3f3f46"} strokeWidth="2.4" />
+                          <circle cx="9" cy="9" r={r} fill="none" stroke={isLight ? "#334155" : "#e4e4e7"} strokeWidth="2.4" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} strokeLinecap="round" />
+                        </svg>
+                        <span style={{ fontVariantNumeric: "tabular-nums" }}>{runtimeTotals ? label : "—"}</span>
+                      </>
+                    );
+                  })()}
                 </button>
                 {showTelemetryPopover && (
                   <div style={{ position: "absolute", top: "120%", left: 0, zIndex: 30, minWidth: 220, padding: 10, borderRadius: 10, background: isLight ? "#ffffff" : "#18181b", border: "1px solid #334155", boxShadow: "0 8px 24px rgba(0,0,0,0.35)", fontSize: 11, color: isLight ? "#0f172a" : "#e2e8f0" }}>
@@ -3275,7 +3440,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 if (!e.repeat) e.currentTarget.form?.requestSubmit();
               }
             }}
-            placeholder={voiceListening ? "Listening… select Stop to transcribe into this prompt." : voiceTranscribing ? "Transcribing voice input…" : "Describe the outcome you want…"}
+            placeholder={voiceListening ? "Listening… your transcript will appear here." : voiceTranscribing ? "Finishing transcription…" : "Describe the outcome you want…"}
             style={{
               width: "100%",
               boxSizing: "border-box",
@@ -3303,88 +3468,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <button
                   type="button"
                   aria-label={voiceListening ? "Stop voice input" : "Voice input"}
-                  title={voiceListening ? "Stop recording and transcribe" : "Voice input"}
+                  title={voiceListening ? "Stop recording" : "Voice input"}
                   disabled={voiceTranscribing}
-                  onClick={async () => {
-                    if (voiceListening && mediaRecorderRef.current) {
-                      mediaRecorderRef.current.stop();
-                      setVoiceListening(false);
-                      setVoiceTranscribing(true);
-                      setVoiceMessage("Transcribing recording…");
-                      return;
-                    }
-                    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-                      setVoiceMessage("Voice input is unavailable in this browser. Try the desktop app or a modern browser over HTTPS/localhost.");
-                      return;
-                    }
-                    try {
-                      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                      const supportedTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
-                      const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported?.(type));
-                      let recorder: MediaRecorder;
-                      try {
-                        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-                      } catch (error) {
-                        stream.getTracks().forEach((track) => track.stop());
-                        throw error;
-                      }
-                      audioChunksRef.current = [];
-                      setVoiceMessage("Recording… select Stop when you are done.");
-                      recorder.ondataavailable = (ev) => {
-                        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-                      };
-                      recorder.onstop = async () => {
-                        stream.getTracks().forEach((t) => t.stop());
-                        mediaRecorderRef.current = null;
-                        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || mimeType || "audio/webm" });
-                        if (blob.size === 0) {
-                          setVoiceTranscribing(false);
-                          setVoiceMessage("No audio was captured. Check microphone access and try again.");
-                          return;
-                        }
-                        const form = new FormData();
-                        const extension = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : blob.type.includes("wav") ? "wav" : "webm";
-                        form.append("file", blob, `voice.${extension}`);
-                        try {
-                          const res = await fetch("/api/audio/transcribe", { method: "POST", body: form });
-                          const data = (await res.json().catch(() => ({}))) as { text?: string; detail?: string; provider?: string };
-                          if (!res.ok) {
-                            throw new Error(data.detail || `Transcription failed (${res.status}).`);
-                          }
-                          const transcript = (data.text || "").trim();
-                          if (!transcript) {
-                            setVoiceMessage("No speech was recognized. Try speaking closer to the microphone.");
-                            return;
-                          }
-                          const currentGoal = latestGoal.current.trimEnd();
-                          updateGoal(currentGoal ? `${currentGoal} ${transcript}` : transcript);
-                          setVoiceMessage(data.provider === "faster-whisper"
-                            ? "Transcript added using local Whisper."
-                            : `Transcript added using ${data.provider || "speech recognition"}; audio was sent to that provider.`);
-                        } catch (error) {
-                          const message = error instanceof Error ? error.message : "Transcription failed. Please try again.";
-                          setVoiceMessage(message);
-                        } finally {
-                          setVoiceTranscribing(false);
-                        }
-                      };
-                      recorder.onerror = () => {
-                        stream.getTracks().forEach((track) => track.stop());
-                        mediaRecorderRef.current = null;
-                        setVoiceListening(false);
-                        setVoiceTranscribing(false);
-                        setVoiceMessage("The microphone recording failed. Check microphone permissions and try again.");
-                      };
-                      mediaRecorderRef.current = recorder;
-                      recorder.start();
-                      setVoiceListening(true);
-                    } catch (error) {
-                      setVoiceListening(false);
-                      const name = error instanceof DOMException ? error.name : "";
-                      setVoiceMessage(name === "NotAllowedError" || name === "SecurityError"
-                        ? "Microphone access was blocked. Allow microphone access for Trussium in your browser or system settings."
-                        : "Could not start the microphone. Check that a microphone is connected and try again.");
-                    }
+                  onClick={() => {
+                    if (voiceListening) void stopVoiceInput();
+                    else void startVoiceInput();
                   }}
                   style={{ height: 32, padding: voiceListening ? "0 10px" : "0 8px", minWidth: 32, borderRadius: 999, border: "1px solid rgba(148,163,184,0.35)", background: voiceListening ? "rgba(239,68,68,0.18)" : "transparent", color: voiceListening ? "#ef4444" : "inherit", cursor: voiceTranscribing ? "wait" : "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, fontSize: 12, fontWeight: 600 }}
                 >
