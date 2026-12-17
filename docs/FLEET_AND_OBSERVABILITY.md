@@ -52,6 +52,15 @@ failed test does not remove the registration. The credentials are saved on the h
 file to `0600`, and the API never returns either credential. The local file is
 not encrypted, so protect the hub's OS account and disk. Disconnect the node
 in the Harness and rotate both node credentials to revoke/replace access.
+Sandbox bearer tokens do not expire automatically. Disconnecting only removes
+the Hub's saved registration; it does not invalidate a token copied from the
+Sandbox host. To revoke a copied token, rotate `MCP_SANDBOX_TOKEN` /
+`SANDBOX_NODE_TOKEN` on that Sandbox and update the Hub registration. This is
+separate from the signed approval permits: each permit is single-use and
+short-lived (30 seconds by default, capped at 60 seconds). The
+[two-node integration test](https://github.com/trussiumhq/trussium-agent-harness/blob/main/tests/integration/test_two_node_fleet.py#L537-L562)
+checks that rotation rejects the old token and disconnect removes the Hub
+registration.
 
 Select a verified node in the composer’s **Run on** control. Remote side effects
 always ask for approval, even when local runs use automatic approval; a
