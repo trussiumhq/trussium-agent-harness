@@ -223,8 +223,10 @@ test("LAN discovery refreshes only while enabled and the Fleet settings section 
   await page.goto("/settings/fleet");
   await page.getByLabel("Enable LAN discovery").check();
   expect(discoveryCalls).toBe(0);
+  await expect(page.getByText("Enabled · scan once to start 30-second refresh")).toBeVisible();
   await page.getByRole("button", { name: "Scan local network" }).click();
   await expect.poll(() => discoveryCalls).toBe(1);
+  await expect(page.getByText("Refreshing every 30 seconds while this section is open")).toBeVisible();
   await page.clock.fastForward(30_000);
   await expect.poll(() => discoveryCalls).toBe(2);
 
