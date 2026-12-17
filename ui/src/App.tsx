@@ -597,6 +597,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const lastEscRef = useRef<number>(0);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const now = Date.now();
+      if (now - lastEscRef.current < 600 && runId) {
+        lastEscRef.current = 0;
+        void fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+      } else {
+        lastEscRef.current = now;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [runId]);
   const [spaceTab, setSpaceTab] = useState<"artifacts" | "brain">("artifacts");
   const [spaceFilter, setSpaceFilter] = useState<"all" | "star" | "shared">("all");
   const [spaceSearch, setSpaceSearch] = useState("");
@@ -2948,7 +2964,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
         {pendingApproval && (
           <div style={{ ...cardStyle, borderColor: "#f59e0b", position: "relative", zIndex: 26 }}>
-            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6 }}>APPROVAL REQUIRED</div>
+            <div style={{ fontSize: 12, color: "#fbbf24", fontWeight: 700, marginBottom: 6, display: "flex", alignItems: "center", gap: 8 }}>
+              <span>APPROVAL REQUIRED</span>
+              {/delete|rm|remove|drop|purchase|buy|send|transfer/i.test(pendingApproval.tool) && (
+                <span style={{ padding: "2px 7px", borderRadius: 999, background: "rgba(239,68,68,0.18)", color: "#ef4444", fontSize: 11 }}>CRITICAL ACTION</span>
+              )}
+            </div>
             <div style={{ fontSize: 13, marginBottom: 10 }}>
               {pendingApproval.node_name && <span>On <strong>{pendingApproval.node_name}</strong>, </span>}
               approve <code>{pendingApproval.tool}</code> with <code>{JSON.stringify(pendingApproval.arguments)}</code>
@@ -3235,6 +3256,31 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   style={{ width: 28, height: 28, borderRadius: 999, border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: 15, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
                 >
                   +
+                </button>
+                <button
+                  type="button"
+                  aria-label="Voice input"
+                  title="Voice-to-Action"
+                  onClick={() => {
+                    const SR = (window as unknown as { SpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition
+                      || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
+                    if (!SR) {
+                      return;
+                    }
+                    const rec = new SR();
+                    rec.lang = "en-US";
+                    rec.interimResults = false;
+                    setVoiceListening(true);
+                    rec.onresult = (ev) => {
+                      const transcript = ev.results?.[0]?.[0]?.transcript ?? "";
+                      if (transcript) setGoal((prev) => (prev ? `${prev} ${transcript}` : transcript));
+                    };
+                    rec.onend = () => setVoiceListening(false);
+                    rec.start();
+                  }}
+                  style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid rgba(148,163,184,0.35)", background: voiceListening ? "rgba(239,68,68,0.18)" : "transparent", color: voiceListening ? "#ef4444" : "inherit", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}
+                >
+                  🎙
                 </button>
                 {composerPlusOpen && (
                   <div className="attachment-menu" style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: 8, width: 210, borderRadius: 10, border: "1px solid #334155", background: "#111827", boxShadow: "0 16px 36px rgba(0,0,0,0.45)", zIndex: 30, display: "grid", padding: 6, gap: 2 }}>
