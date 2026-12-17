@@ -2247,7 +2247,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .run-model-actions { width: 100%; }
           .run-model-actions > select, .run-details-control { flex: 1 1 0; min-width: 0; }
           .run-model-actions > select { max-width: none !important; font-size: 12px !important; }
-          .settings-tabs { flex: 0 0 auto; flex-direction: row; min-width: 0; overflow-x: auto; padding-inline: 16px; border-right: 0; border-bottom: 1px solid #334155; }
+          .settings-tabs { flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; min-width: 0; max-width: 100%; overflow: visible; box-sizing: border-box; padding: 10px 16px; border-right: 0; border-bottom: 1px solid #334155; }
           .settings-tabs button { flex: 0 0 auto; }
           .settings-tabs button:hover { border-color: #60a5fa !important; background: #eff6ff !important; color: #1d4ed8 !important; }
         .workbench-working-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 11px; font-weight: 700; animation: working-pulse 1.8s ease-in-out infinite; }
@@ -3579,7 +3579,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <div className="settings-fields" data-settings-section={settingsSection}>
             <div className="settings-section-intro">
               <h3>{settingsSection === "general" ? "General" : settingsSection === "providers" ? "Providers" : settingsSection === "models" ? "Models" : settingsSection === "runtime" ? "Runtime" : settingsSection === "fleet" ? "Fleet" : "Account"}</h3>
-              <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : settingsSection === "fleet" ? "Register and manage remote workstations connected to your GPU/CPU hub." : "Manage your Trussium account, plan, and security settings."}</p>
+              <p>{settingsSection === "general" ? "Configure how the Agent Harness works for your workspace." : settingsSection === "providers" ? "Connect and manage AI providers and MCP access for your agent harness." : settingsSection === "models" ? "Choose defaults for different tasks and manage enabled models." : settingsSection === "runtime" ? "Configure where agents execute, including timeouts and approval behavior." : settingsSection === "fleet" ? "Register and manage the computers connected to this Harness." : "Manage your Trussium account, plan, and security settings."}</p>
             </div>
             {settingsSection === "fleet" && (
               <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
