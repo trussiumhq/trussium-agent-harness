@@ -2182,7 +2182,34 @@ def create_app(
                 text = " ".join(seg.text.strip() for seg in segments).strip()
                 return {"text": text, "provider": "faster-whisper"}
         except ImportError:
-            pass
+            stt_python = Path(os.getenv("TRUSSIUM_STT_PYTHON") or (Path.cwd() / ".venv-stt" / "bin" / "python"))
+            if stt_python.is_file():
+                import subprocess
+                import tempfile
+
+                with tempfile.NamedTemporaryFile(suffix=".webm") as tmp:
+                    tmp.write(audio_bytes)
+                    tmp.flush()
+                    model_name = os.getenv("WHISPER_MODEL", "base")
+                    proc = subprocess.run(
+                        [
+                            str(stt_python),
+                            "-c",
+                            (
+                                "import sys; from faster_whisper import WhisperModel; "
+                                "m = WhisperModel(sys.argv[2], compute_type='int8'); "
+                                "segs, _ = m.transcribe(sys.argv[1]); "
+                                "print(' '.join(s.text.strip() for s in segs).strip())"
+                            ),
+                            tmp.name,
+                            model_name,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    if proc.returncode == 0:
+                        return {"text": proc.stdout.strip(), "provider": "faster-whisper"}
 
         # 2. OpenAI Whisper (if OPENAI_API_KEY is configured)
         openai_key = os.getenv("OPENAI_API_KEY", "").strip()
