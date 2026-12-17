@@ -1,6 +1,6 @@
 # Harness and Cloud validation record
 
-Updated: 2026-12-08
+Updated: 2026-12-17
 
 ## Verified
 
@@ -28,4 +28,19 @@ Updated: 2026-12-08
 
 ## Current status
 
-All planned validation gates are complete.
+Validation is ongoing. The LAN discovery implementation is under review in
+[PR #274](https://github.com/trussiumhq/trussium-agent-harness/pull/274), which
+closes [Issue #273](https://github.com/trussiumhq/trussium-agent-harness/issues/273).
+At the time of this update, CI reported four successful checks, one in progress,
+and one skipped check; consult the PR for the current state. The Linux and
+Windows desktop builds, the regular CI test job, and the two-node authenticated
+fleet integration job had passed. The macOS universal build was still running.
+
+The two-node CI job uses fixture-backed mDNS records when its hosted runner
+cannot receive multicast. That validates authentication, approval, and dispatch
+against two Sandbox processes, but does not prove real LAN discovery. Physical
+validation with a second device on Wi-Fi, including with the internet gateway
+disconnected, is still outstanding. See
+[Fleet and observability](FLEET_AND_OBSERVABILITY.md) for the manual validation
+procedure and the evidence boundary. Do not treat CI success alone as completion
+of the LAN discovery acceptance criteria.
