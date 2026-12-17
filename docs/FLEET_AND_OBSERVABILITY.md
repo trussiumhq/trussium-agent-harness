@@ -140,6 +140,45 @@ TCP port between nodes. Client isolation or multicast filtering can prevent
 discovery, and mDNS normally does not cross routers or VLANs. If discovery fails,
 check network settings or use manual endpoint entry.
 
+### Test with a second computer on the same Wi-Fi
+
+Use the Harness computer as the hub and run the Sandbox on the second computer.
+Keep the Harness UI on its default loopback address (`127.0.0.1:8787`); the
+browser can stay on the hub, so the Harness UI does not need to be exposed to the
+LAN. The Sandbox listener must accept LAN connections. Configure a unique
+`SANDBOX_NODE_ID`, `MCP_SANDBOX_TOKEN` (or `SANDBOX_NODE_TOKEN`),
+`SANDBOX_FLEET_APPROVAL_SECRET`, and `WORKSPACE_ROOT` on the second computer,
+then start it with `HOST=0.0.0.0`, its chosen `PORT` (default `8080`), and
+`SANDBOX_MDNS_ENABLED=true`. Use a workspace containing only disposable test
+files. Keep credentials unique per Sandbox node and enter that node's own values
+when connecting it in Fleet.
+
+Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
+trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
+the Python/Sandbox listener when the system firewall prompts; on Windows, create
+private-network inbound rules for UDP 5353 and the Sandbox TCP port; on Linux,
+allow those ports in the host firewall and ensure an mDNS responder/service is
+available. Firewall interfaces differ by OS and distribution, so verify the
+rule is scoped to the private LAN rather than a public network. Both devices
+must be on the same link and the access point must permit peer-to-peer multicast
+and client traffic.
+
+In Harness **Settings → Fleet**, enable discovery, scan, verify the friendly
+hostname and stable node ID, then explicitly connect using that node's
+credentials. For an HTTP advertisement, acknowledge the plaintext-transport
+warning only on a trusted private network: the bearer token and tool traffic are
+not encrypted. Prefer HTTPS with a trusted certificate whose SAN includes the
+unique DNS-SD endpoint hostname. Select the verified node as the run target and
+send a harmless approved test action; confirm the node ID in run history. Stop
+the Sandbox and verify the target goes offline and dispatch fails closed rather
+than switching nodes. When finished, disconnect it and rotate the Sandbox
+credentials if they were used on a shared or untrusted network.
+
+This checklist describes the expected manual LAN validation. The automated
+two-process CI test does not prove discovery across physical devices, specific
+Wi-Fi access points, or an internet-gateway-disconnected network. Record those
+results separately for each tested OS/network combination.
+
 The Sandbox must advertise the service with `SANDBOX_MDNS_ENABLED=true`; its
 advertising is opt-in. The two-node CI test attempts real mDNS discovery first.
 When the runner cannot receive multicast records, it uses service-record
