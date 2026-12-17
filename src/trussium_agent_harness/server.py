@@ -1936,7 +1936,11 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except OSError as exc:
-            raise HTTPException(status_code=503, detail="Local network discovery is unavailable") from exc
+            reason = exc.strerror or type(exc).__name__
+            raise HTTPException(
+                status_code=503,
+                detail=f"Local network discovery is unavailable: {reason}",
+            ) from exc
         return {
             "nodes": nodes,
             "authenticated": False,

@@ -173,14 +173,16 @@ def test_discovery_api_reports_unavailable_multicast_as_service_unavailable(
     monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
 
     def unavailable(**_kwargs: Any) -> list[dict[str, Any]]:
-        raise OSError("multicast socket unavailable")
+        raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(server, "discover_sandbox_nodes", unavailable)
     with TestClient(create_app()) as client:
         response = client.get("/api/nodes/discovered?timeout_seconds=0.25")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Local network discovery is unavailable"}
+    assert response.json() == {
+        "detail": "Local network discovery is unavailable: Operation not permitted"
+    }
 
 
 def test_discovery_timeout_and_interface_are_bounded() -> None:
