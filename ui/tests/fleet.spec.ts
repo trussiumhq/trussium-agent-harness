@@ -171,7 +171,7 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   });
 
   await page.goto("/settings/fleet");
-  await expect(page.getByText(/Local Network access applies to the process running the Harness server/)).toBeVisible();
+  await expect(page.getByText(/command-line tools launched from Terminal or SSH are automatically allowed local-network access/)).toBeVisible();
   const enableDiscovery = page.getByLabel("Enable LAN discovery");
   await expect(enableDiscovery).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Scan local network" })).toBeDisabled();
