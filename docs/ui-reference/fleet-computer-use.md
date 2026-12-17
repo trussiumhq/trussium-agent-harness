@@ -1,8 +1,10 @@
-# Fleet computer use: current behavior
+# Fleet computer use UI concepts
 
-This reference separates the current fleet preview from the broader design concepts in the accompanying images: [Fleet Settings](fleet-settings-concept.png) and [Fleet computer use](fleet-computer-use-concept.png). The images illustrate intended layout and interaction; they are not evidence that every depicted feature is implemented.
+This page documents the **design references only**. The accompanying images—[Fleet Settings](fleet-settings-concept.png) and [Fleet computer use](fleet-computer-use-concept.png)—are conceptual mockups. They do not define the current implementation or prove that depicted controls or states are available.
 
-## Available in the Harness preview
+For shipped behavior, setup steps, security boundaries, and the current validation contract, use the canonical [Fleet computer use guide](../FLEET_AND_OBSERVABILITY.md). Update that guide when implementation changes; keep this page focused on design intent.
+
+## Design intent
 
 - The Harness is the fleet hub. It stores manually registered Sandbox nodes, presents their connection state and advertised capabilities, and dispatches a run to the selected node. Model/provider routing remains the Trussium Runtime's responsibility.
 - A run can target the local computer or a specific registered node. The selected node is associated with run actions. If a remote node is offline or unavailable, the request fails against that target; it must not silently fall back to another node.

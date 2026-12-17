@@ -44,7 +44,10 @@ the node's private MCP URL (for example `http://100.x.y.z:8080/v1/mcp`), its
 bearer token, and the matching `SANDBOX_FLEET_APPROVAL_SECRET`. Use a unique
 approval secret for each node. Both credentials must be at least 32 bytes for
 remote mutations; nodes without the approval secret remain read-only through
-the Harness. Click **Test connection**. The credentials are saved on the hub in
+the Harness. Click **Connect computer** to register the node; the Harness saves
+the registration and refreshes the node list. Then click **Test connection** on
+that node's card to verify reachability and refresh its reported status. A
+failed test does not remove the registration. The credentials are saved on the hub in
 `~/.trussium/fleet_nodes.json`; the directory is restricted to mode `0700`, the
 file to `0600`, and the API never returns either credential. The local file is
 not encrypted, so protect the hub's OS account and disk. Disconnect the node
