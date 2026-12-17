@@ -275,9 +275,10 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                         {
                             "node_id": node.node_id,
                             "hostname": f"{node.node_id}.local",
+                            "endpoint_hostname": f"{node.node_id}-service.local",
                             "port": node.port,
                             "scheme": "http",
-                            "endpoint": f"http://{node.node_id}.local:{node.port}/v1/mcp",
+                            "endpoint": f"http://{node.node_id}-service.local:{node.port}/v1/mcp",
                             "addresses": ["127.0.0.1"],
                             "capabilities": ["browser", "files"],
                             "service_name": f"Trussium-{node.node_id}._trussium-mcp._tcp.local.",
@@ -324,14 +325,14 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
 
             for node in (node_a, node_b):
                 response = client.post(
-                    "/api/nodes/connect",
+                    "/api/nodes/discovered/connect",
                     json={
                         "node_id": node.node_id,
                         "hostname": hints[node.node_id]["hostname"],
-                        "discovery_source": "mdns",
                         "mcp_url": hints[node.node_id]["endpoint"],
                         "mcp_token": node.token,
                         "approval_secret": node.approval_secret,
+                        "allow_insecure_http": True,
                         "confirm_insecure_http": True,
                     },
                 )
@@ -343,19 +344,19 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                 assert connected.json()["node"]["online"] is True
 
             spoofed = client.post(
-                "/api/nodes/connect",
+                "/api/nodes/discovered/connect",
                 json={
                     "node_id": "spoofed-node",
                     "hostname": hints[node_a.node_id]["hostname"],
-                    "discovery_source": "mdns",
                     "mcp_url": hints[node_a.node_id]["endpoint"],
                     "mcp_token": node_a.token,
                     "approval_secret": "s" * 40,
+                    "allow_insecure_http": True,
                     "confirm_insecure_http": True,
                 },
             )
-            assert spoofed.status_code == 409
-            assert spoofed.json()["detail"].endswith("identity_mismatch. No credentials were saved.")
+            assert spoofed.status_code == 401
+            assert "credentials were not saved" in spoofed.json()["detail"]
             assert all(node["node_id"] != "spoofed-node" for node in client.get("/api/nodes").json()["nodes"])
 
             unscoped_remote_action = client.post(

@@ -64,6 +64,7 @@ interface FleetNode {
 interface DiscoveredFleetNode {
   node_id: string;
   hostname: string;
+  endpoint_hostname: string;
   port: number;
   endpoint: string;
   addresses: string[];
@@ -536,9 +537,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
       setDiscoveredFleetNodes(data.nodes ?? []);
-      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that discovery is enabled on the Sandbox and that this Wi-Fi allows local device traffic.");
+      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, Sandbox discovery is enabled, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; manual endpoint entry remains available below.");
     } catch (error) {
-      setFleetDiscoveryMessage(error instanceof Error ? error.message : "Local network discovery is unavailable.");
+      setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. Manual endpoint entry remains available below.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. Manual endpoint entry remains available below.");
       setDiscoveredFleetNodes([]);
     } finally {
       setFleetDiscoveryBusy(false);
@@ -3724,7 +3725,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     return <article key={`${node.node_id}:${node.hostname}`} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.2)" }}>
                       <div style={{ minWidth: 0 }}>
                         <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{node.hostname}</strong>
-                        <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 3 }}>ID: {node.node_id} · {node.addresses.length ? node.addresses.join(", ") : "address resolved by mDNS"}:{node.port}</div>
+                        <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 3, overflowWrap: "anywhere" }}>ID: {node.node_id} · Endpoint: {node.endpoint_hostname}:{node.port}{node.addresses.length ? ` · LAN IP: ${node.addresses.join(", ")}` : " · address resolved by mDNS"}</div>
                         <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
                           <span style={{ fontSize: 10, color: "#94a3b8" }}>Advertised capabilities</span>
                           {node.capabilities.length ? node.capabilities.map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>) : <span style={{ fontSize: 10, color: "#94a3b8" }}>Not reported</span>}
@@ -3752,13 +3753,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                     <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32 || Boolean(fleetMcpUrlInput.trim().toLowerCase().startsWith("http://") && !fleetAllowInsecureHttp)} onClick={async () => {
                       setFleetMessage("");
-                      const connectPath = fleetConnectCandidate ? "/api/nodes/discovered/connect" : "/api/nodes";
+                      const connectPath = fleetConnectCandidate ? "/api/nodes/discovered/connect" : "/api/nodes/connect";
                       const res = await fetch(connectPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), ...(fleetConnectCandidate && fleetConnectHostname ? { hostname: fleetConnectHostname } : {}), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), allow_insecure_http: fleetAllowInsecureHttp, confirm_insecure_http: fleetAllowInsecureHttp, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
                       const data = await res.json().catch(() => ({}));
                       if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not add this computer."); return; }
                       setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetTagsInput(""); setFleetConnectCandidate(null); setFleetConnectHostname(null);
                       await refreshFleetNodes();
-                      setFleetMessage(fleetConnectCandidate ? "Node authenticated and connected. It was not selected for a run." : "Computer saved. Test the connection before selecting it for a run.");
+                      setFleetMessage(fleetConnectCandidate ? "Node authenticated and connected. It was not selected for a run." : "Computer authenticated and connected. It was not selected for a run.");
                     }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>{fleetConnectCandidate ? "Verify and connect" : "Connect computer"}</button>
                     <span style={{ color: "#94a3b8", fontSize: 11 }}>Mutating actions require Harness approval and a matching Sandbox approval secret. Disconnecting removes this hub’s saved credentials; rotate both Sandbox credentials to revoke other holders.</span>
                   </div>

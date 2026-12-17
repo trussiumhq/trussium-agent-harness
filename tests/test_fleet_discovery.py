@@ -22,6 +22,7 @@ def _service_info(
         properties={
             b"version": b"1",
             b"node_id": node_id,
+            b"hostname": b"studio-mac.local",
             b"scheme": scheme,
             b"capabilities": capabilities,
         },
@@ -38,6 +39,7 @@ def test_parse_sandbox_service_returns_untrusted_normalized_hint() -> None:
     assert record == {
         "node_id": "node-a",
         "hostname": "studio-mac.local",
+        "endpoint_hostname": "studio-mac.local",
         "port": 8080,
         "scheme": "http",
         "endpoint": "http://studio-mac.local:8080/v1/mcp",
@@ -64,6 +66,17 @@ def test_parse_sandbox_service_rejects_malformed_or_non_local_records(
     info: Any,
 ) -> None:
     assert fleet_discovery.parse_sandbox_service(info) is None
+
+
+def test_friendly_hostname_is_separate_from_unique_mdns_endpoint() -> None:
+    info = _service_info(
+        server_name=b"studio-mac-a1b2c3d4e5.local.",
+    )
+    record = fleet_discovery.parse_sandbox_service(info)
+    assert record is not None
+    assert record["hostname"] == "studio-mac.local"
+    assert record["endpoint_hostname"] == "studio-mac-a1b2c3d4e5.local"
+    assert record["endpoint"] == "http://studio-mac-a1b2c3d4e5.local:8080/v1/mcp"
 
 
 def test_discovery_listener_removes_records_and_closes_browser() -> None:
@@ -167,7 +180,7 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
     body = {
         "node_id": "node-a",
         "hostname": "studio-mac.local",
-        "mcp_url": "http://studio-mac.local:8080/v1/mcp",
+        "mcp_url": "http://studio-mac-a1b2c3d4e5.local:8080/v1/mcp",
         "mcp_token": "private-node-token",
         "approval_secret": "a" * 40,
         "allow_insecure_http": True,

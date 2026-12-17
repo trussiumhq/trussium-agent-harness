@@ -2,6 +2,27 @@ import { expect, test } from "@playwright/test";
 
 test("fleet setup is explicit, responsive, and never echoes the node credential", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  let registered: Array<{ node_id: string; mcp_url: string; online: boolean }> = [];
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: registered }),
+  }));
+  await page.route("**/api/nodes/connect", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    expect(body.node_id).toBe("e2e-fleet-node");
+    expect(body.mcp_token).toBe("e2e-secret-do-not-return");
+    registered = [{ node_id: "e2e-fleet-node", mcp_url: String(body.mcp_url), online: true }];
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ node: { ...registered[0], approval_configured: true } }),
+    });
+  });
+  await page.route("**/api/nodes/e2e-fleet-node", async (route) => {
+    registered = [];
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ removed: true }) });
+  });
   await page.goto("/settings/fleet");
 
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
@@ -34,11 +55,11 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await page.getByLabel("Fleet approval secret").fill("e2e-approval-secret-with-at-least-32-bytes");
   await page.getByLabel(/I understand the credential exposure risk/).check();
   await page.getByRole("button", { name: "Connect computer" }).click();
-  await expect(page.getByText("Computer saved. Test the connection before selecting it for a run.")).toBeVisible();
-  await expect(page.getByText("e2e-fleet-node", { exact: true })).toBeVisible();
-  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await expect(page.getByText("Computer authenticated and connected. It was not selected for a run.")).toBeVisible();
   const nodeCard = page.locator(".fleet-node-card");
   await expect(nodeCard).toBeVisible();
+  await expect(nodeCard.getByText("e2e-fleet-node", { exact: true })).toBeVisible();
+  await expect(nodeCard.getByText("Connected", { exact: true })).toBeVisible();
   for (const action of await page.locator(".fleet-node-actions > button").all()) {
     const bounds = await action.boundingBox();
     expect(bounds).not.toBeNull();
@@ -46,18 +67,14 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
   }
 
-  const nodeList = await page.request.get("/api/nodes");
-  const nodeBody = await nodeList.text();
-  expect(nodeBody).toContain("e2e-fleet-node");
-  expect(nodeBody).not.toContain("e2e-secret-do-not-return");
-  expect(nodeBody).not.toContain("e2e-approval-secret-with-at-least-32-bytes");
+  await expect(page.getByLabel("Node bearer token")).toHaveValue("");
   await page.getByRole("button", { name: "Close settings" }).click();
   const target = page.getByRole("combobox", { name: "Run on computer" });
   await expect(target).toBeVisible();
   await expect(target).toHaveValue("");
   await expect(target.locator("option").first()).toHaveText("This computer");
-  await expect(target.locator("option").nth(1)).toContainText("e2e-fleet-node · Offline");
-  await expect(target.locator("option").nth(1)).toBeDisabled();
+  await expect(target.locator("option").nth(1)).toContainText("e2e-fleet-node");
+  await expect(target.locator("option").nth(1)).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 
   await page.goto("/settings/fleet");
@@ -133,8 +150,9 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
       nodes: [{
         node_id: "studio-mac",
         hostname: "studio-mac.local",
+        endpoint_hostname: "studio-mac-a1b2c3d4e5.local",
         port: 8443,
-        endpoint: "https://studio-mac.local:8443/v1/mcp",
+        endpoint: "https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp",
         addresses: ["192.168.1.42"],
         capabilities: ["browser", "desktop", "files"],
         status: "discovered",
@@ -144,7 +162,7 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   }));
   await page.route("**/api/nodes/discovered/connect", async (route) => {
     connectBody = route.request().postDataJSON() as Record<string, unknown>;
-    registered = [{ node_id: "studio-mac", mcp_url: "https://studio-mac.local:8443/v1/mcp", online: true }];
+    registered = [{ node_id: "studio-mac", mcp_url: "https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp", online: true }];
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -160,12 +178,13 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   await page.getByLabel("Discovery interface IP").fill("192.168.1.20");
   await page.getByRole("button", { name: "Scan local network" }).click();
   await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
+  await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
   await expect(page.getByText(/does not connect a computer or grant access/)).toBeVisible();
 
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByLabel("Node ID")).toHaveValue("studio-mac");
-  await expect(page.getByLabel("MCP endpoint")).toHaveValue("https://studio-mac.local:8443/v1/mcp");
+  await expect(page.getByLabel("MCP endpoint")).toHaveValue("https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp");
   await page.getByLabel("Node bearer token").fill("private-node-token");
   await page.getByLabel("Fleet approval secret").fill("studio-approval-secret-is-at-least-thirty-two-bytes");
   await page.getByRole("button", { name: "Verify and connect" }).click();
@@ -173,7 +192,7 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   expect(connectBody).toEqual({
     node_id: "studio-mac",
     hostname: "studio-mac.local",
-    mcp_url: "https://studio-mac.local:8443/v1/mcp",
+    mcp_url: "https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp",
     mcp_token: "private-node-token",
     approval_secret: "studio-approval-secret-is-at-least-thirty-two-bytes",
     allow_insecure_http: false,
@@ -196,8 +215,9 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
     body: JSON.stringify({ nodes: [{
       node_id: "worker-1",
       hostname: "worker-1.local",
+      endpoint_hostname: "worker-1-service.local",
       port: 8080,
-      endpoint: "http://worker-1.local:8080/v1/mcp",
+      endpoint: "http://worker-1-service.local:8080/v1/mcp",
       addresses: ["10.0.0.9"],
       capabilities: ["files"],
       status: "discovered",

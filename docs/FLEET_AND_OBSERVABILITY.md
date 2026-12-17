@@ -47,24 +47,35 @@ cannot be selected for runs.
 For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**
 and click **Scan local network**. The scan listens briefly for the Trussium
 Sandbox mDNS/DNS-SD service on the local link; it does not scan IP ranges or
-require internet access. After the first scan, results refresh every 30 seconds
-while Fleet Settings remains open and discovery stays enabled. Optionally enter
+require internet access. The displayed hostname is the configured node
+hostname; the DNS-SD endpoint hostname may include a stable node-ID suffix so
+duplicate friendly names can resolve without changing node identity. After
+the first scan, results refresh every 30 seconds while Fleet Settings remains
+open and discovery stays enabled. Optionally enter
 the Harness computer's private interface IP to scope discovery when it has
 multiple network interfaces. Select a discovered computer, then enter its bearer
 token and matching `SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
 `/node/info` and checks the returned node ID and hostname against the discovered
 record before it saves credentials. Discovery records are untrusted hints, not
 authorization. The node is not selected for a run automatically. Duplicate
-hostnames are distinguished by stable node ID.
+friendly hostnames are distinguished by stable node ID; the UI also shows the
+unique mDNS endpoint hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
+for this discovery and trust decision.
 
 Manual setup remains available under **Add a computer**. Enter the exact
 `SANDBOX_NODE_ID`, the node's MCP URL (for example
-`http://gpu-worker-1.local:8080/v1/mcp`), its bearer token, and the matching
+`http://gpu-worker-1-<node-id-suffix>.local:8080/v1/mcp` when using its DNS-SD
+endpoint, or a trusted manually configured address), its bearer token, and the matching
 `SANDBOX_FLEET_APPROVAL_SECRET`. Use a unique approval secret for each node.
-Both credentials must be at least 32 bytes for remote mutations; nodes without
-the approval secret remain read-only through the Harness. Click
-**Connect computer** to register the node; then click **Test connection** to
-verify reachability. A failed manual test does not remove the registration.
+The Harness authenticates `/node/info` and verifies the node ID before it saves
+the credentials. Both credentials must be at least 32 bytes for remote
+mutations. Click **Connect computer**; the UI only offers a verified node as a
+run target. Use **Test connection** later to recheck reachability. A failed
+later health check marks the registered node offline and blocks dispatch; it
+does not remove the registration.
+The legacy `/api/nodes` registration endpoint remains for compatibility and
+stores a node as offline; it is not a runnable target until an authenticated
+health check succeeds.
 The credentials are saved on the hub in
 `~/.trussium/fleet_nodes.json`; the directory is restricted to mode `0700`, the
 file to `0600`, and the API never returns either credential. The local file is
@@ -143,10 +154,10 @@ for host firewall and listening requirements.
 Use HTTPS for node credentials and tool traffic where possible. The Sandbox
 accepts TLS when configured with both `SANDBOX_TLS_CERTFILE` and
 `SANDBOX_TLS_KEYFILE`; the certificate and its issuing CA must be trusted by the
-Harness host and the certificate name must match the advertised hostname. The
-Sandbox advertises the HTTPS scheme when TLS is configured. Otherwise discovered
-endpoints use HTTP: the bearer token and tool requests are plaintext and may be
-observed by devices on the Wi-Fi. A spoofed advertisement can capture the
+Harness host and the certificate name must match the DNS-SD endpoint hostname
+shown in the discovered endpoint. The Sandbox advertises HTTPS when TLS is
+configured. Otherwise discovered endpoints use HTTP: the bearer token and tool
+requests are plaintext and may be observed by devices on the Wi-Fi. A spoofed advertisement can capture the
 bearer token before the Harness has verified the node identity. The UI requires
 an explicit acknowledgement before it sends credentials to a discovered HTTP
 endpoint. Prefer trusted HTTPS; use HTTP only on a trusted private LAN. mDNS

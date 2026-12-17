@@ -1965,9 +1965,8 @@ def create_app(
         return {"node": _public_fleet_node(node)}
 
     @app.post("/api/nodes/connect")
-    @app.post("/api/nodes/connect-discovered")
-    async def connect_discovered_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
-        """Authenticate a user-selected node before persisting it."""
+    async def connect_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
+        """Authenticate a manually selected node before persisting it."""
         node_id = str(payload.get("node_id") or "").strip()
         hostname = str(payload.get("hostname") or "").strip().rstrip(".")
         mcp_url = str(payload.get("mcp_url") or "").strip()
@@ -2089,10 +2088,8 @@ def create_app(
         parsed = urlparse(mcp_url)
         if not node_id or not expected_hostname.endswith(".local") or not parsed.hostname or parsed.scheme not in {"http", "https"}:
             raise HTTPException(status_code=400, detail="A discovered node and valid http(s) MCP URL are required")
-        if parsed.hostname.lower().rstrip(".") != expected_hostname:
-            raise HTTPException(status_code=400, detail="The endpoint must match the selected discovered hostname")
         if not parsed.hostname.lower().endswith(".local"):
-            raise HTTPException(status_code=400, detail="Discovered Sandbox endpoints must use an mDNS .local hostname")
+            raise HTTPException(status_code=400, detail="Discovered Sandbox endpoints must use the mDNS .local service hostname")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise HTTPException(status_code=400, detail="Credentials and query strings must not be embedded in the MCP URL")
         try:
@@ -2101,7 +2098,10 @@ def create_app(
             raise HTTPException(status_code=400, detail="MCP URL contains an invalid port") from exc
         if (port is not None and not 1 <= port <= 65535) or parsed.path.rstrip("/") != "/v1/mcp":
             raise HTTPException(status_code=400, detail="Discovered MCP URL must use a valid port and /v1/mcp path")
-        if parsed.scheme == "http" and payload.get("allow_insecure_http") is not True:
+        if parsed.scheme == "http" and (
+            payload.get("allow_insecure_http") is not True
+            or payload.get("confirm_insecure_http") is not True
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="Explicitly acknowledge plaintext credential exposure before connecting to an HTTP discovery result.",
@@ -2110,18 +2110,21 @@ def create_app(
             raise HTTPException(status_code=400, detail="A node bearer token is required")
         if len(approval_secret.encode()) < 32:
             raise HTTPException(status_code=400, detail="Fleet approval secret must be at least 32 bytes")
-        candidate = {
+        node = {
             "node_id": node_id,
+            "hostname": expected_hostname,
             "mcp_url": mcp_url,
             "mcp_token": mcp_token,
             "approval_secret": approval_secret,
             "tags": payload.get("tags") or [],
             "policy": "ask-first",
             "online": False,
+            "connection_state": "discovered",
             "last_seen": None,
             "capabilities": [],
+            "discovery_source": "mdns",
         }
-        probe = await _probe(candidate)
+        probe = await _probe(node)
         if not probe.get("online"):
             raise HTTPException(
                 status_code=401,
@@ -2133,15 +2136,17 @@ def create_app(
                 status_code=401,
                 detail="Authenticated Sandbox hostname did not match the selected discovery record; credentials were not saved.",
             )
-        await register_fleet_node(payload)
-        node = fleet_nodes[node_id]
         node.update({
             "online": True,
+            "connection_state": "connected",
             "info": probe.get("info"),
             "capabilities": (probe.get("info") or {}).get("capabilities", []),
             "last_seen": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         })
+        fleet_nodes[node_id] = node
         _save_fleet_nodes(fleet_nodes)
+        with metrics_lock:
+            probe_observations[node_id] = {"online": True, "last_seen": time.time()}
         return {"node": _public_fleet_node(node)}
 
     @app.post("/api/nodes/{node_id}/test")
