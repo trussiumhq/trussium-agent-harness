@@ -284,6 +284,21 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
         "node-a"
     ]
 
+    authenticated_node_id = "node-a"
+    hostname_spoof = client.post(
+        "/api/nodes/discovered/connect",
+        json={
+            **body,
+            "hostname": "spoofed-host.local",
+            "mcp_url": "http://spoofed-host-service.local:8080/v1/mcp",
+        },
+    )
+    assert hostname_spoof.status_code == 401
+    assert "identity verification failed" in hostname_spoof.json()["detail"]
+    assert [node["node_id"] for node in client.get("/api/nodes").json()["nodes"]] == [
+        "node-a"
+    ]
+
     invalid_endpoint = client.post(
         "/api/nodes/discovered/connect",
         json={**body, "mcp_url": "http://example.com/v1/mcp"},
