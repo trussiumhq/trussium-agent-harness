@@ -599,6 +599,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const voiceRecRef = useRef<{ stop: () => void } | null>(null);
+  const voiceWantListeningRef = useRef(false);
+  const voiceBaseGoalRef = useRef("");
   const lastEscRef = useRef<number>(0);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3260,11 +3262,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </button>
                 <button
                   type="button"
-                  aria-label="Voice input"
-                  title="Voice-to-Action"
+                  aria-label={voiceListening ? "Stop voice input" : "Voice input"}
+                  title={voiceListening ? "Stop recording" : "Voice-to-Action"}
                   onClick={() => {
-                    if (voiceListening && voiceRecRef.current) {
-                      voiceRecRef.current.stop();
+                    if (voiceListening) {
+                      voiceWantListeningRef.current = false;
+                      voiceRecRef.current?.stop();
                       voiceRecRef.current = null;
                       setVoiceListening(false);
                       return;
@@ -3274,7 +3277,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       continuous: boolean;
                       interimResults: boolean;
                       onresult: (ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void;
-                      onerror: () => void;
+                      onerror: (ev: { error?: string }) => void;
                       onend: () => void;
                       start: () => void;
                       stop: () => void;
@@ -3287,32 +3290,44 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     const rec = new SR();
                     rec.lang = "en-US";
                     rec.continuous = true;
-                    rec.interimResults = false;
+                    rec.interimResults = true;
+                    voiceBaseGoalRef.current = goal;
+                    voiceWantListeningRef.current = true;
                     voiceRecRef.current = rec;
                     setVoiceListening(true);
                     rec.onresult = (ev) => {
-                      let finalText = "";
-                      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-                        if (ev.results[i].isFinal) {
-                          finalText += ev.results[i][0].transcript;
-                        }
+                      let transcript = "";
+                      for (let i = 0; i < ev.results.length; i++) {
+                        transcript += ev.results[i][0].transcript;
                       }
-                      const trimmed = finalText.trim();
-                      if (trimmed) setGoal((prev) => (prev ? `${prev} ${trimmed}` : trimmed));
+                      const clean = transcript.trim();
+                      const base = voiceBaseGoalRef.current.trim();
+                      setGoal(base ? (clean ? `${base} ${clean}` : base) : clean);
                     };
-                    rec.onerror = () => {
-                      voiceRecRef.current = null;
-                      setVoiceListening(false);
+                    rec.onerror = (ev) => {
+                      if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+                        voiceWantListeningRef.current = false;
+                        voiceRecRef.current = null;
+                        setVoiceListening(false);
+                      }
                     };
                     rec.onend = () => {
+                      if (voiceWantListeningRef.current) {
+                        try {
+                          rec.start();
+                          return;
+                        } catch {
+                          // fall through to stop
+                        }
+                      }
                       voiceRecRef.current = null;
                       setVoiceListening(false);
                     };
                     rec.start();
                   }}
-                  style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid rgba(148,163,184,0.35)", background: voiceListening ? "rgba(239,68,68,0.18)" : "transparent", color: voiceListening ? "#ef4444" : "inherit", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}
+                  style={{ height: 32, padding: voiceListening ? "0 10px" : "0 8px", minWidth: 32, borderRadius: 999, border: "1px solid rgba(148,163,184,0.35)", background: voiceListening ? "rgba(239,68,68,0.18)" : "transparent", color: voiceListening ? "#ef4444" : "inherit", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, fontSize: 12, fontWeight: 600 }}
                 >
-                  🎙
+                  {voiceListening ? "⏹ Stop" : "🎙"}
                 </button>
                 {composerPlusOpen && (
                   <div className="attachment-menu" style={{ position: "absolute", bottom: "100%", left: 0, marginBottom: 8, width: 210, borderRadius: 10, border: "1px solid #334155", background: "#111827", boxShadow: "0 16px 36px rgba(0,0,0,0.45)", zIndex: 30, display: "grid", padding: 6, gap: 2 }}>
