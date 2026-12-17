@@ -128,11 +128,14 @@ same selected node; a failed or offline target is not redirected to the hub's
 local sandbox. These checks mitigate cross-site requests; they are not a
 substitute for network-level authentication.
 
-LAN discovery is optional and only runs after the user requests a scan. It uses
-mDNS/DNS-SD on the local link, not subnet scans. A discovered node is never
-trusted or connected automatically; the user must provide its credentials, and
-the Harness authenticates its node ID and hostname before saving it. Pairing
-codes, NAT traversal, and cloud relay are not supported.
+LAN discovery is optional. When discovery is enabled, the Fleet settings panel
+refreshes mDNS/DNS-SD records immediately on entry and every 30 seconds while
+the panel remains open; the user can also request a scan manually. Background
+refresh stops when the panel is closed or discovery is disabled. Discovery uses
+the local link, not subnet scans. Records are untrusted hints: a discovered
+node is never connected or selected automatically, and the Harness verifies its
+node ID and hostname with the node credentials before saving the connection.
+Pairing codes, NAT traversal, and cloud relay are not supported.
 
 An internet gateway is not needed when both computers share a Wi-Fi access point
 that passes local traffic. Allow UDP 5353 for mDNS and the configured Sandbox
