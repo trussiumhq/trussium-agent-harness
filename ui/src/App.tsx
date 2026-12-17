@@ -598,6 +598,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [renameDraft, setRenameDraft] = useState("");
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
+  const voiceRecRef = useRef<{ stop: () => void } | null>(null);
   const lastEscRef = useRef<number>(0);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3262,20 +3263,51 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   aria-label="Voice input"
                   title="Voice-to-Action"
                   onClick={() => {
-                    const SR = (window as unknown as { SpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition
-                      || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
+                    if (voiceListening && voiceRecRef.current) {
+                      voiceRecRef.current.stop();
+                      voiceRecRef.current = null;
+                      setVoiceListening(false);
+                      return;
+                    }
+                    type SRInstance = {
+                      lang: string;
+                      continuous: boolean;
+                      interimResults: boolean;
+                      onresult: (ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void;
+                      onerror: () => void;
+                      onend: () => void;
+                      start: () => void;
+                      stop: () => void;
+                    };
+                    const w = window as unknown as { SpeechRecognition?: new () => SRInstance; webkitSpeechRecognition?: new () => SRInstance };
+                    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
                     if (!SR) {
                       return;
                     }
                     const rec = new SR();
                     rec.lang = "en-US";
+                    rec.continuous = true;
                     rec.interimResults = false;
+                    voiceRecRef.current = rec;
                     setVoiceListening(true);
                     rec.onresult = (ev) => {
-                      const transcript = ev.results?.[0]?.[0]?.transcript ?? "";
-                      if (transcript) setGoal((prev) => (prev ? `${prev} ${transcript}` : transcript));
+                      let finalText = "";
+                      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+                        if (ev.results[i].isFinal) {
+                          finalText += ev.results[i][0].transcript;
+                        }
+                      }
+                      const trimmed = finalText.trim();
+                      if (trimmed) setGoal((prev) => (prev ? `${prev} ${trimmed}` : trimmed));
                     };
-                    rec.onend = () => setVoiceListening(false);
+                    rec.onerror = () => {
+                      voiceRecRef.current = null;
+                      setVoiceListening(false);
+                    };
+                    rec.onend = () => {
+                      voiceRecRef.current = null;
+                      setVoiceListening(false);
+                    };
                     rec.start();
                   }}
                   style={{ width: 32, height: 32, borderRadius: 999, border: "1px solid rgba(148,163,184,0.35)", background: voiceListening ? "rgba(239,68,68,0.18)" : "transparent", color: voiceListening ? "#ef4444" : "inherit", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}
