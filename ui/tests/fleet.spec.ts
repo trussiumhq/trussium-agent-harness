@@ -60,6 +60,7 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
   await expect(nodeCard).toBeVisible();
   await expect(nodeCard.getByText("e2e-fleet-node", { exact: true })).toBeVisible();
   await expect(nodeCard.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(nodeCard.getByText("Endpoint: http://127.0.0.1:59999/v1/mcp")).toBeVisible();
   for (const action of await page.locator(".fleet-node-actions > button").all()) {
     const bounds = await action.boundingBox();
     expect(bounds).not.toBeNull();
