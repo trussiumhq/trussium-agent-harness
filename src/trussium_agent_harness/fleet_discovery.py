@@ -33,12 +33,19 @@ def parse_sandbox_service(
         return None
     properties = info.properties or {}
     node_id = _decode(properties.get(b"node_id"), limit=128)
-    hostname = _decode(info.server, limit=255).rstrip(".").lower()
+    endpoint_hostname = _decode(info.server, limit=255).rstrip(".").lower()
+    # DNS-SD's SRV target is the unique resolvable host. The TXT hostname is
+    # the operator-facing name returned by authenticated /node/info; those can
+    # differ when two nodes share the same friendly hostname.
+    hostname = _decode(properties.get(b"hostname"), limit=255).rstrip(".").lower()
+    if not hostname:
+        hostname = endpoint_hostname
     if (
         _decode(properties.get(b"version"), limit=8) != "1"
         or not node_id
         or len(node_id.encode("utf-8")) > 128
         or not hostname.endswith(".local")
+        or not endpoint_hostname.endswith(".local")
         or any(char in node_id for char in "\x00\r\n")
     ):
         return None
@@ -66,9 +73,10 @@ def parse_sandbox_service(
     return {
         "node_id": node_id,
         "hostname": hostname,
+        "endpoint_hostname": endpoint_hostname,
         "port": int(info.port),
         "scheme": scheme,
-        "endpoint": f"{scheme}://{hostname}:{int(info.port)}/v1/mcp",
+        "endpoint": f"{scheme}://{endpoint_hostname}:{int(info.port)}/v1/mcp",
         "addresses": sorted(set(addresses)),
         "capabilities": capabilities,
         "service_name": service_name[:255],

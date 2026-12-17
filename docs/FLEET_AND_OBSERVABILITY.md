@@ -47,22 +47,35 @@ cannot be selected for runs.
 For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**
 and click **Scan local network**. The scan listens briefly for the Trussium
 Sandbox mDNS/DNS-SD service on the local link; it does not scan IP ranges or
-require internet access. Optionally enter the Harness computer's private
-interface IP to scope discovery when it has multiple network interfaces. Select
-a discovered computer, then enter its bearer token and matching
-`SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates `/node/info` and
-checks the returned node ID and hostname against the discovered record before it
-saves credentials. Discovery records are untrusted hints, not authorization.
-The node is not selected for a run automatically.
+require internet access. The displayed hostname is the configured node
+hostname; the DNS-SD endpoint hostname may include a stable node-ID suffix so
+duplicate friendly names can resolve without changing node identity. After
+the first scan, results refresh every 30 seconds while Fleet Settings remains
+open and discovery stays enabled. Optionally enter
+the Harness computer's private interface IP to scope discovery when it has
+multiple network interfaces. Select a discovered computer, then enter its bearer
+token and matching `SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
+`/node/info` and checks the returned node ID and hostname against the discovered
+record before it saves credentials. Discovery records are untrusted hints, not
+authorization. The node is not selected for a run automatically. Duplicate
+friendly hostnames are distinguished by stable node ID; the UI also shows the
+unique mDNS endpoint hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
+for this discovery and trust decision.
 
 Manual setup remains available under **Add a computer**. Enter the exact
 `SANDBOX_NODE_ID`, the node's MCP URL (for example
-`http://gpu-worker-1.local:8080/v1/mcp`), its bearer token, and the matching
+`http://gpu-worker-1-<node-id-suffix>.local:8080/v1/mcp` when using its DNS-SD
+endpoint, or a trusted manually configured address), its bearer token, and the matching
 `SANDBOX_FLEET_APPROVAL_SECRET`. Use a unique approval secret for each node.
-Both credentials must be at least 32 bytes for remote mutations; nodes without
-the approval secret remain read-only through the Harness. Click
-**Connect computer** to register the node; then click **Test connection** to
-verify reachability. A failed manual test does not remove the registration.
+The Harness authenticates `/node/info` and verifies the node ID before it saves
+the credentials. Both credentials must be at least 32 bytes for remote
+mutations. Click **Connect computer**; the UI only offers a verified node as a
+run target. Use **Test connection** later to recheck reachability. A failed
+later health check marks the registered node offline and blocks dispatch; it
+does not remove the registration.
+The legacy `/api/nodes` registration endpoint remains for compatibility and
+stores a node as offline; it is not a runnable target until an authenticated
+health check succeeds.
 The credentials are saved on the hub in
 `~/.trussium/fleet_nodes.json`; the directory is restricted to mode `0700`, the
 file to `0600`, and the API never returns either credential. The local file is
@@ -127,17 +140,71 @@ TCP port between nodes. Client isolation or multicast filtering can prevent
 discovery, and mDNS normally does not cross routers or VLANs. If discovery fails,
 check network settings or use manual endpoint entry.
 
+### Test with a second computer on the same Wi-Fi
+
+Use the Harness computer as the hub and run the Sandbox on the second computer.
+Keep the Harness UI on its default loopback address (`127.0.0.1:8787`); the
+browser can stay on the hub, so the Harness UI does not need to be exposed to the
+LAN. The Sandbox listener must accept LAN connections. Configure a unique
+`SANDBOX_NODE_ID`, `MCP_SANDBOX_TOKEN` (or `SANDBOX_NODE_TOKEN`),
+`SANDBOX_FLEET_APPROVAL_SECRET`, and `WORKSPACE_ROOT` on the second computer,
+then start it with `HOST=0.0.0.0`, its chosen `PORT` (default `8080`), and
+`SANDBOX_MDNS_ENABLED=true`. Use a workspace containing only disposable test
+files. Keep credentials unique per Sandbox node and enter that node's own values
+when connecting it in Fleet.
+
+Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
+trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
+the Python/Sandbox listener when the system firewall prompts; on Windows, create
+private-network inbound rules for UDP 5353 and the Sandbox TCP port; on Linux,
+allow those ports in the host firewall and ensure an mDNS responder/service is
+available. Firewall interfaces differ by OS and distribution, so verify the
+rule is scoped to the private LAN rather than a public network. Both devices
+must be on the same link and the access point must permit peer-to-peer multicast
+and client traffic.
+
+In Harness **Settings → Fleet**, enable discovery, scan, verify the friendly
+hostname and stable node ID, then explicitly connect using that node's
+credentials. For an HTTP advertisement, acknowledge the plaintext-transport
+warning only on a trusted private network: the bearer token and tool traffic are
+not encrypted. Prefer HTTPS with a trusted certificate whose SAN includes the
+unique DNS-SD endpoint hostname. Select the verified node as the run target and
+send a harmless approved test action; confirm the node ID in run history. Stop
+the Sandbox and verify the target goes offline and dispatch fails closed rather
+than switching nodes. When finished, disconnect it and rotate the Sandbox
+credentials if they were used on a shared or untrusted network.
+
+This checklist describes the expected manual LAN validation. The automated
+two-process CI test does not prove discovery across physical devices, specific
+Wi-Fi access points, or an internet-gateway-disconnected network. Record those
+results separately for each tested OS/network combination.
+
+The Sandbox must advertise the service with `SANDBOX_MDNS_ENABLED=true`; its
+advertising is opt-in. The two-node CI test attempts real mDNS discovery first.
+When the runner cannot receive multicast records, it uses service-record
+fixtures to continue validating explicit authentication, approval, and
+node-bound dispatch against two live Sandbox HTTP processes. This does not
+verify multicast discovery itself. A real Wi-Fi test with the internet gateway
+disconnected is still required before claiming that environment is validated.
+See the Sandbox
+[fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
+for host firewall and listening requirements.
+
 Use HTTPS for node credentials and tool traffic where possible. The Sandbox
 accepts TLS when configured with both `SANDBOX_TLS_CERTFILE` and
 `SANDBOX_TLS_KEYFILE`; the certificate and its issuing CA must be trusted by the
-Harness host and the certificate name must match the advertised hostname. The
-Sandbox advertises the HTTPS scheme when TLS is configured. Otherwise discovered
-endpoints use HTTP: the bearer token and tool requests are plaintext and may be
-observed by devices on the Wi-Fi. A spoofed advertisement can capture the
+Harness host and the certificate name must match the DNS-SD endpoint hostname
+shown in the discovered endpoint. The Sandbox advertises HTTPS when TLS is
+configured. Otherwise discovered endpoints use HTTP: the bearer token and tool
+requests are plaintext and may be observed by devices on the Wi-Fi. A spoofed advertisement can capture the
 bearer token before the Harness has verified the node identity. The UI requires
 an explicit acknowledgement before it sends credentials to a discovered HTTP
 endpoint. Prefer trusted HTTPS; use HTTP only on a trusted private LAN. mDNS
 does not authenticate or encrypt service records.
+Discovery requires no internet gateway, cloud account, or DNS server.
+Container bridge networking and Kubernetes pod networks can also block mDNS;
+automatic discovery in those environments is not verified. Manual endpoints
+remain available in all cases.
 
 ## Fleet and observability status
 
