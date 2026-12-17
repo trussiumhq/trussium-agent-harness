@@ -31,10 +31,12 @@ Updated: 2026-12-17
 Validation is ongoing. The LAN discovery implementation is under review in
 [PR #274](https://github.com/trussiumhq/trussium-agent-harness/pull/274), which
 closes [Issue #273](https://github.com/trussiumhq/trussium-agent-harness/issues/273).
-At the time of this update, CI reported four successful checks, one in progress,
-and one skipped check; consult the PR for the current state. The Linux and
-Windows desktop builds, the regular CI test job, and the two-node authenticated
-fleet integration job had passed. The macOS universal build was still running.
+Immediately before this documentation-only update, the preceding UI commit had
+four successful checks, one in progress, and one skipped check. Its Linux and
+Windows desktop builds, regular CI test job, and two-node authenticated fleet
+integration job had passed; its macOS universal build was still running. The new
+documentation commit starts a fresh check run, so consult the PR for current
+results.
 
 The two-node CI job uses fixture-backed mDNS records when its hosted runner
 cannot receive multicast. That validates authentication, approval, and dispatch
