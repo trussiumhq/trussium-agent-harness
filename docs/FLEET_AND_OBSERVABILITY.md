@@ -130,11 +130,15 @@ discovery, and mDNS normally does not cross routers or VLANs. If discovery fails
 check network settings or use manual endpoint entry.
 
 The Sandbox must advertise the service with `SANDBOX_MDNS_ENABLED=true`; its
-advertising is opt-in. See the Sandbox
+advertising is opt-in. The two-node CI test attempts real mDNS discovery first.
+When the runner cannot receive multicast records, it uses service-record
+fixtures to continue validating explicit authentication, approval, and
+node-bound dispatch against two live Sandbox HTTP processes. This does not
+verify multicast discovery itself. A real Wi-Fi test with the internet gateway
+disconnected is still required before claiming that environment is validated.
+See the Sandbox
 [fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
-for host firewall and listening requirements. Discovery has been exercised in
-automated tests, but a physical Wi-Fi test with the internet gateway disconnected
-is not part of that validation.
+for host firewall and listening requirements.
 
 Use HTTPS for node credentials and tool traffic where possible. The Sandbox
 accepts TLS when configured with both `SANDBOX_TLS_CERTFILE` and
