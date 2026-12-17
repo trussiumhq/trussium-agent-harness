@@ -215,8 +215,11 @@ mDNS or fixture fallback was used. On a host where multicast and `.local`
 resolution should work, run the same integration test with
 `TRUSSIUM_REQUIRE_LIVE_MDNS=1` to fail instead of falling back and to skip the
 loopback DNS shim; the `workflow_dispatch` workflow offers the same strict mode
-for a multicast-capable runner. A real Wi-Fi test with the internet gateway
-disconnected is still required before claiming that environment is validated.
+for a multicast-capable runner. The GitHub-hosted Ubuntu runner used for this
+work did not deliver the two advertisements in strict mode. Its normal
+fixture-backed pass therefore proves authentication and dispatch, not mDNS over
+Wi-Fi. A real second-device Wi-Fi test, including one with the internet gateway
+disconnected, is still required before claiming those environments are validated.
 See the Sandbox
 [fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
 for host firewall and listening requirements.
