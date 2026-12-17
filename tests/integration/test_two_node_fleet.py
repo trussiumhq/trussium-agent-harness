@@ -302,11 +302,21 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                 assert discovery_response.status_code == 200, discovery_response.text
                 discovery = discovery_response.json()
                 hints = {node["node_id"]: node for node in discovery["nodes"]}
-            discovery_mode = (
-                "Live mDNS discovery confirmed for both Sandbox processes."
-                if live_mdns_confirmed
-                else "Fixture fallback used; this run does not confirm multicast discovery."
-            )
+            require_live_mdns = os.environ.get("TRUSSIUM_REQUIRE_LIVE_MDNS") == "1"
+            if live_mdns_confirmed and require_live_mdns:
+                discovery_mode = (
+                    "Live mDNS records and native .local hostname resolution were "
+                    "confirmed for both Sandbox processes."
+                )
+            elif live_mdns_confirmed:
+                discovery_mode = (
+                    "Live mDNS service records were observed; test-only loopback "
+                    "DNS mapping was used for endpoint requests."
+                )
+            else:
+                discovery_mode = (
+                    "Fixture fallback used; this run does not confirm multicast discovery."
+                )
             print(f"Discovery verification: {discovery_mode}")
             summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary_path:
@@ -316,31 +326,36 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert {node_a.node_id, node_b.node_id} <= set(hints), discovery
             assert client.get("/api/nodes").json() == {"nodes": []}, "discovery must not auto-connect nodes"
 
-            # The CI runner has no system mDNS resolver configured. Keep the
-            # service hostnames in the advertised endpoint, but resolve their
-            # authenticated loopback test listeners as a local DNS shim.
-            real_getaddrinfo = socket.getaddrinfo
-            mdns_hosts = {
-                urlparse(hints[node.node_id]["endpoint"]).hostname: "127.0.0.1"
-                for node in (node_a, node_b)
-            }
-            def resolve_test_mdns(host: Any, *args: Any, **kwargs: Any):
-                host = mdns_hosts.get(host, host)
-                return real_getaddrinfo(host, *args, **kwargs)
+            if not require_live_mdns:
+                # Shared CI runners may not have an OS mDNS resolver. Preserve
+                # service hostnames in the records, but resolve their test
+                # listeners through a loopback-only shim. Strict mode skips
+                # this shim to exercise native .local hostname resolution.
+                real_getaddrinfo = socket.getaddrinfo
+                mdns_hosts = {
+                    urlparse(hints[node.node_id]["endpoint"]).hostname: "127.0.0.1"
+                    for node in (node_a, node_b)
+                }
 
-            monkeypatch.setattr(socket, "getaddrinfo", resolve_test_mdns)
+                def resolve_test_mdns(host: Any, *args: Any, **kwargs: Any):
+                    host = mdns_hosts.get(host, host)
+                    return real_getaddrinfo(host, *args, **kwargs)
 
-            real_async_get = httpx.AsyncClient.get
+                monkeypatch.setattr(socket, "getaddrinfo", resolve_test_mdns)
 
-            async def resolve_async_test_mdns(
-                async_client: httpx.AsyncClient, url: Any, *args: Any, **kwargs: Any
-            ):
-                parsed = urlparse(str(url))
-                if parsed.hostname in mdns_hosts and parsed.port is not None:
-                    url = parsed._replace(netloc=f"127.0.0.1:{parsed.port}").geturl()
-                return await real_async_get(async_client, url, *args, **kwargs)
+                real_async_get = httpx.AsyncClient.get
 
-            monkeypatch.setattr(httpx.AsyncClient, "get", resolve_async_test_mdns)
+                async def resolve_async_test_mdns(
+                    async_client: httpx.AsyncClient, url: Any, *args: Any, **kwargs: Any
+                ):
+                    parsed = urlparse(str(url))
+                    if parsed.hostname in mdns_hosts and parsed.port is not None:
+                        url = parsed._replace(
+                            netloc=f"127.0.0.1:{parsed.port}"
+                        ).geturl()
+                    return await real_async_get(async_client, url, *args, **kwargs)
+
+                monkeypatch.setattr(httpx.AsyncClient, "get", resolve_async_test_mdns)
 
             for node in (node_a, node_b):
                 response = client.post(
