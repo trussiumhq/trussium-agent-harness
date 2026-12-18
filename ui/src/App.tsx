@@ -190,6 +190,33 @@ interface LiveRunSteps {
   updatesInterrupted?: boolean;
 }
 
+interface RunFileCheckpointInfo {
+  run_id: string;
+  path: string;
+  existed_before: boolean;
+  sha256_before?: string | null;
+  sha256_after?: string | null;
+  undone_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RunUndoState {
+  busy?: boolean;
+  undoneSummary?: string;
+  conflictFiles?: string[];
+  error?: string;
+}
+
+interface SetupVerifyResult {
+  ok: boolean;
+  model: string;
+  runtime_url?: string;
+  latency_ms: number;
+  mcp_optional: boolean;
+  error?: string;
+}
+
 interface ObservedRunStepCache {
   raw: string | null;
   runs: RunStepSnapshot[];
@@ -448,6 +475,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     outcome: OneOffRunOutcome | null;
   } | null>(null);
   const [runStatus, setRunStatus] = useState("Idle");
+  const [runCheckpoints, setRunCheckpoints] = useState<Record<string, RunFileCheckpointInfo[]>>({});
+  const [runUndoState, setRunUndoState] = useState<Record<string, RunUndoState>>({});
+  const fetchedCheckpointRuns = useRef<Set<string>>(new Set());
   const [stopRequest, setStopRequest] = useState<StopRequest | null>(null);
   const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown>; node_name?: string } | null>(null);
@@ -564,6 +594,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     const section = window.location.pathname.split("/")[2];
     return section === "providers" || section === "models" || section === "runtime" || section === "fleet" || section === "account" ? section : "general";
   });
+  const [setupVerifyBusy, setSetupVerifyBusy] = useState(false);
+  const [setupVerifyResult, setSetupVerifyResult] = useState<SetupVerifyResult | null>(null);
+  const [setupVerifyError, setSetupVerifyError] = useState<string | null>(null);
   const [fleetNodes, setFleetNodes] = useState<FleetNode[]>([]);
   const [selectedFleetNodeId, setSelectedFleetNodeId] = useState("");
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
@@ -779,6 +812,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const restoreScopeAfterSidebar = useRef(false);
   const scopeOpenedSidebar = useRef(false);
   const queuedHere = queuedMessages.filter((message) => message.scope === composerScope).length;
+
+  useEffect(() => {
+    for (const message of sessionMessages) {
+      if (message.role === "user" || !message.run_id) continue;
+      if (isRunActive && message.run_id === runId) continue;
+      if (fetchedCheckpointRuns.current.has(message.run_id)) continue;
+      fetchedCheckpointRuns.current.add(message.run_id);
+      void fetchRunCheckpoints(message.run_id);
+    }
+  }, [sessionMessages, isRunActive, runId]);
 
   useEffect(() => {
     const closeRunOptionsOnOutsidePointer = (event: PointerEvent) => {
@@ -1320,6 +1363,117 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       setSettings((await res.json()) as Settings);
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 1800);
+    }
+  }
+
+  async function verifyModelSetup() {
+    setSetupVerifyBusy(true);
+    setSetupVerifyError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/setup/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: settings?.coding_model ?? undefined,
+          runtime_url: settings?.trussium_url ?? undefined,
+        }),
+      });
+      const data = (await res.json()) as SetupVerifyResult;
+      if (!res.ok) {
+        setSetupVerifyResult(null);
+        setSetupVerifyError(data?.error || `Verification failed (HTTP ${res.status}).`);
+        return;
+      }
+      setSetupVerifyResult(data);
+    } catch (err) {
+      setSetupVerifyResult(null);
+      setSetupVerifyError(err instanceof Error ? err.message : "Failed to verify model setup.");
+    } finally {
+      setSetupVerifyBusy(false);
+    }
+  }
+
+  async function fetchRunCheckpoints(targetRunId: string) {
+    try {
+      const res = await fetch(`${API_BASE}/api/runs/${encodeURIComponent(targetRunId)}/checkpoints`);
+      if (!res.ok) return;
+      const data: unknown = await res.json();
+      if (!mounted.current || !Array.isArray(data)) return;
+      setRunCheckpoints((prev) => ({ ...prev, [targetRunId]: data as RunFileCheckpointInfo[] }));
+    } catch {
+      // Ignore checkpoint lookup failures so transcript rendering stays resilient.
+    }
+  }
+
+  async function undoRunEdits(targetRunId: string, force = false) {
+    setRunUndoState((prev) => ({
+      ...prev,
+      [targetRunId]: {
+        ...prev[targetRunId],
+        busy: true,
+        error: undefined,
+      },
+    }));
+    try {
+      const res = await fetch(`${API_BASE}/api/runs/${encodeURIComponent(targetRunId)}/undo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(force ? { force: true } : {}),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        restored?: string[];
+        deleted?: string[];
+        detail?: string;
+        conflicts?: string[];
+      };
+      if (res.status === 409) {
+        const pendingPaths = (runCheckpoints[targetRunId] ?? [])
+          .filter((cp) => !cp.undone_at)
+          .map((cp) => cp.path);
+        const conflictFiles = Array.isArray(data.conflicts) && data.conflicts.length > 0
+          ? data.conflicts
+          : pendingPaths;
+        setRunUndoState((prev) => ({
+          ...prev,
+          [targetRunId]: { busy: false, conflictFiles },
+        }));
+        return;
+      }
+      if (!res.ok) {
+        setRunUndoState((prev) => ({
+          ...prev,
+          [targetRunId]: {
+            ...prev[targetRunId],
+            busy: false,
+            error: data.detail || `Undo failed (HTTP ${res.status}).`,
+          },
+        }));
+        return;
+      }
+      const restoredCount = Array.isArray(data.restored) ? data.restored.length : 0;
+      const deletedCount = Array.isArray(data.deleted) ? data.deleted.length : 0;
+      const parts: string[] = [];
+      if (restoredCount > 0) parts.push(`${restoredCount} ${restoredCount === 1 ? "file" : "files"} restored`);
+      if (deletedCount > 0) parts.push(`${deletedCount} ${deletedCount === 1 ? "file" : "files"} deleted`);
+      const undoneSummary = parts.length > 0 ? `Undone: ${parts.join(", ")}.` : "Edits undone.";
+      const undoneAt = new Date().toISOString();
+      setRunCheckpoints((prev) => ({
+        ...prev,
+        [targetRunId]: (prev[targetRunId] ?? []).map((cp) => ({ ...cp, undone_at: cp.undone_at ?? undoneAt })),
+      }));
+      setRunUndoState((prev) => ({
+        ...prev,
+        [targetRunId]: { busy: false, undoneSummary },
+      }));
+    } catch (err) {
+      setRunUndoState((prev) => ({
+        ...prev,
+        [targetRunId]: {
+          ...prev[targetRunId],
+          busy: false,
+          error: err instanceof Error ? err.message : "Failed to undo run edits.",
+        },
+      }));
     }
   }
 
@@ -2433,6 +2587,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-fields[data-settings-section="runtime"] > :nth-child(11),
         .settings-fields[data-settings-section="runtime"] > :nth-child(12) { display: none !important; }
         .settings-fields[data-settings-section="fleet"] > .settings-fleet-content { display: grid !important; }
+        .settings-fields[data-settings-section="models"] > .settings-setup-verify { display: grid !important; }
         .settings-fields[data-settings-section="runtime"] .settings-model-field,
         .settings-fields[data-settings-section="providers"] .settings-model-field,
         .settings-fields[data-settings-section="general"] .settings-model-field { display: none !important; }
@@ -3188,6 +3343,114 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     >
                       {renderMessageContent(m.content, isLight)}
                     </div>
+                    {!isUser && m.run_id && !(isRunActive && m.run_id === runId) && (() => {
+                      const targetRunId = m.run_id;
+                      const checkpoints = runCheckpoints[targetRunId] ?? [];
+                      if (checkpoints.length === 0) return null;
+                      const pendingCount = checkpoints.filter((cp) => !cp.undone_at).length;
+                      const undoState = runUndoState[targetRunId];
+                      return (
+                        <div
+                          className="run-checkpoint-actions"
+                          data-run-id={targetRunId}
+                          style={{
+                            alignSelf: "flex-start",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                            marginTop: -2,
+                            marginBottom: 4,
+                            maxWidth: "85%",
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            {pendingCount > 0 ? (
+                              <button
+                                type="button"
+                                disabled={Boolean(undoState?.busy)}
+                                onClick={() => void undoRunEdits(targetRunId, false)}
+                                style={{
+                                  padding: "4px 10px",
+                                  borderRadius: 7,
+                                  border: `1px solid ${isLight ? "#cbd5e1" : "#334155"}`,
+                                  background: isLight ? "#f8fafc" : "#0f172a",
+                                  color: isLight ? "#334155" : "#cbd5e1",
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  cursor: undoState?.busy ? "wait" : "pointer",
+                                }}
+                              >
+                                {undoState?.busy
+                                  ? "Undoing…"
+                                  : `Undo edits (${pendingCount} ${pendingCount === 1 ? "file" : "files"})`}
+                              </button>
+                            ) : (
+                              <span
+                                role="status"
+                                style={{
+                                  fontSize: 11,
+                                  color: isLight ? "#166534" : "#86efac",
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {undoState?.undoneSummary ?? "Edits undone."}
+                              </span>
+                            )}
+                          </div>
+                          {undoState?.conflictFiles && undoState.conflictFiles.length > 0 && (
+                            <div
+                              role="alert"
+                              style={{
+                                padding: "8px 10px",
+                                borderRadius: 8,
+                                border: "1px solid rgba(245, 158, 11, 0.55)",
+                                background: isLight ? "#fffbeb" : "rgba(245, 158, 11, 0.12)",
+                                color: isLight ? "#92400e" : "#fde68a",
+                                display: "grid",
+                                gap: 6,
+                              }}
+                            >
+                              <div>
+                                <strong>Conflict:</strong>{" "}
+                                {undoState.conflictFiles.length === 1
+                                  ? "This file was modified after the run:"
+                                  : "These files were modified after the run:"}
+                              </div>
+                              <ul style={{ margin: 0, paddingLeft: 18, fontFamily: "monospace", fontSize: 11 }}>
+                                {undoState.conflictFiles.map((filePath) => (
+                                  <li key={filePath}>{filePath}</li>
+                                ))}
+                              </ul>
+                              <div>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(undoState.busy)}
+                                  onClick={() => void undoRunEdits(targetRunId, true)}
+                                  style={{
+                                    padding: "4px 10px",
+                                    borderRadius: 6,
+                                    border: "1px solid #d97706",
+                                    background: "#d97706",
+                                    color: "#fff",
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    cursor: undoState.busy ? "wait" : "pointer",
+                                  }}
+                                >
+                                  Force undo
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                          {undoState?.error && (
+                            <div role="alert" style={{ fontSize: 11, color: isLight ? "#b91c1c" : "#fca5a5" }}>
+                              {undoState.error}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {showProgressAfterMessage && (
                       <TaskProgress
                         maxSteps={selectedTarget === "cloud" ? 12 : 50}
@@ -4165,6 +4428,69 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 ))}
               </select>
             </label>
+            <div className="settings-setup-verify" style={{ display: "grid", gap: 8, marginTop: 8, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ fontSize: 12 }}>
+                  <strong>Setup verification</strong>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>Test model readiness and runtime connectivity.</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={setupVerifyBusy}
+                  onClick={() => void verifyModelSetup()}
+                  style={{
+                    padding: "7px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #3b82f6",
+                    background: "#1d4ed8",
+                    color: "#fff",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: setupVerifyBusy ? "wait" : "pointer",
+                  }}
+                >
+                  {setupVerifyBusy ? "Verifying…" : "Verify model setup"}
+                </button>
+              </div>
+              {setupVerifyResult && (
+                <div
+                  role={setupVerifyResult.ok ? "status" : "alert"}
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    border: `1px solid ${setupVerifyResult.ok ? "rgba(16,185,129,0.5)" : "rgba(239,68,68,0.5)"}`,
+                    background: setupVerifyResult.ok
+                      ? (isLight ? "#ecfdf5" : "rgba(16,185,129,0.12)")
+                      : (isLight ? "#fef2f2" : "rgba(239,68,68,0.12)"),
+                    color: setupVerifyResult.ok
+                      ? (isLight ? "#065f46" : "#a7f3d0")
+                      : (isLight ? "#991b1b" : "#fecaca"),
+                    fontSize: 12,
+                    display: "grid",
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <strong>{setupVerifyResult.ok ? "Model setup ready" : "Model setup failed"}</strong>
+                    <span style={{ fontSize: 11, fontVariantNumeric: "tabular-nums" }}>
+                      {setupVerifyResult.latency_ms} ms
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, display: "flex", gap: 12, flexWrap: "wrap" }}>
+                    <span>Model: <code>{setupVerifyResult.model || "not set"}</code></span>
+                    <span>MCP: {setupVerifyResult.mcp_optional ? "Optional" : "Required"}</span>
+                  </div>
+                  {!setupVerifyResult.ok && setupVerifyResult.error && (
+                    <div style={{ fontSize: 11, marginTop: 2 }}>{setupVerifyResult.error}</div>
+                  )}
+                </div>
+              )}
+              {setupVerifyError && (
+                <div role="alert" style={{ fontSize: 12, color: isLight ? "#b91c1c" : "#fca5a5" }}>
+                  {setupVerifyError}
+                </div>
+              )}
+            </div>
             </>}
             {settingsSection === "runtime" && <>
             <h3 id="settings-runtime" className="settings-section-title">Runtime behavior</h3>
