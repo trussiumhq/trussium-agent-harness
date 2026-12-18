@@ -172,7 +172,8 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   });
 
   await page.goto("/settings/fleet");
-  await expect(page.getByText(/command-line tools launched from Terminal or SSH are automatically allowed local-network access/)).toBeVisible();
+  await expect(page.getByText(/command-line tools launched from Terminal\.app or SSH are automatically allowed local-network access/)).toBeVisible();
+  await expect(page.getByText(/Other launchers, including third-party terminals, may be represented by the launcher, interpreter, or packaged app/)).toBeVisible();
   const enableDiscovery = page.getByLabel("Enable LAN discovery");
   await expect(enableDiscovery).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Scan local network" })).toBeDisabled();

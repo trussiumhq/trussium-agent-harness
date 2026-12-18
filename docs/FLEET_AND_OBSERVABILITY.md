@@ -151,13 +151,18 @@ discovery, and mDNS normally does not cross routers or VLANs. If discovery fails
 check network settings or use manual endpoint entry.
 
 On macOS 15 and later, Bonjour access is subject to Local Network privacy.
-Apple automatically allows command-line tools launched from Terminal or SSH, so
-the Harness Python server may not appear in **System Settings → Privacy &
-Security → Local Network** when started that way. For a packaged process that
-does require consent, macOS attributes the request to its responsible app; the
-Tauri desktop package is only a UI wrapper and does not bundle or run the
-Harness server. Apple documents these rules in [TN3179: Understanding local
-network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+Apple automatically allows command-line tools launched from Terminal.app or
+SSH, so the Harness Python server may not appear in **System Settings → Privacy
+& Security → Local Network** when started that way. Apple does not list every
+third-party terminal as exempt; when launched from iTerm2 or another launcher,
+macOS may attribute the request to the terminal, interpreter, or packaged app
+it identifies as responsible. Check the matching entry if one appears. A
+missing entry does not prove that LAN access is allowed, and an error such as
+`Operation not permitted` or `No route to host` can also come from a denied
+local-network request, the selected interface, firewall rules, or blocked
+multicast. The Tauri desktop package is only a UI wrapper and does not bundle
+or run the Harness server. Apple documents these rules in [TN3179: Understanding
+local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 
 ### Test with a second computer on the same Wi-Fi
 
