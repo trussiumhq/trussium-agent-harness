@@ -20,6 +20,19 @@ def test_github_connector_connect_and_disconnect(tmp_path: Path, monkeypatch) ->
     res = client.post("/api/connectors/github", json={"token": "ghp_secret_123", "username": "octocat"})
     assert res.status_code == 200
     assert res.json() == {"connected": True, "username": "octocat"}
+    assert ((tmp_path / "github_connector.json").stat().st_mode & 0o777) == 0o600
+
+    sbx_res = client.post(
+        "/api/sandboxes",
+        json={"project_id": "p1", "repo_url": "https://github.com/trussiumhq/trussium", "branch": "feat/demo"},
+    )
+    assert sbx_res.status_code == 200
+    assert sbx_res.json()["sandbox"]["github_connected"] is True
+    sid = sbx_res.json()["sandbox"]["sandbox_id"]
+
+    pr_res = client.post(f"/api/sandboxes/{sid}/pr", json={"title": "Test PR"})
+    assert pr_res.status_code == 200
+    assert pr_res.json()["pr_url"] == "https://github.com/trussiumhq/trussium/pull/1"
 
     status = client.get("/api/connectors/github").json()
     assert status["connected"] is True

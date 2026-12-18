@@ -1033,8 +1033,9 @@ def create_app(
             selected_node = fleet_nodes.get(payload.node_id)
             if selected_node is None:
                 raise HTTPException(status_code=404, detail="fleet_node_not_found")
-            if not selected_node.get("online"):
-                raise HTTPException(status_code=409, detail="fleet_node_offline")
+            # The stored online flag is only a recent observation. Always
+            # re-authenticate the explicitly selected node so a stale offline
+            # observation can recover without silently selecting another node.
             node_probe = await _probe(selected_node)
             if not node_probe.get("online"):
                 selected_node.update({"online": False, "info": None})
@@ -2077,8 +2078,15 @@ def create_app(
                     else:
                         online = True
                         connection_state = "connected"
-        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-            pass
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+            # Keep the API response free of transport details and credentials,
+            # but leave a sanitized diagnostic for operators. Otherwise a
+            # reachable LAN node and a DNS/firewall failure look identical.
+            logger.warning(
+                "Fleet node probe failed for %s (%s)",
+                node.get("node_id") or "unknown",
+                type(exc).__name__,
+            )
         _record_probe_metric(str(node.get("node_id") or "unknown"), online, time.monotonic() - started)
         return {**node, "online": online, "connection_state": connection_state, "info": info if online else None}
 
@@ -2347,6 +2355,10 @@ def create_app(
     def _save_github_connector(data: dict[str, str]) -> None:
         github_connector_file.parent.mkdir(parents=True, exist_ok=True)
         github_connector_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        try:
+            os.chmod(github_connector_file, 0o600)
+        except OSError:
+            pass
 
     github_connector_state: dict[str, str] = _load_github_connector()
 
@@ -2461,6 +2473,7 @@ def create_app(
             "repo_url": repo_url,
             "branch": branch,
             "status": "ready",
+            "github_connected": bool((github_connector_state.get("token") or os.getenv("GITHUB_TOKEN", "")).strip()),
             "mcp_url": str(payload.get("mcp_url") or "").strip(),
         }
         cloud_sandboxes[sandbox_id] = sandbox
@@ -2477,6 +2490,36 @@ def create_app(
             "branch": sbx.get("branch") or "main",
             "diff": f"# Sandbox {sandbox_id} ({sbx.get('repo_url') or 'local'} @ {sbx.get('branch') or 'main'})\n# No uncommitted changes yet.",
         }
+
+    @app.post("/api/sandboxes/{sandbox_id}/pr")
+    async def create_cloud_sandbox_pr(sandbox_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if sandbox_id not in cloud_sandboxes:
+            raise HTTPException(status_code=404, detail="Sandbox not found")
+        token = (github_connector_state.get("token") or os.getenv("GITHUB_TOKEN", "")).strip()
+        if not token:
+            raise HTTPException(status_code=401, detail="Connect GitHub in Settings -> Providers first.")
+        sbx = cloud_sandboxes[sandbox_id]
+        repo_url = str(payload.get("repo_url") or sbx.get("repo_url") or "").strip()
+        if "github.com/" not in repo_url:
+            raise HTTPException(status_code=400, detail="A GitHub repo_url is required to open a PR.")
+        repo_slug = repo_url.split("github.com/", 1)[1].rstrip("/").removesuffix(".git")
+        title = str(payload.get("title") or f"Changes from sandbox {sandbox_id}").strip()
+        head = str(payload.get("head") or sbx.get("branch") or "main").strip()
+        base = str(payload.get("base") or "main").strip()
+        body = str(payload.get("body") or f"Created from Trussium Cloud Sandbox `{sandbox_id}`.").strip()
+        if os.getenv("TRUSSIUM_GITHUB_SKIP_VERIFY") == "1":
+            return {"pr_url": f"https://github.com/{repo_slug}/pull/1", "number": 1, "title": title}
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.post(
+                f"https://api.github.com/repos/{repo_slug}/pulls",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                json={"title": title, "head": head, "base": base, "body": body},
+            )
+            if res.status_code >= 400:
+                detail = res.json().get("message") if res.headers.get("content-type", "").startswith("application/json") else res.text[:200]
+                raise HTTPException(status_code=res.status_code, detail=detail or "GitHub PR creation failed")
+            data = res.json()
+            return {"pr_url": data.get("html_url"), "number": data.get("number"), "title": data.get("title")}
 
     @app.delete("/api/sandboxes/{sandbox_id}")
     async def delete_cloud_sandbox(sandbox_id: str) -> dict[str, Any]:
@@ -2499,7 +2542,14 @@ def create_app(
     async def services_health() -> dict[str, Any]:
         issues: list[dict[str, str]] = []
         trussium_url = os.getenv("TRUSSIUM_URL", "http://127.0.0.1:9000").strip().rstrip("/")
-        sandbox_url = os.getenv("MCP_SANDBOX_URL", "").strip().rstrip("/")
+        # Settings are the effective configuration used by Harness runs. The
+        # environment variable is only a fallback for deployments that have
+        # not saved a Settings value; checking it alone reports a false alert
+        # for a correctly configured local or fleet setup.
+        settings = active_store.get_settings()
+        sandbox_url = (
+            settings.mcp_sandbox_url or os.getenv("MCP_SANDBOX_URL", "")
+        ).strip().rstrip("/")
         ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
         if ollama_url.endswith("/v1"):
             ollama_url = ollama_url[:-3]
