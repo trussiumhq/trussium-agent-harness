@@ -180,6 +180,26 @@ then start it with `HOST=0.0.0.0`, its chosen `PORT` (default `8080`), and
 files. Keep credentials unique per Sandbox node and enter that node's own values
 when connecting it in Fleet.
 
+The supported implementation for this test is the Sandbox Python service. On
+the second computer, install Python 3.12 and Git, clone the Sandbox repository,
+create and activate a virtual environment, then install the checkout with
+`python -m pip install -e .`. For example, on macOS or Linux:
+
+```bash
+git clone https://github.com/trussiumhq/trussium-mcp-sandbox.git
+cd trussium-mcp-sandbox
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+```
+
+On Windows PowerShell, use `py -3.12 -m venv .venv`, activate with
+`.venv\Scripts\Activate.ps1`, and run `python -m pip install -e .`. Then set
+the Sandbox environment variables described in the [Sandbox Fleet setup guide](https://github.com/trussiumhq/trussium-mcp-sandbox/blob/main/docs/FLEET_SETUP.md#configure-a-node)
+and start it with `trussium-mcp-sandbox`. The optional Rust implementation is
+not required for this acceptance test; it remains a preview until its behavior
+and network interoperability are validated.
+
 Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
 trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
 the Python/Sandbox listener when the system firewall prompts; on Windows, create
