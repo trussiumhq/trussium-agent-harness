@@ -180,25 +180,40 @@ then start it with `HOST=0.0.0.0`, its chosen `PORT` (default `8080`), and
 files. Keep credentials unique per Sandbox node and enter that node's own values
 when connecting it in Fleet.
 
-The supported implementation for this test is the Sandbox Python service. On
-the second computer, install Python 3.12 and Git, clone the Sandbox repository,
-create and activate a virtual environment, then install the checkout with
-`python -m pip install -e .`. For example, on macOS or Linux:
+The supported implementation for this test is the Sandbox Python service. It
+requires Python 3.12 or newer; Python 3.10 is not supported. On the second
+computer, install a supported Python and Git, clone the Sandbox repository,
+create and activate a virtual environment, upgrade pip, then install the
+checkout normally with `python -m pip install .` (an editable install is not
+needed to run a node). For macOS, use the `python3.13` interpreter installed
+from python.org; on Linux, use the supported interpreter command for that host:
 
 ```bash
 git clone https://github.com/trussiumhq/trussium-mcp-sandbox.git
 cd trussium-mcp-sandbox
-python3 -m venv .venv
+python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
+python -m pip install --upgrade pip
+python -m pip install .
 ```
 
+On Linux, replace `python3.13` with the installed Python 3.12+ command if it has
+a different name.
+
 On Windows PowerShell, use `py -3.12 -m venv .venv`, activate with
-`.venv\Scripts\Activate.ps1`, and run `python -m pip install -e .`. Then set
-the Sandbox environment variables described in the [Sandbox Fleet setup guide](https://github.com/trussiumhq/trussium-mcp-sandbox/blob/main/docs/FLEET_SETUP.md#configure-a-node)
+`.venv\Scripts\Activate.ps1`, upgrade pip, and run `python -m pip install .`.
+Then set the Sandbox environment variables described in the [Sandbox Fleet
+setup guide](https://github.com/trussiumhq/trussium-mcp-sandbox/blob/main/docs/FLEET_SETUP.md#configure-a-node)
 and start it with `trussium-mcp-sandbox`. The optional Rust implementation is
 not required for this acceptance test; it remains a preview until its behavior
 and network interoperability are validated.
+
+Run the install command from the cloned `trussium-mcp-sandbox` repository root,
+where `pyproject.toml` is present. If pip says that `setup.py` or `setup.cfg`
+is missing, verify the current directory and that pip was upgraded; this project
+uses `pyproject.toml` and does not need either legacy setup file. Official
+Python 3.13 macOS installers support macOS 10.13 and later, so they can be used
+on macOS 11; see [Python's macOS installation guide](https://docs.python.org/3.13/using/mac.html).
 
 Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
 trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
