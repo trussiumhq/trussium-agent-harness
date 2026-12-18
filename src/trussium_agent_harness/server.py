@@ -2330,6 +2330,97 @@ def create_app(
 
     cloud_sandboxes: dict[str, dict[str, Any]] = _load_sandboxes()
 
+    github_connector_file = Path(
+        os.environ.get("TRUSSIUM_HARNESS_GITHUB_CONNECTOR_FILE")
+        or str(Path.home() / ".trussium" / "github_connector.json")
+    )
+
+    def _load_github_connector() -> dict[str, str]:
+        if not github_connector_file.is_file():
+            return {}
+        try:
+            raw = json.loads(github_connector_file.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_github_connector(data: dict[str, str]) -> None:
+        github_connector_file.parent.mkdir(parents=True, exist_ok=True)
+        github_connector_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    github_connector_state: dict[str, str] = _load_github_connector()
+
+    @app.get("/api/connectors/github")
+    async def get_github_connector() -> dict[str, Any]:
+        token = (github_connector_state.get("token") or os.getenv("GITHUB_TOKEN", "")).strip()
+        if not token:
+            return {"connected": False, "username": None, "repos": []}
+        username = github_connector_state.get("username") or None
+        repos: list[dict[str, Any]] = []
+        if os.getenv("TRUSSIUM_GITHUB_SKIP_VERIFY") != "1":
+            try:
+                headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    if not username:
+                        u_res = await client.get("https://api.github.com/user", headers=headers)
+                        if u_res.status_code == 200:
+                            username = u_res.json().get("login")
+                    r_res = await client.get("https://api.github.com/user/repos?sort=updated&per_page=20", headers=headers)
+                    if r_res.status_code == 200:
+                        repos = [
+                            {
+                                "full_name": r.get("full_name"),
+                                "html_url": r.get("html_url"),
+                                "default_branch": r.get("default_branch") or "main",
+                                "private": bool(r.get("private")),
+                            }
+                            for r in r_res.json()
+                            if isinstance(r, dict) and r.get("full_name")
+                        ]
+            except Exception:
+                pass
+        return {"connected": True, "username": username, "repos": repos}
+
+    @app.post("/api/connectors/github")
+    async def connect_github_connector(payload: dict[str, Any]) -> dict[str, Any]:
+        token = str(payload.get("token") or "").strip()
+        if not token and payload.get("use_gh_cli"):
+            import subprocess
+
+            try:
+                proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=5)
+                if proc.returncode == 0:
+                    token = proc.stdout.strip()
+            except Exception:
+                pass
+        if not token:
+            raise HTTPException(status_code=400, detail="GitHub token is required")
+
+        username = str(payload.get("username") or "").strip() or None
+        if os.getenv("TRUSSIUM_GITHUB_SKIP_VERIFY") != "1":
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                u_res = await client.get(
+                    "https://api.github.com/user",
+                    headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                )
+                if u_res.status_code != 200:
+                    raise HTTPException(status_code=401, detail="Invalid GitHub token")
+                username = u_res.json().get("login")
+
+        github_connector_state.clear()
+        github_connector_state["token"] = token
+        if username:
+            github_connector_state["username"] = username
+        _save_github_connector(github_connector_state)
+        return {"connected": True, "username": username}
+
+    @app.delete("/api/connectors/github")
+    async def disconnect_github_connector() -> dict[str, Any]:
+        github_connector_state.clear()
+        if github_connector_file.is_file():
+            github_connector_file.unlink()
+        return {"connected": False}
+
     @app.get("/api/sandboxes")
     async def list_cloud_sandboxes() -> dict[str, Any]:
         cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
