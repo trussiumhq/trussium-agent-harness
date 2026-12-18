@@ -498,6 +498,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [cloudSandboxes, setCloudSandboxes] = useState<Array<{ sandbox_id: string; project_id: string; repo_url?: string; branch?: string; status: string }>>([]);
   const [sandboxDiffModal, setSandboxDiffModal] = useState<{ sandbox_id: string; branch: string; diff: string } | null>(null);
+  const [githubConnector, setGithubConnector] = useState<{ connected: boolean; username: string | null; repos: Array<{ full_name: string; html_url: string; default_branch: string; private: boolean }> }>({ connected: false, username: null, repos: [] });
+  const [githubTokenInput, setGithubTokenInput] = useState("");
+  const refreshGithubConnector = async () => {
+    try {
+      const res = await fetch("/api/connectors/github");
+      if (res.ok) {
+        const data = (await res.json()) as typeof githubConnector;
+        setGithubConnector({ connected: Boolean(data.connected), username: data.username ?? null, repos: data.repos ?? [] });
+      }
+    } catch {
+      // ignore
+    }
+  };
   const [sandboxRepoInput, setSandboxRepoInput] = useState("");
   const [sandboxBranchInput, setSandboxBranchInput] = useState("main");
   const refreshCloudSandboxes = async () => {
@@ -605,6 +618,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (settingsOpen && settingsSection === "fleet") {
       void refreshFleetNodes();
       void refreshCloudSandboxes();
+      void refreshGithubConnector();
+    } else if (settingsOpen && settingsSection === "providers") {
+      void refreshGithubConnector();
     }
   }, [settingsOpen, settingsSection]);
   useEffect(() => {
@@ -3884,6 +3900,25 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
                 <section aria-label="Cloud Sandboxes" style={{ display: "grid", gap: 10, padding: 14, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 12 }}>
                   <strong style={{ fontSize: 13 }}>Cloud Sandboxes (Hosted Environments)</strong>
+                  {githubConnector.repos.length > 0 && (
+                    <select
+                      aria-label="Select GitHub repository"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const selected = githubConnector.repos.find((r) => r.html_url === e.target.value);
+                        if (selected) {
+                          setSandboxRepoInput(selected.html_url);
+                          setSandboxBranchInput(selected.default_branch || "main");
+                        }
+                      }}
+                      style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: isLight ? "#ffffff" : "#18181b", color: "inherit", fontSize: 12 }}
+                    >
+                      <option value="">Pick a GitHub repository…</option>
+                      {githubConnector.repos.map((r) => (
+                        <option key={r.full_name} value={r.html_url}>{r.full_name}{r.private ? " (private)" : ""}</option>
+                      ))}
+                    </select>
+                  )}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
                     <input type="text" placeholder="Git repo URL (e.g. https://github.com/org/repo)" value={sandboxRepoInput} onChange={(e) => setSandboxRepoInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <input type="text" placeholder="Branch" value={sandboxBranchInput} onChange={(e) => setSandboxBranchInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
@@ -4158,6 +4193,38 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           </div>
         )}
           {settingsSection === "providers" && <div className="settings-provider-cards" aria-label="AI providers">
+            <article className="settings-provider-card" style={{ gridColumn: "1 / -1", display: "grid", gap: 10, padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <div>
+                  <strong style={{ fontSize: 13 }}>GitHub Connector</strong>
+                  <div style={{ fontSize: 12, opacity: 0.75 }}>{githubConnector.connected ? `Connected${githubConnector.username ? ` as @${githubConnector.username}` : ""} · ${githubConnector.repos.length} repos` : "Not connected — grant repo access for Cloud Sandboxes & PRs"}</div>
+                </div>
+                {githubConnector.connected ? (
+                  <button type="button" onClick={async () => {
+                    await fetch("/api/connectors/github", { method: "DELETE" });
+                    await refreshGithubConnector();
+                  }} style={{ padding: "6px 10px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", fontSize: 12, cursor: "pointer" }}>Disconnect</button>
+                ) : (
+                  <button type="button" onClick={async () => {
+                    const res = await fetch("/api/connectors/github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ use_gh_cli: true }) });
+                    if (res.ok) await refreshGithubConnector();
+                  }} style={{ padding: "6px 10px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer" }}>Use local gh CLI</button>
+                )}
+              </div>
+              {!githubConnector.connected && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <input type="password" placeholder="GitHub token (ghp_...)" value={githubTokenInput} onChange={(e) => setGithubTokenInput(e.target.value)} style={{ flex: "1 1 200px", padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                  <button type="button" onClick={async () => {
+                    if (!githubTokenInput.trim()) return;
+                    const res = await fetch("/api/connectors/github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: githubTokenInput.trim() }) });
+                    if (res.ok) {
+                      setGithubTokenInput("");
+                      await refreshGithubConnector();
+                    }
+                  }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Connect GitHub</button>
+                </div>
+              )}
+            </article>
             {[['Gemini', 'Google Gemini models for coding, chat, and vision.'], ['OpenAI', 'OpenAI GPT models for general and coding tasks.'], ['Anthropic', 'Claude models for analysis and long context.'], ['Cloudflare Workers AI', 'Cloudflare-hosted models for fast inference and image workflows.'], ['Ollama (Local)', 'Local models running on your machine via Ollama.']].map(([name, description]) => <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && (name === "Cloudflare Workers AI" ? <div className="settings-provider-config"><label>Account ID<input type="text" placeholder="32-char Account ID" value={settings?.cf_account_id || ""} onChange={(e) => settings && setSettings({ ...settings, cf_account_id: e.target.value })} /></label><label>API token<input type="password" placeholder="Cloudflare API token" value={settings?.cf_api_token || ""} onChange={(e) => settings && setSettings({ ...settings, cf_api_token: e.target.value })} /></label></div> : name === "Ollama (Local)" ? <label className="settings-provider-config">Ollama Base URL<input type="text" placeholder="http://127.0.0.1:11434/v1" defaultValue="http://127.0.0.1:11434/v1" /></label> : <label className="settings-provider-config">{name} API key<input type="password" placeholder={`${name} API key`} value={name === "Gemini" ? (settings?.gemini_api_key || "") : name === "OpenAI" ? (settings?.openai_api_key || "") : (settings?.anthropic_api_key || "")} onChange={(e) => { if (!settings) return; const key = name === "Gemini" ? "gemini_api_key" : name === "OpenAI" ? "openai_api_key" : "anthropic_api_key"; setSettings({ ...settings, [key]: e.target.value }); }} /></label>)}</section>)}
           </div>}
           {settingsSection === "runtime" && <div className="settings-runtime-cards" aria-label="Execution targets">
