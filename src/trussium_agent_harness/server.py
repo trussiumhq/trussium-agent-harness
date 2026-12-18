@@ -2300,6 +2300,58 @@ def create_app(
             detail="No speech-to-text backend is available. Install the optional faster-whisper dependency or configure an OpenAI/Cloudflare transcription provider.",
         )
 
+    sandboxes_file = Path(
+        os.environ.get("TRUSSIUM_HARNESS_SANDBOXES_FILE")
+        or str(Path.home() / ".trussium" / "cloud_sandboxes.json")
+    )
+
+    def _load_sandboxes() -> dict[str, dict[str, Any]]:
+        if not sandboxes_file.is_file():
+            return {}
+        try:
+            raw = json.loads(sandboxes_file.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_sandboxes(items: dict[str, dict[str, Any]]) -> None:
+        sandboxes_file.parent.mkdir(parents=True, exist_ok=True)
+        sandboxes_file.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+    cloud_sandboxes: dict[str, dict[str, Any]] = _load_sandboxes()
+
+    @app.get("/api/sandboxes")
+    async def list_cloud_sandboxes() -> dict[str, Any]:
+        return {"sandboxes": list(cloud_sandboxes.values())}
+
+    @app.post("/api/sandboxes")
+    async def create_cloud_sandbox(payload: dict[str, Any]) -> dict[str, Any]:
+        import uuid
+
+        project_id = str(payload.get("project_id") or "default").strip()
+        repo_url = str(payload.get("repo_url") or "").strip()
+        branch = str(payload.get("branch") or "main").strip()
+        sandbox_id = str(payload.get("sandbox_id") or f"sbx-{uuid.uuid4().hex[:8]}").strip()
+        sandbox = {
+            "sandbox_id": sandbox_id,
+            "project_id": project_id,
+            "repo_url": repo_url,
+            "branch": branch,
+            "status": "ready",
+            "mcp_url": str(payload.get("mcp_url") or "").strip(),
+        }
+        cloud_sandboxes[sandbox_id] = sandbox
+        _save_sandboxes(cloud_sandboxes)
+        return {"sandbox": sandbox}
+
+    @app.delete("/api/sandboxes/{sandbox_id}")
+    async def delete_cloud_sandbox(sandbox_id: str) -> dict[str, Any]:
+        if sandbox_id not in cloud_sandboxes:
+            raise HTTPException(status_code=404, detail="Sandbox not found")
+        del cloud_sandboxes[sandbox_id]
+        _save_sandboxes(cloud_sandboxes)
+        return {"terminated": True, "sandbox_id": sandbox_id}
+
     @app.get("/api/services/health")
     async def services_health() -> dict[str, Any]:
         issues: list[dict[str, str]] = []
