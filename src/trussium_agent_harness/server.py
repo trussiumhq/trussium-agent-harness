@@ -2307,8 +2307,12 @@ def create_app(
     @app.get("/api/services/health")
     async def services_health() -> dict[str, Any]:
         issues: list[dict[str, str]] = []
-        trussium_url = os.getenv("TRUSSIUM_URL", "http://127.0.0.1:9000").strip().rstrip("/")
-        sandbox_url = os.getenv("MCP_SANDBOX_URL", "").strip().rstrip("/")
+        # Health reporting must use the same persisted connection settings as
+        # the Harness itself. Checking only environment variables can report a
+        # missing Sandbox even though the local default (or a saved URL) works.
+        settings = active_store.get_settings()
+        trussium_url = settings.trussium_url.strip().rstrip("/")
+        sandbox_url = settings.mcp_sandbox_url.strip().rstrip("/")
         ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
         if ollama_url.endswith("/v1"):
             ollama_url = ollama_url[:-3]
