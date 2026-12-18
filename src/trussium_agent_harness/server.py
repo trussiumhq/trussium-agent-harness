@@ -2351,7 +2351,7 @@ def create_app(
     github_connector_state: dict[str, str] = _load_github_connector()
 
     @app.get("/api/connectors/github")
-    async def get_github_connector() -> dict[str, Any]:
+    async def get_github_connector(q: str = "") -> dict[str, Any]:
         token = (github_connector_state.get("token") or os.getenv("GITHUB_TOKEN", "")).strip()
         if not token:
             return {"connected": False, "username": None, "repos": []}
@@ -2365,8 +2365,9 @@ def create_app(
                         u_res = await client.get("https://api.github.com/user", headers=headers)
                         if u_res.status_code == 200:
                             username = u_res.json().get("login")
-                    r_res = await client.get("https://api.github.com/user/repos?sort=updated&per_page=20", headers=headers)
+                    r_res = await client.get("https://api.github.com/user/repos?sort=updated&per_page=100", headers=headers)
                     if r_res.status_code == 200:
+                        needle = q.strip().lower()
                         repos = [
                             {
                                 "full_name": r.get("full_name"),
@@ -2375,7 +2376,9 @@ def create_app(
                                 "private": bool(r.get("private")),
                             }
                             for r in r_res.json()
-                            if isinstance(r, dict) and r.get("full_name")
+                            if isinstance(r, dict)
+                            and r.get("full_name")
+                            and (not needle or needle in str(r.get("full_name")).lower())
                         ]
             except Exception:
                 pass
