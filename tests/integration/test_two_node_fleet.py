@@ -65,9 +65,13 @@ class _SandboxProcess:
             "MCP_SANDBOX_TOKEN": self.token,
             "SANDBOX_FLEET_APPROVAL_SECRET": self.approval_secret,
         }
+        # Cross-repository validation can point at the Sandbox checkout's
+        # interpreter so this test exercises the current source instead of a
+        # potentially older wheel already installed in the Harness venv.
+        sandbox_python = os.environ.get("TRUSSIUM_SANDBOX_PYTHON", sys.executable)
         self.process = subprocess.Popen(
             [
-                sys.executable,
+                sandbox_python,
                 "-c",
                 "from trussium_mcp_sandbox.app import main; main()",
             ],

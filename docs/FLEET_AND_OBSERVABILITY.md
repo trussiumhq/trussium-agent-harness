@@ -230,6 +230,23 @@ work did not deliver the two advertisements in strict mode. Its normal
 fixture-backed pass therefore proves authentication and dispatch, not mDNS over
 Wi-Fi. A real second-device Wi-Fi test, including one with the internet gateway
 disconnected, is still required before claiming those environments are validated.
+
+When running the test from a multi-repository local checkout, set
+`TRUSSIUM_SANDBOX_PYTHON` to the Python interpreter in the Sandbox checkout so
+the test launches that source instead of an older Sandbox wheel installed in
+the Harness environment. For example, from the Harness repository, replace the
+interface address with the computer's active Wi-Fi IPv4 address:
+
+```bash
+TRUSSIUM_SANDBOX_PYTHON=../trussium-mcp-sandbox/.venv/bin/python \
+TRUSSIUM_REQUIRE_LIVE_MDNS=1 \
+TRUSSIUM_HARNESS_DISCOVERY_INTERFACE=192.168.1.42 \
+SANDBOX_DISCOVERY_INTERFACE=192.168.1.42 \
+.venv/bin/pytest -q tests/integration/test_two_node_fleet.py
+```
+
+This is still a same-host integration test; it does not replace testing with a
+second physical device or with the internet gateway disconnected.
 See the Sandbox
 [fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
 for host firewall and listening requirements.
