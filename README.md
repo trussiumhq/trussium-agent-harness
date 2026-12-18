@@ -20,6 +20,13 @@ Trussium Agent Harness is the chat and agent workspace for Trussium. It provides
 
 The harness is the interaction and orchestration layer. The Trussium runtime performs model inference and policy controlled execution; MCP sandbox and Ollama are separate optional services.
 
+Local model inference can take longer than hosted API calls, especially on CPU.
+The runtime allows 180 seconds per non-streaming provider request by default.
+The Harness waits up to 240 seconds for the runtime response; set
+`TRUSSIUM_TIMEOUT_SECONDS` on the Harness service to change that client deadline.
+When a request times out after reaching a provider, its final usage may be
+unknown, so check runtime/provider health before retrying a tool operation.
+
 ## Run from source
 
 You need Python 3.12+ and Node.js 20+. From the repository root:

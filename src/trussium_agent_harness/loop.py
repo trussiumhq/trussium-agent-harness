@@ -136,6 +136,14 @@ def _request_not_dispatched(error: Exception) -> bool:
     return isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError))
 
 
+def _request_timed_out(error: Exception) -> bool:
+    """Identify an inference deadline while preserving its uncertain usage."""
+    cause = error.__cause__ if type(error) is RuntimeError else error
+    return isinstance(cause, (httpx.ReadTimeout, httpx.WriteTimeout)) or getattr(
+        cause, "code", None
+    ) == "provider_request_timeout"
+
+
 def _request_unauthorized(error: Exception) -> bool:
     """Identify an expired or invalid bearer token without exposing response data."""
     cause = error.__cause__ if type(error) is RuntimeError else error
@@ -151,6 +159,10 @@ class ModelCompletionError(RuntimeError):
             "not_dispatched": "The Harness could not send the model request.",
             "unauthorized": "Cloud authentication expired or was rejected. Sign in again in Settings → Account.",
             "unconfirmed": "The model request could not be confirmed. Usage is unknown.",
+            "provider_timeout": (
+                "The model provider exceeded its request deadline. The request may have been "
+                "processed, so usage is unknown. Check provider/runtime health before retrying."
+            ),
             "invalid_response": "The model returned an unusable response.",
         }
         super().__init__(messages[code])
@@ -410,7 +422,9 @@ class AgentHarness:
             self._trussium = trussium_client
             self._owns_trussium = False
         else:
-            timeout_seconds = float(os.environ.get("TRUSSIUM_TIMEOUT_SECONDS", "180.0"))
+            # Leave room for the runtime's default 180-second provider deadline
+            # to return its normalized timeout response to the Harness.
+            timeout_seconds = float(os.environ.get("TRUSSIUM_TIMEOUT_SECONDS", "240.0"))
             headers = (
                 {"Authorization": f"Bearer {config.trussium_api_key}"}
                 if config.trussium_api_key
@@ -557,6 +571,7 @@ class AgentHarness:
                 completion = self._trussium.complete(payload)
             except Exception as error:
                 not_dispatched = _request_not_dispatched(error)
+                timed_out = _request_timed_out(error)
                 unauthorized = _request_unauthorized(error)
                 self._emit(
                     {
@@ -564,13 +579,19 @@ class AgentHarness:
                         "outcome": "failed",
                         "usage_status": "unauthorized"
                         if unauthorized
-                        else ("not_dispatched" if not_dispatched else "unknown"),
+                        else (
+                            "not_dispatched"
+                            if not_dispatched
+                            else ("timeout_unknown" if timed_out else "unknown")
+                        ),
                         "input_tokens": None,
                         "output_tokens": None,
                     }
                 )
                 if unauthorized:
                     raise ModelCompletionError("unauthorized") from error
+                if timed_out:
+                    raise ModelCompletionError("provider_timeout") from error
                 if not not_dispatched or attempt == 2:
                     raise ModelCompletionError(
                         "not_dispatched" if not_dispatched else "unconfirmed"

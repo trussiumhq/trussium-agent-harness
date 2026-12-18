@@ -3,8 +3,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import httpx
+import pytest
+
 from trussium_agent_harness.config import HarnessConfig
-from trussium_agent_harness.loop import AgentHarness
+from trussium_agent_harness.loop import AgentHarness, ModelCompletionError, _request_timed_out
 
 
 class _Runtime:
@@ -120,3 +123,34 @@ def test_explicit_tool_request_dispatches_nested_inline_json_arguments() -> None
         "type": "function", "name": "search_files"
     }
     assert "tool_choice" not in runtime.payloads[1]
+
+
+def test_provider_timeout_is_distinguished_from_an_unconfirmed_failure() -> None:
+    runtime_error = RuntimeError("Trussium runtime request failed.")
+    runtime_error.__cause__ = httpx.ReadTimeout("timed out")
+
+    assert _request_timed_out(runtime_error)
+
+
+def test_runtime_provider_timeout_code_is_recognized() -> None:
+    class RuntimeAPIError(RuntimeError):
+        code = "provider_request_timeout"
+
+    assert _request_timed_out(RuntimeAPIError("normalized timeout"))
+
+    class _TimeoutRuntime:
+        def complete(self, _payload: Mapping[str, Any]) -> dict[str, Any]:
+            raise RuntimeAPIError("normalized timeout")
+
+        def close(self) -> None:
+            return None
+
+    events: list[dict[str, Any]] = []
+    with pytest.raises(ModelCompletionError, match="provider exceeded its request deadline"):
+        AgentHarness(
+            _config(),
+            trussium_client=_TimeoutRuntime(),  # type: ignore[arg-type]
+            sandbox_client=_Sandbox(),
+            on_event=events.append,
+        ).run("run pwd for me")
+    assert events[-1]["usage_status"] == "timeout_unknown"
