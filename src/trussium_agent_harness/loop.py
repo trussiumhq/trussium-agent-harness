@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from trussium_sdk import TrussiumClient
 
+from trussium_agent_harness.checkpoints import FILE_MUTATION_TOOLS, FileCheckpointRecorder
 from trussium_agent_harness.config import HarnessConfig
 
 SIDE_EFFECT_TOOLS = frozenset(
@@ -504,6 +505,7 @@ class AgentHarness:
         is_cancelled: Callable[[], bool] | None = None,
         approval_header_provider: Callable[[str, Mapping[str, Any]], str | None] | None = None,
         approval_run_id_provider: Callable[[], str | None] | None = None,
+        checkpoint_recorder: FileCheckpointRecorder | None = None,
     ) -> None:
         self._config = config
         if trussium_client is not None:
@@ -541,7 +543,11 @@ class AgentHarness:
         self._is_cancelled = is_cancelled
         self._approval_header_provider = approval_header_provider
         self._approval_run_id_provider = approval_run_id_provider
+        self._checkpoint_recorder = checkpoint_recorder
         self._subagent_cancel_checker: Callable[[str], bool] | None = None
+
+    def set_checkpoint_recorder(self, recorder: FileCheckpointRecorder | None) -> None:
+        self._checkpoint_recorder = recorder
 
     def set_subagent_cancel_checker(self, checker: Callable[[str], bool] | None) -> None:
         self._subagent_cancel_checker = checker
@@ -752,6 +758,7 @@ class AgentHarness:
             approval_prompt=self._approval_prompt,
             approval_header_provider=self._approval_header_provider,
             approval_run_id_provider=self._approval_run_id_provider,
+            checkpoint_recorder=self._checkpoint_recorder,
             on_event=self._on_event,
             wait_if_paused=self._wait_if_paused,
             subagent_id=sub_id,
@@ -1140,6 +1147,17 @@ class AgentHarness:
                     if self._approval_header_provider is not None
                     else None
                 )
+                pre_snapshot = None
+                checkpoint_path = ""
+                if (
+                    self._checkpoint_recorder is not None
+                    and tool_name in FILE_MUTATION_TOOLS
+                    and isinstance(arguments, Mapping)
+                ):
+                    checkpoint_path = str(arguments.get("path") or "")
+                    pre_snapshot = self._checkpoint_recorder.before_edit(
+                        checkpoint_path, sandbox=self._sandbox
+                    )
                 if approval_header:
                     tool_result = self._sandbox.call_tool(
                         tool_name,
@@ -1154,6 +1172,15 @@ class AgentHarness:
                 else:
                     tool_result = self._sandbox.call_tool(tool_name, arguments)
                 structured = tool_result.get("structuredContent", {})
+                if (
+                    pre_snapshot is not None
+                    and self._checkpoint_recorder is not None
+                    and not tool_result.get("isError")
+                    and not (isinstance(structured, Mapping) and structured.get("error"))
+                ):
+                    self._checkpoint_recorder.after_edit(
+                        pre_snapshot, checkpoint_path, sandbox=self._sandbox
+                    )
                 tool_content, saw_image = self._format_tool_content(structured)
                 if saw_image:
                     has_vision_context = True

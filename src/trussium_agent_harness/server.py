@@ -37,6 +37,11 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from trussium_agent_harness.checkpoints import (
+    CheckpointConflictError,
+    FileCheckpointRecorder,
+    undo_run_checkpoints,
+)
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
@@ -61,6 +66,7 @@ from trussium_agent_harness.store import (
     ProjectFolder,
     ProjectFolderCreate,
     ProjectRecord,
+    RunFileCheckpointInfo,
     RunRecord,
     SessionCreate,
     SessionMessage,
@@ -142,6 +148,10 @@ class CloudAuthLoginRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     approved: bool
+
+
+class UndoRunRequest(BaseModel):
+    force: bool = False
 
 
 class BrowserNavigateRequest(BaseModel):
@@ -1188,6 +1198,14 @@ def create_app(
                     harness.set_cancel_checker(run_state.is_cancelled)
                 if hasattr(harness, "set_subagent_cancel_checker"):
                     harness.set_subagent_cancel_checker(run_state.is_subagent_cancelled)
+                if hasattr(harness, "set_checkpoint_recorder"):
+                    harness.set_checkpoint_recorder(
+                        FileCheckpointRecorder(
+                            active_store,
+                            record.id,
+                            workspace_root=project.folder_path if project is not None else None,
+                        )
+                    )
                 project_memory = (
                     active_store.get_project_memory(payload.project_id)
                     if payload.project_id
@@ -1349,6 +1367,49 @@ def create_app(
         run_state.resume()
         run_state.push({"type": "resumed", "run_id": run_id})
         return {"paused": False}
+
+    @app.get("/api/runs/{run_id}/checkpoints")
+    async def list_run_checkpoints(run_id: str) -> list[RunFileCheckpointInfo]:
+        if active_store.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        return [
+            RunFileCheckpointInfo.model_validate(cp.model_dump())
+            for cp in active_store.list_run_checkpoints(run_id)
+        ]
+
+    @app.post("/api/runs/{run_id}/undo")
+    async def undo_run(
+        run_id: str,
+        force: bool = False,
+        payload: UndoRunRequest | None = None,
+    ) -> dict[str, Any]:
+        run_record = active_store.get_run(run_id)
+        if run_record is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        force_undo = force or (payload.force if payload is not None else False)
+        checkpoints = active_store.list_run_checkpoints(run_id)
+        sandbox_client: MCPSandboxClient | None = None
+        if any(not cp.workspace_root and not Path(cp.path).is_absolute() for cp in checkpoints):
+            settings = active_store.get_settings()
+            sandbox_url, sandbox_token = settings.mcp_sandbox_url, settings.mcp_sandbox_token
+            if run_record.node_id and run_record.node_id in fleet_nodes:
+                node = fleet_nodes[run_record.node_id]
+                sandbox_url = str(node["mcp_url"])
+                sandbox_token = str(node["mcp_token"])
+            sandbox_client = make_sandbox(sandbox_url, sandbox_token)
+        try:
+            return await asyncio.to_thread(
+                undo_run_checkpoints,
+                active_store,
+                run_id,
+                force=force_undo,
+                sandbox_client=sandbox_client,
+            )
+        except CheckpointConflictError as exc:
+            raise HTTPException(status_code=409, detail="checkpoint_conflict") from exc
+        finally:
+            if sandbox_client is not None:
+                sandbox_client.close()
 
     @app.get("/api/runs/{run_id}/events")
     async def stream_run_events(run_id: str) -> StreamingResponse:
