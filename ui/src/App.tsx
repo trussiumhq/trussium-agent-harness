@@ -497,6 +497,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [cloudSandboxes, setCloudSandboxes] = useState<Array<{ sandbox_id: string; project_id: string; repo_url?: string; branch?: string; status: string }>>([]);
+  const [sandboxDiffModal, setSandboxDiffModal] = useState<{ sandbox_id: string; branch: string; diff: string } | null>(null);
   const [sandboxRepoInput, setSandboxRepoInput] = useState("");
   const [sandboxBranchInput, setSandboxBranchInput] = useState("main");
   const refreshCloudSandboxes = async () => {
@@ -3899,14 +3900,32 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Provision sandbox</button>
                   </div>
                   {cloudSandboxes.map((s) => (
-                    <div key={s.sandbox_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, paddingTop: 4 }}>
+                    <div key={s.sandbox_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, paddingTop: 4, gap: 8, flexWrap: "wrap" }}>
                       <span><strong>{s.sandbox_id}</strong> · {s.status}{s.repo_url ? ` · ${s.repo_url} (${s.branch ?? "main"})` : ""}</span>
-                      <button type="button" onClick={async () => {
-                        await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
-                        await refreshCloudSandboxes();
-                      }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", cursor: "pointer" }}>Terminate</button>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button type="button" onClick={async () => {
+                          const res = await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}/diff`);
+                          if (res.ok) {
+                            const data = (await res.json()) as { sandbox_id: string; branch: string; diff: string };
+                            setSandboxDiffModal(data);
+                          }
+                        }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.4)", background: "transparent", color: "inherit", cursor: "pointer" }}>View diff</button>
+                        <button type="button" onClick={async () => {
+                          await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
+                          await refreshCloudSandboxes();
+                        }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", cursor: "pointer" }}>Terminate</button>
+                      </div>
                     </div>
                   ))}
+                  {sandboxDiffModal && (
+                    <div role="dialog" aria-label="Sandbox Diff & PR Handoff" style={{ marginTop: 8, padding: 12, borderRadius: 10, border: "1px solid rgba(59,130,246,0.4)", background: isLight ? "#f8fafc" : "#09090b", display: "grid", gap: 8 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <strong style={{ fontSize: 12 }}>Sandbox Diff &amp; PR Handoff · {sandboxDiffModal.sandbox_id} ({sandboxDiffModal.branch})</strong>
+                        <button type="button" onClick={() => setSandboxDiffModal(null)} style={{ padding: "3px 8px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 11, cursor: "pointer" }}>Close</button>
+                      </div>
+                      <pre style={{ margin: 0, fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", opacity: 0.88 }}>{sandboxDiffModal.diff}</pre>
+                    </div>
+                  )}
                 </section>
                 <section aria-label="Local network discovery" style={{ display: "grid", gap: 12, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
