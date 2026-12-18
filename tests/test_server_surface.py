@@ -70,6 +70,45 @@ def test_trace_refine_endpoint(tmp_path: Path) -> None:
     assert refine_res.json()["proposal"] is not None
 
 
+def test_services_health_uses_saved_sandbox_url_when_environment_is_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trussium_agent_harness import server
+
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    store.update_settings(
+        store.get_settings().model_copy(
+            update={"mcp_sandbox_url": "http://worker-1.local:8080/v1/mcp"}
+        )
+    )
+    monkeypatch.setenv("MCP_SANDBOX_URL", "")
+    checked_urls: list[str] = []
+
+    class FakeResponse:
+        status_code = 200
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def get(self, url: str) -> FakeResponse:
+            checked_urls.append(url)
+            return FakeResponse()
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", FakeAsyncClient)
+    response = TestClient(create_app(store=store)).get("/api/services/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "issues": []}
+    assert "http://worker-1.local:8080/health/live" in checked_urls
+
+
 def test_start_run_injects_harness_surface_into_system_prompt(tmp_path: Path) -> None:
     store = HarnessStore(db_path=tmp_path / "harness.db")
     project_dir = tmp_path / "workspace"
