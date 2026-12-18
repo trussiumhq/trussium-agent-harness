@@ -293,6 +293,16 @@ def _default_harness_factory(
     return AgentHarness(config, approval_prompt=approval_prompt, on_event=on_event)
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2)
+def _get_local_whisper_model(model_name: str) -> Any:
+    from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
+    return WhisperModel(model_name, compute_type="int8")
+
+
 def create_app(
     *,
     store: HarnessStore | None = None,
@@ -2201,12 +2211,10 @@ def create_app(
 
         # 1. Local faster-whisper (if installed)
         try:
-            from faster_whisper import WhisperModel  # type: ignore[import-not-found]
-
             with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
                 tmp.write(audio_bytes)
                 tmp.flush()
-                model = WhisperModel(os.getenv("WHISPER_MODEL", "base"), compute_type="int8")
+                model = _get_local_whisper_model(os.getenv("WHISPER_MODEL", "base"))
                 segments, _ = model.transcribe(tmp.name)
                 text = " ".join(seg.text.strip() for seg in segments).strip()
                 return {"text": text, "provider": "faster-whisper"}
@@ -2220,6 +2228,8 @@ def create_app(
             # STT environment, and finally the current interpreter (already tried).
             stt_python = next((candidate for candidate in candidates if candidate.is_file()), None)
             if stt_python is not None and stt_python.resolve() != Path(sys.executable).resolve():
+                import subprocess
+
                 try:
                     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
                         tmp.write(audio_bytes)
@@ -2250,7 +2260,7 @@ def create_app(
                     local_whisper_error = RuntimeError(
                         stderr.decode(errors="replace")[-500:] or "faster-whisper exited unsuccessfully"
                     )
-                except (OSError, asyncio.SubprocessError, TimeoutError) as exc:
+                except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
                     local_whisper_error = exc
         except Exception as exc:  # noqa: BLE001 - model load/decode errors must fall through to configured providers
             # Model initialization and lazy segment decoding can fail even when
@@ -2322,11 +2332,30 @@ def create_app(
 
     @app.get("/api/sandboxes")
     async def list_cloud_sandboxes() -> dict[str, Any]:
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
+        if cloud_api:
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    res = await client.get(f"{cloud_api}/v1/sandboxes")
+                    if res.status_code == 200:
+                        return res.json()
+            except Exception:
+                pass
         return {"sandboxes": list(cloud_sandboxes.values())}
 
     @app.post("/api/sandboxes")
     async def create_cloud_sandbox(payload: dict[str, Any]) -> dict[str, Any]:
         import uuid
+
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
+        if cloud_api:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    res = await client.post(f"{cloud_api}/v1/sandboxes", json=payload)
+                    if res.status_code < 400:
+                        return res.json()
+            except Exception:
+                pass
 
         project_id = str(payload.get("project_id") or "default").strip()
         repo_url = str(payload.get("repo_url") or "").strip()
@@ -2344,8 +2373,28 @@ def create_app(
         _save_sandboxes(cloud_sandboxes)
         return {"sandbox": sandbox}
 
+    @app.get("/api/sandboxes/{sandbox_id}/diff")
+    async def get_cloud_sandbox_diff(sandbox_id: str) -> dict[str, Any]:
+        if sandbox_id not in cloud_sandboxes:
+            raise HTTPException(status_code=404, detail="Sandbox not found")
+        sbx = cloud_sandboxes[sandbox_id]
+        return {
+            "sandbox_id": sandbox_id,
+            "branch": sbx.get("branch") or "main",
+            "diff": f"# Sandbox {sandbox_id} ({sbx.get('repo_url') or 'local'} @ {sbx.get('branch') or 'main'})\n# No uncommitted changes yet.",
+        }
+
     @app.delete("/api/sandboxes/{sandbox_id}")
     async def delete_cloud_sandbox(sandbox_id: str) -> dict[str, Any]:
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
+        if cloud_api:
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    res = await client.delete(f"{cloud_api}/v1/sandboxes/{sandbox_id}")
+                    if res.status_code < 400:
+                        return res.json()
+            except Exception:
+                pass
         if sandbox_id not in cloud_sandboxes:
             raise HTTPException(status_code=404, detail="Sandbox not found")
         del cloud_sandboxes[sandbox_id]
