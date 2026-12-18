@@ -33,9 +33,11 @@ trussium-mcp-sandbox
 
 For code editing or shell execution, add `write_file`, `edit_file`, or
 `run_command` to `SANDBOX_ALLOWED_TOOLS` only when that node is intended to
-provide those capabilities. Fleet nodes default to a restricted set; desktop
-tools require explicit configuration and `SANDBOX_DESKTOP_ENABLED=true` before
-the UI reports Desktop as available.
+provide those capabilities. Fleet nodes include the read-only
+`get_workspace_info` tool by default; it returns the configured workspace path
+without starting a shell and supports `pwd` requests. Fleet nodes default to a
+restricted set; desktop tools require explicit configuration and
+`SANDBOX_DESKTOP_ENABLED=true` before the UI reports Desktop as available.
 
 Fleet Settings shows the Sandbox-reported **Allowed tools** for each connected
 node. The list comes from that node's authenticated health response and reflects
@@ -183,9 +185,15 @@ The Sandbox must advertise the service with `SANDBOX_MDNS_ENABLED=true`; its
 advertising is opt-in. The two-node CI test attempts real mDNS discovery first.
 When the runner cannot receive multicast records, it uses service-record
 fixtures to continue validating explicit authentication, approval, and
-node-bound dispatch against two live Sandbox HTTP processes. This does not
-verify multicast discovery itself. A real Wi-Fi test with the internet gateway
-disconnected is still required before claiming that environment is validated.
+node-bound dispatch against two live Sandbox HTTP processes. This default CI
+mode does not prove multicast discovery. On a LAN-capable machine, run the test
+with `TRUSSIUM_REQUIRE_LIVE_MDNS=1` to fail instead of using fixtures when live
+advertisements are missing. Add `TRUSSIUM_REQUIRE_NATIVE_MDNS=1` to also require
+the host operating system to resolve the advertised `.local` names and to
+disable the loopback resolver shim. These strict modes validate same-host
+Sandbox processes; they still do not replace physical-device testing. A real
+Wi-Fi test with the internet gateway disconnected is still required before
+claiming that environment is validated.
 See the Sandbox
 [fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
 for host firewall and listening requirements.
@@ -247,3 +255,13 @@ docker compose -f docker-compose.observability.yml up -d
 - **Tempo**: query endpoint `http://localhost:3200` with OTLP listeners on `:4317` and `:4318`. Harness traces are not currently exported to Tempo, so it remains empty unless another instrumented service sends traces.
 - **Grafana**: `http://localhost:3000`, sign in as `admin` using the password set in `.env`.
 - Do not commit `.env`. The checked-in `.env.example` contains only a placeholder.
+
+## Physical LAN Discovery & Reachability Checks
+
+- **Embedded Zeroconf**: `trussium-mcp-sandbox` advertises over its embedded Zeroconf/mDNS implementation, so no separate Linux mDNS daemon (such as Avahi) is required.
+- **Direct Health Check**: Before debugging multicast mDNS, verify direct host/firewall reachability from the Hub to the remote node:
+  ```bash
+  curl -sf http://<node-ip>:8080/health/live
+  ```
+- **Manual Fallback & HTTP Warning**: If multicast is blocked across VLANs or Wi-Fi client isolation, enter the node URL manually in **Settings → Fleet**. Never pass a bearer token over unencrypted HTTP outside a trusted LAN/Tailscale tunnel.
+- **Validation Scope**: CI validates multi-node discovery on a single runner; cross-device Wi-Fi LAN discovery and gateway-disconnected operation require testing with a real second physical device.
