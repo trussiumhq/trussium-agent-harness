@@ -185,11 +185,27 @@ trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
 the Python/Sandbox listener when the system firewall prompts; on Windows, create
 private-network inbound rules for UDP 5353 and the Sandbox TCP port; on Linux,
 allow those ports in the host firewall. The Sandbox uses an embedded Zeroconf
-advertiser, so a separate system mDNS daemon is not required. Firewall
-interfaces differ by OS and distribution, so verify the
-rule is scoped to the private LAN rather than a public network. Both devices
-must be on the same link and the access point must permit peer-to-peer multicast
-and client traffic. From the Harness computer, first open
+advertiser, so a separate system mDNS daemon is not required for advertising.
+Firewall interfaces differ by OS and distribution, so verify the rule is
+scoped to the private LAN rather than a public network.
+
+Discovery and hostname resolution are separate steps. The Harness gets the
+endpoint hostname from DNS-SD, then its HTTP client uses the host operating
+system's resolver for that `.local` name. The embedded Sandbox advertiser does
+not install or configure a resolver on the Harness computer. Check that the
+Harness host can resolve the discovered endpoint hostname before connecting. On
+Linux, enable an mDNS-capable resolver such as systemd-resolved or Avahi/NSS;
+some minimal distributions do not resolve `.local` names by default. On macOS,
+Bonjour name resolution is built in but local-network privacy permission still
+applies. On Windows, check that local multicast and name resolution are allowed
+by the active network profile and firewall. If the OS resolver cannot resolve
+the name, use a reachable IP address as a manual endpoint or configure the OS
+resolver; do not assume the discovery record itself makes `.local` resolution
+available.
+
+Both devices must be on the same link and the access point must permit
+peer-to-peer multicast and client traffic. From the Harness computer, first
+open
 `http://<sandbox-hostname-or-ip>:8080/health/live` (replace `8080` if you chose
 another port). If this health URL is unreachable, fix the listener address or
 TCP firewall rule before debugging mDNS. If it is reachable but discovery finds
