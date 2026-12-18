@@ -170,35 +170,24 @@ def _is_chat_only_goal(goal: str) -> bool:
 
 
 def _extract_inline_tool_calls(text: str, allowed_names: set[str]) -> list[dict[str, Any]]:
-    """Parse inline JSON tool calls like ```json {"name": ..., "arguments": ...} ```."""
+    """Parse JSON tool calls even when arguments contain nested objects."""
     if '"name"' not in text:
         return []
     calls: list[dict[str, Any]] = []
-    for match in re.finditer(r"\{[^{}]*\"name\"\s*:\s*\"([^\"]+)\"[^{}]*\}", text, re.DOTALL):
-        # Try expanding to balanced braces from match.start()
-        start = match.start()
-        depth = 0
-        end = -1
-        for idx in range(start, len(text)):
-            ch = text[idx]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    end = idx + 1
-                    break
-        if end == -1:
+    decoder = json.JSONDecoder()
+    for start, char in enumerate(text):
+        if char != "{":
             continue
         try:
-            obj = json.loads(text[start:end])
-        except json.JSONDecodeError:
+            obj, _ = decoder.raw_decode(text[start:])
+        except (json.JSONDecodeError, RecursionError):
             continue
         if isinstance(obj, dict):
             name = str(obj.get("name", ""))
             args = obj.get("arguments")
             if name in allowed_names and isinstance(args, dict):
                 calls.append({"id": f"inline-{len(calls) + 1}", "name": name, "arguments": args})
+                break
     return calls
 
 
@@ -226,6 +215,16 @@ def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
         return False
     name = value["name"]
     return isinstance(name, str) and name in allowed_names and isinstance(value["arguments"], dict)
+
+
+def _explicitly_requested_tools(goal: str, available_names: set[str]) -> set[str]:
+    """Return tools the user explicitly asked the agent to invoke by name."""
+    requested: set[str] = set()
+    for name in available_names:
+        pattern = rf"\b(?:use|call|invoke)\s+(?:the\s+)?(?:read[- ]only\s+)?{re.escape(name)}\s+tool\b"
+        if re.search(pattern, goal, re.IGNORECASE):
+            requested.add(name)
+    return requested
 
 
 def _supports_reasoning(model: str) -> bool:
@@ -521,6 +520,7 @@ class AgentHarness:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
+        tool_choice: dict[str, str] | None,
         correcting_format: bool,
     ) -> tuple[dict[str, Any], int]:
         # This budget covers only Harness -> SDK calls, not downstream retries.
@@ -532,6 +532,8 @@ class AgentHarness:
         # rejects it for some runtimes (notably local Ollama).
         if tools:
             payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
         if self._config.reasoning_effort != "auto" and _supports_reasoning(model):
             payload["reasoning_effort"] = self._config.reasoning_effort
 
@@ -754,6 +756,12 @@ class AgentHarness:
 
         has_vision_context = self._forced_role == "vision"
         format_correction_used = False
+        explicit_tool_correction_used = False
+        executed_tool_names: set[str] = set()
+        available_tool_names = {
+            str(tool["name"]) for tool in tools if isinstance(tool.get("name"), str)
+        }
+        explicitly_requested_tools = _explicitly_requested_tools(goal, available_tool_names)
         format_correction: tuple[int, str] | None = None
         model_context_limits = dict(self._config.model_context_limits)
         is_ui_goal = self._forced_role == "browser" or any(
@@ -772,6 +780,12 @@ class AgentHarness:
             correcting_format = format_correction is not None
             logical_step, model = format_correction or (step, self._resolve_model_for_agent(agent))
             format_correction = None
+            remaining_requested_tools = explicitly_requested_tools - executed_tool_names
+            tool_choice = (
+                {"type": "function", "name": sorted(remaining_requested_tools)[0]}
+                if remaining_requested_tools
+                else None
+            )
             self._emit({"type": "step_started", "step": step, "agent": agent, "model": model})
             try:
                 completion, attempt = self._complete_model_step(
@@ -781,6 +795,7 @@ class AgentHarness:
                     model=model,
                     messages=messages,
                     tools=tools,
+                    tool_choice=tool_choice,
                     correcting_format=correcting_format,
                 )
             except _CancelledBeforeModelCall:
@@ -818,6 +833,29 @@ class AgentHarness:
                 answer = str(assistant_msg.get("content") or "")
                 stripped = answer.strip()
                 tool_names = {name for tool in tools if isinstance(name := tool.get("name"), str)}
+                missing_requested_tools = explicitly_requested_tools - executed_tool_names
+                if missing_requested_tools:
+                    if not explicit_tool_correction_used and step < self._config.max_steps:
+                        explicit_tool_correction_used = True
+                        names = ", ".join(sorted(missing_requested_tools))
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"You have not executed the explicitly requested tool(s): {names}. "
+                                    "Call the requested tool using the supplied tool interface before "
+                                    "reporting any result. If you cannot call it, say so without "
+                                    "claiming the task was completed."
+                                ),
+                            }
+                        )
+                        continue
+                    message = (
+                        "The model did not call the requested tool, so no result was verified. "
+                        "Please retry or run the operation from the Computer tools panel."
+                    )
+                    self._emit({"type": "error", "code": "requested_tool_not_called", "message": message})
+                    return AgentRunResult(status="error", steps=step, final_answer=message)
                 looks_like_raw_tool_json = _is_raw_advertised_tool_request(stripped, tool_names)
                 if not stripped or looks_like_raw_tool_json:
                     if (
@@ -934,6 +972,7 @@ class AgentHarness:
                     )
                 else:
                     tool_result = self._sandbox.call_tool(tool_name, arguments)
+                executed_tool_names.add(tool_name)
                 structured = tool_result.get("structuredContent", {})
                 tool_content, saw_image = self._format_tool_content(structured)
                 if saw_image:

@@ -31,6 +31,22 @@ runtime, Ollama, configured provider keys, or a cloud runtime according to the
 harness Settings. The terminal UI does not bypass approval controls, and it
 does not automatically commit, push, delete, or run destructive operations.
 
+## Explicit tool requests
+
+When a task depends on a particular operation, name the Harness tool directly,
+for example: “Use the read-only `search_files` tool to search this workspace for
+`needle`.” The Harness asks the configured model to call that tool, then reports
+the result only after the call has actually been dispatched. If a model does not
+produce a usable tool call, the run fails safely instead of presenting an
+unverified answer as a tool result.
+
+Tool execution still depends on the selected execution target, the Sandbox
+advertising that tool, and the configured approval and node policies. Provider
+and model support for tool calling can vary. The Harness also accepts a
+well-formed inline JSON tool-call response from compatible local models, including
+arguments with nested objects; this compatibility path does not relax the normal
+tool allowlist or approval checks.
+
 ## Shared configuration
 
 The CLI reads and writes the same `/api/settings` record used by the web UI.
