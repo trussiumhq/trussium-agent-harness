@@ -496,6 +496,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const sessionRead = useRef({ sessionId: "", generation: 0 });
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
+  const [cloudSandboxes, setCloudSandboxes] = useState<Array<{ sandbox_id: string; project_id: string; repo_url?: string; branch?: string; status: string }>>([]);
+  const [sandboxRepoInput, setSandboxRepoInput] = useState("");
+  const [sandboxBranchInput, setSandboxBranchInput] = useState("main");
+  const refreshCloudSandboxes = async () => {
+    try {
+      const res = await fetch("/api/sandboxes");
+      if (res.ok) {
+        const data = (await res.json()) as { sandboxes?: typeof cloudSandboxes };
+        setCloudSandboxes(data.sandboxes ?? []);
+      }
+    } catch {
+      // ignore
+    }
+  };
   const [executionTargets, setExecutionTargets] = useState<Record<string, Target>>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem("trussium_execution_targets") || "{}");
@@ -589,6 +603,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   useEffect(() => {
     if (settingsOpen && settingsSection === "fleet") {
       void refreshFleetNodes();
+      void refreshCloudSandboxes();
     }
   }, [settingsOpen, settingsSection]);
   useEffect(() => {
@@ -3866,6 +3881,33 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </div>
             {settingsSection === "fleet" && (
               <div className="settings-fleet-content" style={{ display: "grid", gap: 14 }}>
+                <section aria-label="Cloud Sandboxes" style={{ display: "grid", gap: 10, padding: 14, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 12 }}>
+                  <strong style={{ fontSize: 13 }}>Cloud Sandboxes (Hosted Environments)</strong>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+                    <input type="text" placeholder="Git repo URL (e.g. https://github.com/org/repo)" value={sandboxRepoInput} onChange={(e) => setSandboxRepoInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                    <input type="text" placeholder="Branch" value={sandboxBranchInput} onChange={(e) => setSandboxBranchInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                    <button type="button" onClick={async () => {
+                      const res = await fetch("/api/sandboxes", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ project_id: activeProjectId || "default", repo_url: sandboxRepoInput.trim(), branch: sandboxBranchInput.trim() || "main" }),
+                      });
+                      if (res.ok) {
+                        setSandboxRepoInput("");
+                        await refreshCloudSandboxes();
+                      }
+                    }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Provision sandbox</button>
+                  </div>
+                  {cloudSandboxes.map((s) => (
+                    <div key={s.sandbox_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, paddingTop: 4 }}>
+                      <span><strong>{s.sandbox_id}</strong> · {s.status}{s.repo_url ? ` · ${s.repo_url} (${s.branch ?? "main"})` : ""}</span>
+                      <button type="button" onClick={async () => {
+                        await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
+                        await refreshCloudSandboxes();
+                      }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", cursor: "pointer" }}>Terminate</button>
+                    </div>
+                  ))}
+                </section>
                 <section aria-label="Local network discovery" style={{ display: "grid", gap: 12, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
