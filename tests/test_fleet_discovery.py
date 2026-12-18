@@ -118,13 +118,9 @@ def test_discovery_listener_removes_records_and_closes_browser() -> None:
 
 def test_discovery_listener_preserves_duplicate_names_and_refreshes_addresses() -> None:
     address_a = ["192.168.1.42"]
-    info_a = _service_info(
-        node_id=b"node-a", server_name=b"studio-mac-a1b2.local."
-    )
+    info_a = _service_info(node_id=b"node-a", server_name=b"studio-mac-a1b2.local.")
     info_a.parsed_addresses = lambda: list(address_a)
-    info_b = _service_info(
-        node_id=b"node-b", server_name=b"studio-mac-b2c3.local."
-    )
+    info_b = _service_info(node_id=b"node-b", server_name=b"studio-mac-b2c3.local.")
     info_b.parsed_addresses = lambda: ["192.168.1.43"]
     records = {
         "Trussium-a._trussium-mcp._tcp.local.": info_a,
@@ -144,8 +140,12 @@ def test_discovery_listener_preserves_duplicate_names_and_refreshes_addresses() 
 
     class FakeBrowser:
         def __init__(self, zc: FakeZeroconf, service_type: str, listener: Any) -> None:
-            listener.add_service(zc, service_type, "Trussium-a._trussium-mcp._tcp.local.")
-            listener.add_service(zc, service_type, "Trussium-b._trussium-mcp._tcp.local.")
+            listener.add_service(
+                zc, service_type, "Trussium-a._trussium-mcp._tcp.local."
+            )
+            listener.add_service(
+                zc, service_type, "Trussium-b._trussium-mcp._tcp.local."
+            )
             address_a[:] = ["192.168.1.44"]
             listener.update_service(
                 zc, service_type, "Trussium-a._trussium-mcp._tcp.local."
@@ -164,6 +164,43 @@ def test_discovery_listener_preserves_duplicate_names_and_refreshes_addresses() 
     assert {node["hostname"] for node in nodes} == {"studio-mac.local"}
     assert nodes[0]["addresses"] == ["192.168.1.44"]
     assert nodes[0]["endpoint_hostname"] == "studio-mac-a1b2.local"
+
+
+def test_hostname_change_replaces_discovery_row_for_same_node_id() -> None:
+    info = _service_info(node_id=b"stable-node", server_name=b"old-name.local.")
+
+    class FakeZeroconf:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def get_service_info(self, _service_type: str, _name: str, timeout: int) -> Any:
+            assert timeout <= 700
+            return info
+
+        def close(self) -> None:
+            pass
+
+    class FakeBrowser:
+        def __init__(self, zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            service_name = "Trussium-stable._trussium-mcp._tcp.local."
+            listener.add_service(zc, service_type, service_name)
+            info.properties[b"hostname"] = b"new-name.local"
+            info.server = b"new-name-1234.local."
+            listener.update_service(zc, service_type, service_name)
+
+        def cancel(self) -> None:
+            pass
+
+    nodes = fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    )
+
+    assert len(nodes) == 1
+    assert nodes[0]["node_id"] == "stable-node"
+    assert nodes[0]["hostname"] == "new-name.local"
+    assert nodes[0]["endpoint_hostname"] == "new-name-1234.local"
 
 
 def test_discovery_api_reports_unavailable_multicast_as_service_unavailable(

@@ -136,7 +136,11 @@ def discover_sandbox_nodes(
             normalized = parse_sandbox_service(info, name)
             if normalized is None:
                 return
-            key = (normalized["node_id"], normalized["hostname"])
+            # Node ID is the stable identity. Friendly hostname and resolved
+            # endpoint can change independently (renames, duplicate names, or
+            # DHCP/interface changes), so they must not create a second stale
+            # row for the same advertised node.
+            key = normalized["node_id"]
             with lock:
                 found[key] = normalized
 
