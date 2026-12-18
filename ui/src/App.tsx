@@ -501,6 +501,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [githubConnector, setGithubConnector] = useState<{ connected: boolean; username: string | null; repos: Array<{ full_name: string; html_url: string; default_branch: string; private: boolean }> }>({ connected: false, username: null, repos: [] });
   const [githubTokenInput, setGithubTokenInput] = useState("");
   const [githubError, setGithubError] = useState("");
+  const [githubRepoFilter, setGithubRepoFilter] = useState("");
+  const [prTitleInput, setPrTitleInput] = useState("");
+  const [prStatusMsg, setPrStatusMsg] = useState("");
   const refreshGithubConnector = async () => {
     try {
       const res = await fetch("/api/connectors/github");
@@ -3902,23 +3905,28 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <section aria-label="Cloud Sandboxes" style={{ display: "grid", gap: 10, padding: 14, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 12 }}>
                   <strong style={{ fontSize: 13 }}>Cloud Sandboxes (Hosted Environments)</strong>
                   {githubConnector.repos.length > 0 && (
-                    <select
-                      aria-label="Select GitHub repository"
-                      defaultValue=""
-                      onChange={(e) => {
-                        const selected = githubConnector.repos.find((r) => r.html_url === e.target.value);
-                        if (selected) {
-                          setSandboxRepoInput(selected.html_url);
-                          setSandboxBranchInput(selected.default_branch || "main");
-                        }
-                      }}
-                      style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: isLight ? "#ffffff" : "#18181b", color: "inherit", fontSize: 12 }}
-                    >
-                      <option value="">Pick a GitHub repository…</option>
-                      {githubConnector.repos.map((r) => (
-                        <option key={r.full_name} value={r.html_url}>{r.full_name}{r.private ? " (private)" : ""}</option>
-                      ))}
-                    </select>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 8 }}>
+                      <input type="text" aria-label="Filter GitHub repositories" placeholder="Filter repos…" value={githubRepoFilter} onChange={(e) => setGithubRepoFilter(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                      <select
+                        aria-label="Select GitHub repository"
+                        defaultValue=""
+                        onChange={(e) => {
+                          const selected = githubConnector.repos.find((r) => r.html_url === e.target.value);
+                          if (selected) {
+                            setSandboxRepoInput(selected.html_url);
+                            setSandboxBranchInput(selected.default_branch || "main");
+                          }
+                        }}
+                        style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: isLight ? "#ffffff" : "#18181b", color: "inherit", fontSize: 12 }}
+                      >
+                        <option value="">Pick a GitHub repository…</option>
+                        {githubConnector.repos
+                          .filter((r) => !githubRepoFilter.trim() || r.full_name.toLowerCase().includes(githubRepoFilter.trim().toLowerCase()))
+                          .map((r) => (
+                            <option key={r.full_name} value={r.html_url}>{r.full_name}{r.private ? " (private)" : ""}</option>
+                          ))}
+                      </select>
+                    </div>
                   )}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
                     <input type="text" placeholder="Git repo URL (e.g. https://github.com/org/repo)" value={sandboxRepoInput} onChange={(e) => setSandboxRepoInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
@@ -3957,9 +3965,23 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     <div role="dialog" aria-label="Sandbox Diff & PR Handoff" style={{ marginTop: 8, padding: 12, borderRadius: 10, border: "1px solid rgba(59,130,246,0.4)", background: isLight ? "#f8fafc" : "#09090b", display: "grid", gap: 8 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                         <strong style={{ fontSize: 12 }}>Sandbox Diff &amp; PR Handoff · {sandboxDiffModal.sandbox_id} ({sandboxDiffModal.branch})</strong>
-                        <button type="button" onClick={() => setSandboxDiffModal(null)} style={{ padding: "3px 8px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 11, cursor: "pointer" }}>Close</button>
+                        <button type="button" onClick={() => { setSandboxDiffModal(null); setPrStatusMsg(""); }} style={{ padding: "3px 8px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 11, cursor: "pointer" }}>Close</button>
                       </div>
                       <pre style={{ margin: 0, fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", opacity: 0.88 }}>{sandboxDiffModal.diff}</pre>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <input type="text" placeholder="PR title" value={prTitleInput} onChange={(e) => setPrTitleInput(e.target.value)} style={{ flex: "1 1 180px", padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
+                        <button type="button" onClick={async () => {
+                          setPrStatusMsg("");
+                          const res = await fetch(`/api/sandboxes/${encodeURIComponent(sandboxDiffModal.sandbox_id)}/pr`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ title: prTitleInput.trim() || `Changes from ${sandboxDiffModal.sandbox_id}` }),
+                          });
+                          const data = (await res.json().catch(() => ({}))) as { pr_url?: string; detail?: string };
+                          setPrStatusMsg(res.ok ? `PR opened: ${data.pr_url ?? "created"}` : (data.detail || "Could not create PR."));
+                        }} style={{ padding: "6px 12px", borderRadius: 7, border: 0, background: "#16a34a", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Open PR</button>
+                      </div>
+                      {prStatusMsg && <div style={{ fontSize: 11, opacity: 0.9 }}>{prStatusMsg}</div>}
                     </div>
                   )}
                 </section>
