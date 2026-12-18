@@ -37,20 +37,22 @@ the macOS universal, Ubuntu, and Windows desktop builds. The deploy workflow
 was skipped because this was a pull request. Local validation recorded for the
 discovery work includes all 15 `test_fleet_discovery.py` tests, Ruff
 check/format, the UI production build, and the targeted responsive Fleet
-Playwright test.
+Playwright test. On 2026-12-18, the strict two-Sandbox integration test also
+passed locally with `TRUSSIUM_REQUIRE_LIVE_MDNS=1` and the current Sandbox
+checkout's interpreter (`1 passed`): both live service records were discovered
+and native `.local` hostname resolution/authenticated dispatch completed without
+fixture fallback. This validates two local processes on one Mac and its active
+Wi-Fi interface only.
 
 The passing two-node CI job runs with `TRUSSIUM_REQUIRE_LIVE_MDNS=0` and can use
 service-record fixtures when its hosted runner cannot receive multicast. It
 validates authentication, approval, and dispatch against two Sandbox processes,
-but does not by itself prove real LAN discovery. A local Mac same-host check
-also succeeded: a temporary Sandbox advertised on the Wi-Fi interface,
-`/health/live` returned 200, and the Harness discovery endpoint returned its
-node ID, hostname, unique endpoint hostname, address, and capabilities. The
-temporary service and its data were removed afterward. A stricter same-host
-recheck on 2026-12-18 failed before authentication/dispatch assertions because
-the active Wi-Fi interface (`en0`, `192.168.2.108`) returned `No route to host`
-for mDNS multicast. Neither result verifies discovery between separate devices
-or with the internet gateway disconnected; both remain outstanding. See
+but does not by itself prove real LAN discovery. Earlier local strict multicast
+attempts failed because the active Wi-Fi interface returned `No route to host`;
+the 2026-12-18 strict test subsequently passed and supersedes that earlier
+result for this Mac/network state. Neither local result verifies discovery
+between separate devices or with the internet gateway disconnected; both remain
+outstanding. See
 [Fleet and observability](FLEET_AND_OBSERVABILITY.md) for the manual validation
 procedure and the evidence boundary. Do not treat CI success alone as completion
 of the LAN discovery acceptance criteria.
