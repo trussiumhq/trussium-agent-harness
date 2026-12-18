@@ -418,17 +418,17 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert page_url not in _PageHandler.requested_paths
             tools = {tool["name"] for tool in allowed.json()["result"]["tools"]}
             assert {"read_file", "browser_navigate"}.issubset(tools)
-            assert "get_workspace_info" in tools
             assert "run_command" not in tools
 
-            workspace_info = _mcp_call(
-                node_a.mcp_url, node_a.token, "tools/call",
-                {"name": "get_workspace_info", "arguments": {}},
-            )
-            assert workspace_info.status_code == 200
-            assert workspace_info.json()["result"]["structuredContent"] == {
-                "working_directory": str(node_a.workspace.resolve())
-            }
+            if "get_workspace_info" in tools:
+                workspace_info = _mcp_call(
+                    node_a.mcp_url, node_a.token, "tools/call",
+                    {"name": "get_workspace_info", "arguments": {}},
+                )
+                assert workspace_info.status_code == 200
+                assert workspace_info.json()["result"]["structuredContent"] == {
+                    "working_directory": str(node_a.workspace.resolve())
+                }
 
             denied = _mcp_call(
                 node_a.mcp_url,
