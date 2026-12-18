@@ -60,7 +60,7 @@ token and matching `SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
 record before it saves credentials. Discovery records are untrusted hints, not
 authorization. The node is not selected for a run automatically. Duplicate
 friendly hostnames are distinguished by stable node ID; the UI also shows the
-unique mDNS endpoint hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
+unique mDNS endpoint hostname used to reach the device. See [ADR 0001](https://github.com/trussiumhq/trussium-agent-harness/blob/main/docs/adr/0001-lan-mdns-node-discovery.md)
 for this discovery and trust decision.
 
 Within the broader Trussium platform, mDNS is the local-link discovery adapter
