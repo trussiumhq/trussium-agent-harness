@@ -1,6 +1,6 @@
 # Harness and Cloud validation record
 
-Updated: 2026-12-17
+Updated: 2026-12-18
 
 ## Verified
 
@@ -50,3 +50,12 @@ disconnected; both remain outstanding. See
 [Fleet and observability](FLEET_AND_OBSERVABILITY.md) for the manual validation
 procedure and the evidence boundary. Do not treat CI success alone as completion
 of the LAN discovery acceptance criteria.
+
+A stricter two-node local recheck on 2026-12-18 required both Sandbox processes
+to be found by live mDNS and failed: the active Wi-Fi interface (`en0`,
+`192.168.2.108`) reported `No route to host` while sending to the mDNS multicast
+group. The integration test therefore did not reach its authentication and
+dispatch assertions in strict mode. This records a limitation of the current
+test environment, not evidence that discovery works on a separate-device LAN.
+Keep gateway-disconnected Wi-Fi discovery and multicast-blocked/client-isolated
+network behavior open for a physical-device test.
