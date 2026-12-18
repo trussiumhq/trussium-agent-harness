@@ -31,31 +31,31 @@ Updated: 2026-12-18
 Validation is ongoing. The LAN discovery implementation is under review in
 [PR #274](https://github.com/trussiumhq/trussium-agent-harness/pull/274), which
 closes [Issue #273](https://github.com/trussiumhq/trussium-agent-harness/issues/273).
-At Harness commit `4f14eb9`, the CI test job and two-node authenticated fleet
-workflow passed, as did the Ubuntu and Windows desktop builds. The macOS
-universal desktop build is still running; check the PR for its final result.
-Local validation on this commit passed all 15 `test_fleet_discovery.py` tests,
-Ruff check/format, the UI production build, and the targeted responsive Fleet
+At Harness commit `7dcc6bf` on 2026-12-18, PR #274's GitHub checks passed:
+the Python test job, the two-node authenticated browser-dispatch workflow, and
+the macOS universal, Ubuntu, and Windows desktop builds. The deploy workflow
+was skipped because this was a pull request. Local validation recorded for the
+discovery work includes all 15 `test_fleet_discovery.py` tests, Ruff
+check/format, the UI production build, and the targeted responsive Fleet
 Playwright test.
 
-The two-node CI job uses fixture-backed mDNS records when its hosted runner
-cannot receive multicast. That validates authentication, approval, and dispatch
-against two Sandbox processes, but does not prove real LAN discovery. A local
-Mac same-host check also succeeded: a temporary Sandbox advertised on the Wi-Fi
-interface, `/health/live` returned 200, and the Harness discovery endpoint
-returned its node ID, hostname, unique endpoint hostname, address, and
-capabilities. The temporary service and its data were removed afterward. This
-does not verify discovery between separate devices or with the internet gateway
-disconnected; both remain outstanding. See
+The passing two-node CI job runs with `TRUSSIUM_REQUIRE_LIVE_MDNS=0` and can use
+service-record fixtures when its hosted runner cannot receive multicast. It
+validates authentication, approval, and dispatch against two Sandbox processes,
+but does not by itself prove real LAN discovery. A local Mac same-host check
+also succeeded: a temporary Sandbox advertised on the Wi-Fi interface,
+`/health/live` returned 200, and the Harness discovery endpoint returned its
+node ID, hostname, unique endpoint hostname, address, and capabilities. The
+temporary service and its data were removed afterward. A stricter same-host
+recheck on 2026-12-18 failed before authentication/dispatch assertions because
+the active Wi-Fi interface (`en0`, `192.168.2.108`) returned `No route to host`
+for mDNS multicast. Neither result verifies discovery between separate devices
+or with the internet gateway disconnected; both remain outstanding. See
 [Fleet and observability](FLEET_AND_OBSERVABILITY.md) for the manual validation
 procedure and the evidence boundary. Do not treat CI success alone as completion
 of the LAN discovery acceptance criteria.
 
-A stricter two-node local recheck on 2026-12-18 required both Sandbox processes
-to be found by live mDNS and failed: the active Wi-Fi interface (`en0`,
-`192.168.2.108`) reported `No route to host` while sending to the mDNS multicast
-group. The integration test therefore did not reach its authentication and
-dispatch assertions in strict mode. This records a limitation of the current
-test environment, not evidence that discovery works on a separate-device LAN.
-Keep gateway-disconnected Wi-Fi discovery and multicast-blocked/client-isolated
-network behavior open for a physical-device test.
+Still required for acceptance: a physical second-device Wi-Fi test, the same
+test with the internet gateway disconnected, and a blocked-multicast or
+client-isolated case confirming the UI guidance and manual endpoint fallback.
+Keep all three open until tested on the actual network/device combination.
