@@ -36,6 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from trussium_sdk import APIError, TrussiumClient
 
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
@@ -138,6 +139,12 @@ class CloudAuthLoginRequest(BaseModel):
     email: str | None = None
     plan: str = "free"
     cloud_url: str = "https://trussium.cloud"
+
+
+class SetupVerifyRequest(BaseModel):
+    model: str | None = None
+    runtime_url: str | None = None
+    target: RuntimeTarget | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -2579,6 +2586,130 @@ def create_app(
             issues.append({"service": "Ollama", "severity": "warning", "message": f"Ollama ({ollama_url}) is not running."})
 
         return {"ok": len(issues) == 0, "issues": issues}
+
+    @app.get("/api/setup/status")
+    async def setup_status() -> dict[str, Any]:
+        settings = active_store.get_settings()
+        return {
+            "model": settings.coding_model.strip(),
+            "runtime_url": settings.trussium_url.strip().rstrip("/"),
+            "mcp_configured": bool(settings.mcp_sandbox_url.strip()),
+            "mcp_optional": True,
+            "fleet_optional": True,
+        }
+
+    @app.post("/api/setup/verify")
+    async def verify_setup(payload: SetupVerifyRequest | None = None) -> dict[str, Any]:
+        settings = active_store.get_settings()
+        runtime_url = (
+            payload.runtime_url if payload and payload.runtime_url is not None else settings.trussium_url
+        ).strip().rstrip("/")
+        if payload and payload.target == "kubernetes" and runtime_url == "http://127.0.0.1:9000":
+            runtime_url = DEFAULT_K8S_TRUSSIUM_URL
+        elif payload and payload.target == "cloud" and runtime_url == "http://127.0.0.1:9000":
+            runtime_url = DEFAULT_CLOUD_TRUSSIUM_URL
+        model = (
+            payload.model if payload and payload.model is not None else settings.coding_model
+        ).strip()
+
+        if not runtime_url:
+            return {
+                "ok": False,
+                "model": model,
+                "runtime_url": runtime_url,
+                "latency_ms": 0,
+                "mcp_optional": True,
+                "error": "Runtime URL is not configured. Set trussium_url in Settings or pass runtime_url.",
+            }
+        if not model:
+            return {
+                "ok": False,
+                "model": model,
+                "runtime_url": runtime_url,
+                "latency_ms": 0,
+                "mcp_optional": True,
+                "error": "Coding model is not configured. Set coding_model in Settings or pass model.",
+            }
+
+        cloud_token = _stored_cloud_token() or os.environ.get("TRUSSIUM_API_KEY", "").strip()
+        headers = {"Authorization": f"Bearer {cloud_token}"} if cloud_token else {}
+
+        def _verify_sync() -> dict[str, Any]:
+            with httpx.Client(
+                base_url=runtime_url,
+                headers=headers,
+                timeout=15.0,
+            ) as http_client:
+                client = TrussiumClient(runtime_url, http_client=http_client)
+                return client.complete(
+                    {
+                        "model": model,
+                        "messages": [{"role": "user", "content": "Reply with OK"}],
+                    }
+                )
+
+        started = time.monotonic()
+        try:
+            completion = await asyncio.to_thread(_verify_sync)
+        except APIError as exc:
+            latency_ms = max(0, int((time.monotonic() - started) * 1000))
+            if exc.status_code in (401, 403):
+                error_msg = (
+                    f"Authentication failed (HTTP {exc.status_code}) for {runtime_url}. "
+                    "Sign in or check your API key/token."
+                )
+            elif exc.status_code == 404:
+                error_msg = (
+                    f"Model '{model}' or completions endpoint was not found at {runtime_url} (HTTP 404). "
+                    "Verify the model name and runtime URL."
+                )
+            else:
+                detail = f" ({exc.code})" if exc.code else ""
+                error_msg = (
+                    f"Runtime {runtime_url} returned HTTP {exc.status_code}{detail} for model '{model}'."
+                )
+            return {
+                "ok": False,
+                "model": model,
+                "runtime_url": runtime_url,
+                "latency_ms": latency_ms,
+                "mcp_optional": True,
+                "error": error_msg,
+            }
+        except (RuntimeError, TypeError, ValueError, httpx.HTTPError, OSError) as exc:
+            latency_ms = max(0, int((time.monotonic() - started) * 1000))
+            return {
+                "ok": False,
+                "model": model,
+                "runtime_url": runtime_url,
+                "latency_ms": latency_ms,
+                "mcp_optional": True,
+                "error": (
+                    f"Could not reach runtime at {runtime_url} with model '{model}': {exc}. "
+                    "Verify the runtime is running and reachable."
+                ),
+            }
+
+        latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        if not isinstance(completion, dict) or completion.get("error"):
+            err_val = completion.get("error") if isinstance(completion, dict) else "Invalid completion response"
+            return {
+                "ok": False,
+                "model": model,
+                "runtime_url": runtime_url,
+                "latency_ms": latency_ms,
+                "mcp_optional": True,
+                "error": f"Runtime {runtime_url} returned an error for model '{model}': {err_val}",
+            }
+
+        return {
+            "ok": True,
+            "model": model,
+            "runtime_url": runtime_url,
+            "latency_ms": latency_ms,
+            "mcp_optional": True,
+            "error": None,
+        }
 
     @app.get("/metrics")
     async def harness_metrics() -> Response:
