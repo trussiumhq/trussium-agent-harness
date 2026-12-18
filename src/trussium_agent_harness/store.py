@@ -85,6 +85,22 @@ class RunRecord(BaseModel):
     created_at: str
 
 
+class RunFileCheckpointInfo(BaseModel):
+    run_id: str
+    path: str
+    existed_before: bool
+    sha256_before: str | None = None
+    sha256_after: str | None = None
+    undone_at: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class RunFileCheckpoint(RunFileCheckpointInfo):
+    original_content: str | None = None
+    workspace_root: str | None = None
+
+
 class SessionRecord(BaseModel):
     id: str
     project_id: str | None = None
@@ -203,6 +219,20 @@ class HarnessStore:
                     label TEXT NOT NULL,
                     is_primary INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS run_file_checkpoints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    existed_before INTEGER NOT NULL,
+                    original_content TEXT,
+                    sha256_before TEXT,
+                    sha256_after TEXT,
+                    workspace_root TEXT,
+                    undone_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(run_id, path)
                 );
                 """
             )
@@ -415,6 +445,90 @@ class HarnessStore:
                 (limit,),
             ).fetchall()
         return [RunRecord.model_validate(dict(r)) for r in rows]
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, project_id, session_id, node_id, goal, status, steps, final_answer, created_at "
+                "FROM runs WHERE id = ?",
+                (run_id,),
+            ).fetchone()
+        return RunRecord.model_validate(dict(row)) if row is not None else None
+
+    def record_file_checkpoint(
+        self,
+        run_id: str,
+        path: str,
+        *,
+        existed_before: bool,
+        original_content: str | None,
+        sha256_before: str | None,
+        sha256_after: str | None,
+        workspace_root: str | None = None,
+    ) -> RunFileCheckpoint:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO run_file_checkpoints (
+                    run_id, path, existed_before, original_content,
+                    sha256_before, sha256_after, workspace_root,
+                    undone_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                ON CONFLICT(run_id, path) DO UPDATE SET
+                    sha256_after = excluded.sha256_after,
+                    workspace_root = COALESCE(run_file_checkpoints.workspace_root, excluded.workspace_root),
+                    undone_at = NULL,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    run_id,
+                    path,
+                    1 if existed_before else 0,
+                    original_content,
+                    sha256_before,
+                    sha256_after,
+                    workspace_root,
+                    now,
+                    now,
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT run_id, path, existed_before, original_content, sha256_before, "
+                "sha256_after, workspace_root, undone_at, created_at, updated_at "
+                "FROM run_file_checkpoints WHERE run_id = ? AND path = ?",
+                (run_id, path),
+            ).fetchone()
+        assert row is not None
+        data = dict(row)
+        data["existed_before"] = bool(data["existed_before"])
+        return RunFileCheckpoint.model_validate(data)
+
+    def list_run_checkpoints(self, run_id: str) -> list[RunFileCheckpoint]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT run_id, path, existed_before, original_content, sha256_before, "
+                "sha256_after, workspace_root, undone_at, created_at, updated_at "
+                "FROM run_file_checkpoints WHERE run_id = ? ORDER BY id ASC",
+                (run_id,),
+            ).fetchall()
+        result: list[RunFileCheckpoint] = []
+        for row in rows:
+            data = dict(row)
+            data["existed_before"] = bool(data["existed_before"])
+            result.append(RunFileCheckpoint.model_validate(data))
+        return result
+
+    def mark_run_checkpoints_undone(self, run_id: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE run_file_checkpoints SET undone_at = ?, updated_at = ? "
+                "WHERE run_id = ? AND undone_at IS NULL",
+                (now, now, run_id),
+            )
+            self._conn.commit()
 
     def create_session(
         self,
