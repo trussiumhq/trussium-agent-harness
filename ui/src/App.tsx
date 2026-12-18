@@ -1040,6 +1040,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
   );
   const isLight = themeMode === "system" ? systemIsLight : themeMode === "light";
+  const fleetMutedText = isLight ? "#475569" : "#94a3b8";
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -4046,19 +4047,19 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </section>
                 <div style={{ display: "grid", gap: 8 }}>
                   {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target.</div> : fleetNodes.map((n) => (
-                    <article key={n.node_id} className="fleet-node-card" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.25)" }}>
+                    <article key={n.node_id} className="fleet-node-card" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: `1px solid ${isLight ? "#cbd5e1" : "rgba(148,163,184,0.36)"}`, borderRadius: 10, background: isLight ? "#ffffff" : "rgba(15,23,42,0.45)", color: isLight ? "#0f172a" : "#f8fafc" }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.connection_state ?? (n.online ? "connected" : "offline")} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "rgba(239,68,68,0.14)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "#fca5a5" : "#94a3b8" }}>{n.online ? "Connected" : n.connection_state === "authentication_failed" ? "Authentication failed" : n.connection_state === "identity_mismatch" ? "Identity mismatch" : "Offline"}</span></div>
-                        <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4, overflowWrap: "anywhere" }}>{n.hostname && <span>{n.hostname} · </span>}{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
-                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: n.approval_configured ? "rgba(34,197,94,0.13)" : "rgba(245,158,11,0.12)", color: n.approval_configured ? "#4ade80" : "#fbbf24" }}>{n.approval_configured ? "Approval secret configured" : "Mutations disabled: configure approval secret"}</span>{n.last_seen && <span style={{ fontSize: 10, color: "#94a3b8", padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
+                        <div style={{ fontSize: 11, color: fleetMutedText, marginTop: 4, overflowWrap: "anywhere" }}>{n.hostname && <span>{n.hostname} · </span>}{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
+                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: isLight ? "#dbeafe" : "rgba(59,130,246,0.14)", color: isLight ? "#1d4ed8" : "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: n.approval_configured ? (isLight ? "#dcfce7" : "rgba(34,197,94,0.13)") : (isLight ? "#fef3c7" : "rgba(245,158,11,0.12)"), color: n.approval_configured ? (isLight ? "#166534" : "#4ade80") : (isLight ? "#92400e" : "#fbbf24") }}>{n.approval_configured ? "Approval secret configured" : "Mutations disabled: configure approval secret"}</span>{n.last_seen && <span style={{ fontSize: 10, color: fleetMutedText, padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
                         <div role="group" aria-label={`Sandbox permissions for ${n.node_id}`} style={{ display: "grid", gap: 5, marginTop: 9 }}>
-                          <span style={{ fontSize: 10, color: "#94a3b8", fontWeight: 650 }}>Allowed tools</span>
+                          <span style={{ fontSize: 10, color: fleetMutedText, fontWeight: 650 }}>Allowed tools</span>
                           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                            {!n.online ? <span style={{ fontSize: 10, color: "#94a3b8" }}>Unavailable while offline</span>
+                            {!n.online ? <span style={{ fontSize: 10, color: fleetMutedText }}>Unavailable while offline</span>
                               : !Array.isArray(n.info?.allowed_tools) ? <span style={{ fontSize: 10, color: "#fbbf24" }}>Not reported by Sandbox</span>
                                 : n.info.allowed_tools.includes("all") ? <span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(245,158,11,0.15)", color: "#fbbf24" }}>All tools allowed by Sandbox</span>
                                   : n.info.allowed_tools.length === 0 ? <span style={{ fontSize: 10, color: "#94a3b8" }}>No tools allowed</span>
-                                    : n.info.allowed_tools.map((tool) => <span key={tool} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(148,163,184,0.13)", color: "#cbd5e1", overflowWrap: "anywhere" }}>{tool}</span>)}
+                                    : n.info.allowed_tools.map((tool) => <span key={tool} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: isLight ? "#e2e8f0" : "rgba(148,163,184,0.13)", color: isLight ? "#334155" : "#cbd5e1", overflowWrap: "anywhere" }}>{tool}</span>)}
                           </div>
                         </div>
                       </div>

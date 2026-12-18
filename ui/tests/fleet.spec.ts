@@ -209,6 +209,11 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
 
 test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
   await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
     status: 200,
     contentType: "application/json",
@@ -236,4 +241,30 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
   await expect(connect).toBeDisabled();
   await warning.getByLabel(/I understand the credential exposure risk/).check();
   await expect(connect).toBeEnabled();
+});
+
+test("unavailable LAN discovery explains multicast blockers and keeps manual setup usable on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({ detail: "Local network discovery is unavailable" }),
+  }));
+
+  await page.goto("/settings/fleet");
+  await page.getByLabel("Enable LAN discovery").check();
+  await page.getByRole("button", { name: "Scan local network" }).click();
+
+  const scanStatus = page.getByRole("status");
+  await expect(scanStatus).toContainText("Check local multicast access, UDP 5353, and Wi-Fi client isolation");
+  await expect(scanStatus).toContainText("Manual endpoint entry remains available below");
+  await expect(page.getByLabel("MCP endpoint")).toBeVisible();
+  await page.getByLabel("MCP endpoint").fill("http://worker.local:8080/v1/mcp");
+  await expect(page.getByLabel("MCP endpoint")).toHaveValue("http://worker.local:8080/v1/mcp");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

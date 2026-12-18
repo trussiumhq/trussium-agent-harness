@@ -59,7 +59,7 @@ class _SandboxProcess:
             "SANDBOX_DISCOVERY_HOSTNAME": f"{self.node_id}.local",
             "SANDBOX_NODE_POLICY": "ask-first",
             "SANDBOX_ALLOWED_TOOLS": (
-                "read_file,search_files,browser_navigate,browser_screenshot"
+                "get_workspace_info,read_file,search_files,browser_navigate,browser_screenshot"
             ),
             "SANDBOX_NODE_TOKEN": self.token,
             "MCP_SANDBOX_TOKEN": self.token,
@@ -219,6 +219,8 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
                 direct_run_started.set()
                 direct_run_release.wait(timeout=15)
                 return SimpleNamespace(status="complete", steps=1, final_answer="ready")
+            if _goal == "Run on reconnected offline node":
+                return SimpleNamespace(status="complete", steps=0, final_answer="reconnected")
             args = {"url": page_url}
             if not self.prompt("browser_navigate", args):
                 self.on_event({"type": "tool_denied", "step": 1, "tool": "browser_navigate"})
@@ -259,7 +261,19 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert discovery_response.status_code == 200, discovery_response.text
             discovery = discovery_response.json()
             hints = {node["node_id"]: node for node in discovery["nodes"]}
+            strict_live_mdns = os.environ.get("TRUSSIUM_REQUIRE_LIVE_MDNS", "").lower() in {
+                "1", "true", "yes",
+            }
+            strict_native_mdns = os.environ.get("TRUSSIUM_REQUIRE_NATIVE_MDNS", "").lower() in {
+                "1", "true", "yes",
+            }
+            strict_live_mdns = strict_live_mdns or strict_native_mdns
             if not {node_a.node_id, node_b.node_id} <= set(hints):
+                if strict_live_mdns:
+                    pytest.fail(
+                        "Live mDNS did not discover both test Sandboxes; strict mode forbids "
+                        f"synthetic service-record fallback. Discovery response: {discovery}"
+                    )
                 # Shared CI runners and local sandboxes may disable multicast.
                 # Keep the real discovery attempt visible, then use parsed
                 # service-shaped records to validate the remaining live HTTP,
@@ -297,31 +311,39 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert {node_a.node_id, node_b.node_id} <= set(hints), discovery
             assert client.get("/api/nodes").json() == {"nodes": []}, "discovery must not auto-connect nodes"
 
-            # The CI runner has no system mDNS resolver configured. Keep the
-            # service hostnames in the advertised endpoint, but resolve their
-            # authenticated loopback test listeners as a local DNS shim.
-            real_getaddrinfo = socket.getaddrinfo
             mdns_hosts = {
                 urlparse(hints[node.node_id]["endpoint"]).hostname: "127.0.0.1"
                 for node in (node_a, node_b)
             }
-            def resolve_test_mdns(host: Any, *args: Any, **kwargs: Any):
-                host = mdns_hosts.get(host, host)
-                return real_getaddrinfo(host, *args, **kwargs)
+            if strict_native_mdns:
+                # This mode is for a LAN-capable runner or workstation. Do not
+                # replace native .local resolution with a loopback test shim.
+                for hostname in mdns_hosts:
+                    assert hostname
+                    socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+            else:
+                # CI often lacks an mDNS resolver. Keep the service hostnames in
+                # the advertised endpoint while routing authenticated requests
+                # to the local test listeners through a deterministic DNS shim.
+                real_getaddrinfo = socket.getaddrinfo
 
-            monkeypatch.setattr(socket, "getaddrinfo", resolve_test_mdns)
+                def resolve_test_mdns(host: Any, *args: Any, **kwargs: Any):
+                    host = mdns_hosts.get(host, host)
+                    return real_getaddrinfo(host, *args, **kwargs)
 
-            real_async_get = httpx.AsyncClient.get
+                monkeypatch.setattr(socket, "getaddrinfo", resolve_test_mdns)
 
-            async def resolve_async_test_mdns(
-                async_client: httpx.AsyncClient, url: Any, *args: Any, **kwargs: Any
-            ):
-                parsed = urlparse(str(url))
-                if parsed.hostname in mdns_hosts and parsed.port is not None:
-                    url = parsed._replace(netloc=f"127.0.0.1:{parsed.port}").geturl()
-                return await real_async_get(async_client, url, *args, **kwargs)
+                real_async_get = httpx.AsyncClient.get
 
-            monkeypatch.setattr(httpx.AsyncClient, "get", resolve_async_test_mdns)
+                async def resolve_async_test_mdns(
+                    async_client: httpx.AsyncClient, url: Any, *args: Any, **kwargs: Any
+                ):
+                    parsed = urlparse(str(url))
+                    if parsed.hostname in mdns_hosts and parsed.port is not None:
+                        url = parsed._replace(netloc=f"127.0.0.1:{parsed.port}").geturl()
+                    return await real_async_get(async_client, url, *args, **kwargs)
+
+                monkeypatch.setattr(httpx.AsyncClient, "get", resolve_async_test_mdns)
 
             for node in (node_a, node_b):
                 response = client.post(
@@ -396,7 +418,17 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert page_url not in _PageHandler.requested_paths
             tools = {tool["name"] for tool in allowed.json()["result"]["tools"]}
             assert {"read_file", "browser_navigate"}.issubset(tools)
+            assert "get_workspace_info" in tools
             assert "run_command" not in tools
+
+            workspace_info = _mcp_call(
+                node_a.mcp_url, node_a.token, "tools/call",
+                {"name": "get_workspace_info", "arguments": {}},
+            )
+            assert workspace_info.status_code == 200
+            assert workspace_info.json()["result"]["structuredContent"] == {
+                "working_directory": str(node_a.workspace.resolve())
+            }
 
             denied = _mcp_call(
                 node_a.mcp_url,
@@ -623,6 +655,17 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
             assert rejected.status_code == 409
             assert client.get("/api/runs").json()[0]["node_id"] == "node-a"
             node_b.start()
+            # A node can come back after the last health probe marked it
+            # offline. Starting an explicitly targeted run must re-probe it,
+            # not require a separate UI refresh or fall back to node-a.
+            recovered = client.post(
+                "/api/runs",
+                json={"goal": "Run on reconnected offline node", "node_id": "node-b"},
+            )
+            assert recovered.status_code == 201, recovered.text
+            recovered_run = recovered.json()
+            assert recovered_run["node_id"] == "node-b"
+            assert _wait_for_run(client, recovered_run["id"])["status"] == "complete"
             assert client.post("/api/nodes/node-b/test").json()["node"]["online"] is True
 
             # Restarting a sandbox with a rotated credential invalidates the
@@ -665,3 +708,184 @@ def test_two_authenticated_nodes_route_approval_and_fail_closed(
         web_server.shutdown()
         web_server.server_close()
         web_thread.join(timeout=5)
+
+
+def test_remote_desktop_action_deterministic_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise an approved remote Desktop action on a selected node with run/node attribution."""
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet_nodes.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+
+    recorded_calls: list[dict[str, Any]] = []
+    run_started = threading.Event()
+    run_release = threading.Event()
+
+    class _DesktopFixtureHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path == "/node/info":
+                body = json.dumps({
+                    "node_id": "desktop-node",
+                    "hostname": "desktop-node.local",
+                    "capabilities": ["desktop", "browser"],
+                    "tools": ["desktop_screenshot", "desktop_click"],
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            if self.path != "/v1/mcp":
+                self.send_response(404)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            method = req.get("method")
+            req_id = req.get("id", 1)
+            if method == "tools/list":
+                result: dict[str, Any] = {
+                    "tools": [
+                        {
+                            "name": "desktop_screenshot",
+                            "description": "Capture desktop screenshot",
+                            "inputSchema": {"type": "object", "properties": {"max_dim": {"type": "integer"}}},
+                        },
+                        {
+                            "name": "desktop_click",
+                            "description": "Click desktop coordinate",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+                                "required": ["x", "y"],
+                            },
+                        },
+                    ]
+                }
+            elif method == "tools/call":
+                params = req.get("params") or {}
+                recorded_calls.append({
+                    "tool": params.get("name"),
+                    "arguments": params.get("arguments"),
+                    "run_id": self.headers.get("X-Trussium-Run-Id"),
+                    "approval": self.headers.get("X-Trussium-Approval"),
+                })
+                result = {"structuredContent": {"ok": True, "tool": params.get("name")}}
+            else:
+                result = {}
+            body = json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class _HoldHarness:
+        def __init__(self, _config: Any, *_args: Any, **_kwargs: Any) -> None:
+            return
+
+        def set_pause_hook(self, _hook: Any) -> None:
+            return
+
+        def set_cancel_checker(self, _checker: Any) -> None:
+            return
+
+        def set_subagent_cancel_checker(self, _checker: Any) -> None:
+            return
+
+        def set_approval_header_provider(self, _provider: Any) -> None:
+            return
+
+        def set_approval_run_id_provider(self, _provider: Any) -> None:
+            return
+
+        def close(self) -> None:
+            return
+
+        def run(self, _goal: str, **_kwargs: Any) -> SimpleNamespace:
+            run_started.set()
+            run_release.wait(timeout=15)
+            return SimpleNamespace(status="complete", steps=1, final_answer="done")
+
+    monkeypatch.setattr(harness_server, "AgentHarness", _HoldHarness)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _DesktopFixtureHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with TestClient(create_app()) as client:
+            reg = client.post(
+                "/api/nodes",
+                json={
+                    "node_id": "desktop-node",
+                    "mcp_url": f"http://127.0.0.1:{server.server_port}/v1/mcp",
+                    "mcp_token": "desktop-token",
+                    "approval_secret": "e" * 40,
+                    "policy": "ask-first",
+                    "confirm_insecure_http": True,
+                },
+            )
+            assert reg.status_code == 200, reg.text
+            probe = client.post("/api/nodes/desktop-node/test")
+            assert probe.status_code == 200, probe.text
+            assert "desktop" in probe.json()["node"]["capabilities"]
+
+            run_resp = client.post(
+                "/api/runs",
+                json={"goal": "Exercise remote desktop action", "node_id": "desktop-node"},
+            )
+            assert run_resp.status_code == 201, run_resp.text
+            run_id = run_resp.json()["id"]
+            assert run_started.wait(timeout=10)
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                action_future = pool.submit(
+                    client.post,
+                    "/api/desktop/click",
+                    json={"node_id": "desktop-node", "run_id": run_id, "x": 120, "y": 240},
+                )
+                decision = None
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    decision = client.post(
+                        f"/api/runs/{run_id}/approve", json={"approved": True}
+                    )
+                    if decision.status_code == 200:
+                        break
+                    assert decision.status_code == 409
+                    time.sleep(0.05)
+                assert decision is not None and decision.status_code == 200
+                click_resp = action_future.result(timeout=10)
+            assert click_resp.status_code == 200, click_resp.text
+            assert click_resp.json().get("ok") is True
+
+            assert len(recorded_calls) == 1
+            assert recorded_calls[0]["tool"] == "desktop_click"
+            assert recorded_calls[0]["arguments"] == {"x": 120, "y": 240}
+            assert recorded_calls[0]["run_id"] == run_id
+            assert recorded_calls[0]["approval"]
+
+            run_release.set()
+            final_run = _wait_for_run(client, run_id)
+            assert final_run["status"] == "complete"
+            events = _events_for_run(client, run_id)
+            assert any(
+                ev.get("type") == "computer_use"
+                and ev.get("node_id") == "desktop-node"
+                and ev.get("run_id") == run_id
+                and ev.get("tool") == "desktop_click"
+                and ev.get("success") is True
+                for ev in events
+            )
+    finally:
+        run_release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

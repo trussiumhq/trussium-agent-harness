@@ -42,7 +42,7 @@ SIDE_EFFECT_TOOLS = frozenset(
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are Trussium Agent Harness, an autonomous coding and computer-use execution agent. "
-    "Always use your provided tools (`run_command`, `write_file`, `read_file`, `edit_file`, "
+    "Always use your provided tools (`run_command`, `get_workspace_info`, `write_file`, `read_file`, `edit_file`, "
     "`search_files`) to execute code and inspect files rather than inventing tools or replying "
     "with unexecuted code snippets. "
     "For example, to run or print something in Python, call `run_command` with `python3 -c '...'` "
@@ -50,8 +50,22 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 COMPACT_SYSTEM_PROMPT = (
-    "You are Trussium Agent Harness. Use your provided tools (`run_command`, `read_file`, "
+    "You are Trussium Agent Harness. Use your provided tools (`run_command`, `get_workspace_info`, `read_file`, "
     "`write_file`, `edit_file`, `search_files`) when you need to inspect or modify the workspace."
+)
+
+BROWSER_SYSTEM_PROMPT = (
+    "You are Trussium's browser-control agent. Use the supplied browser tools to inspect and "
+    "interact with the requested page. Navigate only to URLs specified by the user or already "
+    "shown in the browser. Use selectors for the intended controls, never submit forms unless "
+    "the user explicitly asks, and verify changes with a screenshot before reporting."
+)
+
+DESKTOP_SYSTEM_PROMPT = (
+    "You are Trussium's desktop-control agent. Use the supplied desktop tools only on the "
+    "selected computer. Inspect the screen before acting, make the smallest requested change, "
+    "and verify the result with a screenshot. Never submit forms or confirm dialogs unless the "
+    "user explicitly asks."
 )
 
 CHAT_SYSTEM_PROMPT = "You are Trussium Agent Harness, a helpful AI assistant. Reply concisely."
@@ -173,39 +187,67 @@ def _extract_inline_tool_calls(text: str, allowed_names: set[str]) -> list[dict[
     """Parse inline JSON tool calls like ```json {"name": ..., "arguments": ...} ```."""
     if '"name"' not in text:
         return []
+    try:
+        direct = json.loads(text.strip())
+    except (ValueError, RecursionError):
+        direct = None
+    if (
+        isinstance(direct, dict)
+        and isinstance(direct.get("name"), str)
+        and direct["name"] in allowed_names
+        and isinstance(direct.get("arguments"), dict)
+    ):
+        return [{"id": "inline-1", "name": direct["name"], "arguments": direct["arguments"]}]
     calls: list[dict[str, Any]] = []
-    for match in re.finditer(r"\{[^{}]*\"name\"\s*:\s*\"([^\"]+)\"[^{}]*\}", text, re.DOTALL):
-        # Try expanding to balanced braces from match.start()
-        start = match.start()
+    cursor = 0
+    while cursor < len(text):
+        start = text.find("{", cursor)
+        if start < 0:
+            break
         depth = 0
+        in_string = False
+        escaped = False
         end = -1
         for idx in range(start, len(text)):
             ch = text[idx]
-            if ch == "{":
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
                 depth += 1
             elif ch == "}":
                 depth -= 1
                 if depth == 0:
                     end = idx + 1
                     break
-        if end == -1:
+        if end < 0:
+            cursor = start + 1
             continue
         try:
             obj = json.loads(text[start:end])
         except json.JSONDecodeError:
+            cursor = start + 1
             continue
         if isinstance(obj, dict):
             name = str(obj.get("name", ""))
             args = obj.get("arguments")
             if name in allowed_names and isinstance(args, dict):
                 calls.append({"id": f"inline-{len(calls) + 1}", "name": name, "arguments": args})
+                cursor = end
+                continue
+        cursor = start + 1
     return calls
 
 
-def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
-    """Recognize clear tool-shaped text for correction, not execution."""
-    if not allowed_names:
-        return False
+def _parse_inline_tool_request(text: str) -> dict[str, Any] | None:
+    """Parse a tool-shaped JSON response without executing it."""
     candidate = text.strip()
     if candidate.startswith("```"):
         lines = candidate.splitlines()
@@ -214,18 +256,49 @@ def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
             or lines[0].strip().lower() not in {"```json", "```"}
             or lines[-1].strip() != "```"
         ):
-            return False
+            return None
         candidate = "\n".join(lines[1:-1]).strip()
-    if not candidate.startswith("{"):
-        return False
     try:
         value = json.loads(candidate)
     except (ValueError, RecursionError):
-        return False
-    if not isinstance(value, dict) or value.keys() != {"name", "arguments"}:
-        return False
-    name = value["name"]
-    return isinstance(name, str) and name in allowed_names and isinstance(value["arguments"], dict)
+        return None
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("name"), str)
+        and isinstance(value.get("arguments"), dict)
+    ):
+        return value
+    return None
+
+
+def _is_raw_advertised_tool_request(text: str, allowed_names: set[str]) -> bool:
+    """Recognize clear tool-shaped text for correction, not execution."""
+    request = _parse_inline_tool_request(text)
+    return bool(request and request["name"] in allowed_names)
+
+
+def _explicit_tool_request(goal: str, available_names: set[str]) -> tuple[str | None, str | None]:
+    """Return a clearly named requested tool, or a known unavailable capability.
+
+    Explicit tool names are honored only when the selected target advertises them.
+    `pwd` can be served by the read-only workspace-info tool. Do not fall back
+    to general-purpose shell when an older or explicitly restricted Sandbox
+    does not advertise that capability.
+    """
+    lowered = goal.lower()
+    workspace_info_requested = re.search(
+        r"\bpwd\b|\bworking directory\b|\bcurrent directory\b", lowered
+    )
+    if workspace_info_requested:
+        if "get_workspace_info" in available_names:
+            return "get_workspace_info", None
+        return None, "get_workspace_info"
+    for name in sorted(available_names, key=len, reverse=True):
+        if name.lower() in lowered:
+            return name, None
+    if re.search(r"\bpwd\b", lowered) and re.search(r"\b(run|show|print|execute)\b", lowered):
+        return None, "run_command"
+    return None, None
 
 
 def _supports_reasoning(model: str) -> bool:
@@ -263,6 +336,7 @@ def _is_compact_model(model: str) -> bool:
 
 CODING_TOOLS = frozenset(
     {
+        "get_workspace_info",
         "read_file",
         "write_file",
         "edit_file",
@@ -283,6 +357,31 @@ _UI_KEYWORDS = (
     "window",
     "screen",
     "app ",
+)
+
+_BROWSER_TOOL_NAMES = frozenset(
+    {
+        "browser_back",
+        "browser_click",
+        "browser_click_at",
+        "browser_forward",
+        "browser_navigate",
+        "browser_screenshot",
+        "browser_scroll",
+        "browser_type",
+        "browser_type_text",
+        "browser_press_key",
+    }
+)
+_DESKTOP_TOOL_NAMES = frozenset(
+    {
+        "desktop_screenshot",
+        "desktop_click",
+        "desktop_type",
+        "desktop_hotkey",
+        "desktop_scroll",
+        "app_focus",
+    }
 )
 
 
@@ -522,6 +621,7 @@ class AgentHarness:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         correcting_format: bool,
+        requested_tool: str | None = None,
     ) -> tuple[dict[str, Any], int]:
         # This budget covers only Harness -> SDK calls, not downstream retries.
         # Catalog names do not attest modality or tool support, so the legacy
@@ -532,6 +632,8 @@ class AgentHarness:
         # rejects it for some runtimes (notably local Ollama).
         if tools:
             payload["tools"] = tools
+        if requested_tool:
+            payload["tool_choice"] = {"type": "function", "name": requested_tool}
         if self._config.reasoning_effort != "auto" and _supports_reasoning(model):
             payload["reasoning_effort"] = self._config.reasoning_effort
 
@@ -736,9 +838,51 @@ class AgentHarness:
             if system_prompt is not None:
                 effective_system = system_prompt
             elif compact_mode:
-                effective_system = COMPACT_SYSTEM_PROMPT
+                browser_goal = any(
+                    keyword in goal.lower()
+                    for keyword in ("browser", "web", "url", "page", "http", "website", "form")
+                )
+                desktop_goal = any(
+                    keyword in goal.lower()
+                    for keyword in ("desktop", "computer", "screen", "window", "app ")
+                )
+                effective_system = (
+                    BROWSER_SYSTEM_PROMPT
+                    if browser_goal
+                    else (DESKTOP_SYSTEM_PROMPT if desktop_goal else COMPACT_SYSTEM_PROMPT)
+                )
             else:
                 effective_system = DEFAULT_SYSTEM_PROMPT
+
+        available_tool_names = {
+            str(tool.get("name")) for tool in tools if isinstance(tool.get("name"), str)
+        }
+        requested_tool, unavailable_requested_tool = _explicit_tool_request(
+            goal, available_tool_names
+        )
+        if unavailable_requested_tool:
+            if unavailable_requested_tool == "get_workspace_info":
+                message = (
+                    "This request needs the read-only `get_workspace_info` Sandbox tool, but "
+                    "the selected node does not expose it. Update the Sandbox on that host "
+                    "and include `get_workspace_info` in `SANDBOX_ALLOWED_TOOLS` if that "
+                    "variable is set. No shell command was run."
+                )
+            else:
+                message = (
+                    f"The requested tool `{unavailable_requested_tool}` is not enabled for this target. "
+                    "No tool was run. The Sandbox intentionally disables general-purpose shell "
+                    "access by default; enable it on that node only if you accept that broader access."
+                )
+            self._emit({
+                "type": "error",
+                "step": 0,
+                "agent": "coding",
+                "code": "requested_tool_unavailable",
+                "tool": unavailable_requested_tool,
+                "message": message,
+            })
+            return AgentRunResult(status="error", steps=0, final_answer=message)
 
         messages: list[dict[str, Any]] = []
         if effective_system:
@@ -782,6 +926,7 @@ class AgentHarness:
                     messages=messages,
                     tools=tools,
                     correcting_format=correcting_format,
+                    requested_tool=requested_tool,
                 )
             except _CancelledBeforeModelCall:
                 return self._cancelled_result(step - 1)
@@ -815,9 +960,53 @@ class AgentHarness:
                     {str(t.get("name")) for t in tools},
                 )
             if not tool_calls:
+                if requested_tool:
+                    if not format_correction_used and step < self._config.max_steps:
+                        format_correction_used = True
+                        format_correction = (logical_step, model)
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                f"You have not executed the explicitly requested tool (`{requested_tool}`). "
+                                "Call that supplied tool now; do not claim a result until its output is returned."
+                            ),
+                        })
+                        continue
+                    answer = (
+                        f"The model did not call the explicitly requested `{requested_tool}` tool, "
+                        "so no result was verified. No tool was run."
+                    )
+                    self._emit({
+                        "type": "error",
+                        "step": step,
+                        "agent": agent,
+                        "code": "requested_tool_not_called",
+                        "tool": requested_tool,
+                        "message": answer,
+                    })
+                    return AgentRunResult(status="error", steps=step, final_answer=answer)
                 answer = str(assistant_msg.get("content") or "")
                 stripped = answer.strip()
                 tool_names = {name for tool in tools if isinstance(name := tool.get("name"), str)}
+                inline_tool_request = _parse_inline_tool_request(stripped)
+                if inline_tool_request and inline_tool_request["name"] not in tool_names:
+                    tool_name = inline_tool_request["name"]
+                    answer = (
+                        f"The requested tool `{tool_name}` is not enabled for this target. "
+                        "No tool was run. Enable it on the selected Sandbox only if you accept the "
+                        "access that the tool grants, then retry."
+                    )
+                    self._emit(
+                        {
+                            "type": "error",
+                            "step": step,
+                            "agent": agent,
+                            "code": "requested_tool_unavailable",
+                            "tool": tool_name,
+                            "message": answer,
+                        }
+                    )
+                    return AgentRunResult(status="error", steps=step, final_answer=answer)
                 looks_like_raw_tool_json = _is_raw_advertised_tool_request(stripped, tool_names)
                 if not stripped or looks_like_raw_tool_json:
                     if (
@@ -857,6 +1046,36 @@ class AgentHarness:
 
             delegate_calls = [c for c in tool_calls if str(c.get("name")) == "delegate_subagent"]
             regular_calls = [c for c in tool_calls if str(c.get("name")) != "delegate_subagent"]
+
+            forced_tool_this_step = requested_tool
+            if forced_tool_this_step == "get_workspace_info":
+                # A pwd request is satisfied by this verified read-only result.
+                # Ignore any extra model-suggested calls (especially shell) and
+                # answer deterministically instead of asking the model to restate it.
+                delegate_calls = []
+                regular_calls = [
+                    call for call in regular_calls
+                    if str(call.get("name")) == "get_workspace_info"
+                ][:1]
+                if not regular_calls:
+                    self._emit({
+                        "type": "error",
+                        "step": step,
+                        "agent": agent,
+                        "code": "requested_tool_not_called",
+                        "tool": "get_workspace_info",
+                        "message": "The model did not call the explicitly requested `get_workspace_info` tool, so no result was verified. No shell command was run.",
+                    })
+                    return AgentRunResult(
+                        status="error",
+                        steps=step,
+                        final_answer="The model did not call the explicitly requested `get_workspace_info` tool, so no result was verified. No shell command was run.",
+                    )
+
+            # The requested operation has now been dispatched once. The model
+            # may answer from the verified tool result without being forced to
+            # call the same tool again.
+            requested_tool = None
 
             if delegate_calls:
                 with ThreadPoolExecutor(max_workers=min(4, len(delegate_calls))) as pool:
@@ -969,6 +1188,32 @@ class AgentHarness:
                         "content": tool_content,
                     }
                 )
+                if forced_tool_this_step == "get_workspace_info" and tool_name == "get_workspace_info":
+                    working_directory = (
+                        structured.get("working_directory")
+                        if isinstance(structured, Mapping)
+                        else None
+                    )
+                    if not isinstance(working_directory, str) or not working_directory.strip():
+                        answer = "The Sandbox returned no working-directory value, so the result could not be verified."
+                        self._emit({
+                            "type": "error",
+                            "step": step,
+                            "agent": agent,
+                            "code": "workspace_info_missing",
+                            "tool": "get_workspace_info",
+                            "message": answer,
+                        })
+                        return AgentRunResult(status="error", steps=step, final_answer=answer)
+                    answer = f"The working directory is `{working_directory}`."
+                    self._emit({
+                        "type": "completed",
+                        "step": step,
+                        "agent": agent,
+                        "model": model,
+                        "final_answer": answer,
+                    })
+                    return AgentRunResult(status="completed", steps=step, final_answer=answer)
 
         self._emit({"type": "max_steps_reached", "step": self._config.max_steps})
         return AgentRunResult(
@@ -990,6 +1235,27 @@ class AgentHarness:
     def _select_tools(all_tools: list[dict[str, Any]], goal: str) -> list[dict[str, Any]]:
         lowered = goal.lower()
         if any(keyword in lowered for keyword in _UI_KEYWORDS):
+            names = {str(tool.get("name")) for tool in all_tools}
+            browser_requested = any(
+                keyword in lowered
+                for keyword in ("browser", "web", "url", "page", "http", "website", "form")
+            )
+            desktop_requested = any(
+                keyword in lowered
+                for keyword in ("desktop", "computer", "screen", "window", "app ")
+            )
+            selected_names: set[str] = set()
+            if browser_requested:
+                selected_names.update(_BROWSER_TOOL_NAMES)
+            if desktop_requested:
+                selected_names.update(_DESKTOP_TOOL_NAMES)
+            # Keep the computer-use model context focused on tools for the
+            # requested surface. This also prevents unrelated file and shell
+            # tools from competing with browser or desktop actions.
+            if selected_names:
+                selected = [tool for tool in all_tools if str(tool.get("name")) in selected_names]
+                if selected:
+                    return selected
             return all_tools
         scoped = [tool for tool in all_tools if tool.get("name") in CODING_TOOLS]
         return scoped or all_tools
