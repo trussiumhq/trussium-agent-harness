@@ -452,10 +452,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const latestStopRequest = useRef<StopRequest | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; arguments: Record<string, unknown>; node_name?: string } | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const browserPreviewRef = useRef<HTMLImageElement | null>(null);
   const [computerPanel, setComputerPanel] = useState<"browser" | "desktop" | "files">("browser");
   const [computerCapabilities, setComputerCapabilities] = useState<string[]>([]);
   const [computerDiscoveryMessage, setComputerDiscoveryMessage] = useState<string | null>(null);
   const [desktopPreviewSrc, setDesktopPreviewSrc] = useState<string | null>(null);
+  const desktopPreviewRef = useRef<HTMLImageElement | null>(null);
+  const [aiDesktopPointer, setAiDesktopPointer] = useState<{ xPct: number; yPct: number; label: string; id: number } | null>(null);
   const [desktopLoading, setDesktopLoading] = useState(false);
   const [desktopError, setDesktopError] = useState<string | null>(null);
   const [desktopTypeText, setDesktopTypeText] = useState("");
@@ -469,6 +472,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [browserTypeText, setBrowserTypeText] = useState("");
   const [browserLoading, setBrowserLoading] = useState(false);
   const [viewportCursor, setViewportCursor] = useState<{ xPct: number; yPct: number } | null>(null);
+  const [aiBrowserPointer, setAiBrowserPointer] = useState<{ xPct: number; yPct: number; id: number } | null>(null);
   const [browserActionLog, setBrowserActionLog] = useState<string[]>([]);
   const logBrowserAction = (entry: string) => setBrowserActionLog((prev) => [entry, ...prev].slice(0, 5));
   const [browserError, setBrowserError] = useState<string | null>(null);
@@ -1607,6 +1611,24 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         setPendingApproval({ tool: ev.tool, arguments: ev.arguments ?? {}, node_name: typeof ev.node_name === "string" ? ev.node_name : undefined });
         setRunStatus("Waiting for approval");
       } else if (ev.type === "tool_executed") {
+        const args = ev.arguments ?? {};
+        const x = typeof args.x === "number" ? args.x : null;
+        const y = typeof args.y === "number" ? args.y : null;
+        if (ev.tool === "browser_click_at" && x !== null && y !== null) {
+          const image = browserPreviewRef.current;
+          const width = image?.naturalWidth || 1280;
+          const height = image?.naturalHeight || 800;
+          setAiBrowserPointer({ xPct: Math.max(0, Math.min(100, x / width * 100)), yPct: Math.max(0, Math.min(100, y / height * 100)), id: Date.now() });
+          logBrowserAction(`AI clicked at (${Math.round(x)}, ${Math.round(y)})`);
+        } else if (ev.tool === "browser_click") {
+          logBrowserAction(`AI clicked ${typeof args.selector === "string" ? args.selector : "an element"}`);
+        }
+        if (ev.tool === "desktop_click" && x !== null && y !== null) {
+          const image = desktopPreviewRef.current;
+          const width = image?.naturalWidth || 1280;
+          const height = image?.naturalHeight || 800;
+          setAiDesktopPointer({ xPct: Math.max(0, Math.min(100, x / width * 100)), yPct: Math.max(0, Math.min(100, y / height * 100)), label: "AI clicked", id: Date.now() });
+        }
         if (ev.url) {
           setBrowserUrl(ev.url);
         }
@@ -1851,9 +1873,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     if (rect.width <= 0 || rect.height <= 0) return;
     const scaleX = (e.currentTarget.naturalWidth || rect.width) / rect.width;
     const scaleY = (e.currentTarget.naturalHeight || rect.height) / rect.height;
+    const pointX = Math.max(0, Math.round((e.clientX - rect.left) * scaleX));
+    const pointY = Math.max(0, Math.round((e.clientY - rect.top) * scaleY));
+    setAiDesktopPointer({ xPct: Math.max(0, Math.min(100, (e.clientX - rect.left) / rect.width * 100)), yPct: Math.max(0, Math.min(100, (e.clientY - rect.top) / rect.height * 100)), label: "You clicked", id: Date.now() });
     void callComputerApi("/api/desktop/click", {
-      x: Math.max(0, Math.round((e.clientX - rect.left) * scaleX)),
-      y: Math.max(0, Math.round((e.clientY - rect.top) * scaleY)),
+      x: pointX,
+      y: pointY,
     }, (data) => {
       if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`);
     });
@@ -4404,6 +4429,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               style={{ position: "relative", outline: "none" }}
             >
               <img
+                ref={browserPreviewRef}
                 src={previewSrc}
                 alt="Live agent viewport"
                 onClick={(e) => void handleViewportClick(e)}
@@ -4414,13 +4440,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 title="Click, scroll, or press Enter/Tab/Escape on the viewport to interact with the browser"
                 style={{ width: "100%", borderRadius: 8, border: "1px solid #334155", cursor: "crosshair", display: "block" }}
               />
-              {viewportCursor && (
+              {(viewportCursor || aiBrowserPointer) && (
                 <span
                   aria-hidden="true"
                   style={{
                     position: "absolute",
-                    left: `${viewportCursor.xPct}%`,
-                    top: `${viewportCursor.yPct}%`,
+                    left: `${(aiBrowserPointer ?? viewportCursor)!.xPct}%`,
+                    top: `${(aiBrowserPointer ?? viewportCursor)!.yPct}%`,
                     transform: "translate(-2px, -2px)",
                     transition: "left 160ms ease-out, top 160ms ease-out",
                     pointerEvents: "none",
@@ -4470,7 +4496,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           <div style={{ fontSize: 11, color: "#94a3b8" }}>{selectedFleetNodeId ? `Desktop actions are sent only to ${selectedFleetNodeId}.` : "Desktop actions are sent to This computer’s configured Sandbox."}</div>
           {!desktopAvailableOnTarget && <div role="status" style={{ padding: 9, borderRadius: 8, background: "rgba(245,158,11,.12)", color: "#fbbf24", fontSize: 11 }}>{computerDiscoveryMessage ?? "Desktop is unavailable on this computer. Enable and advertise the Sandbox desktop capability to use it."}</div>}
           {desktopError && <div role="alert" style={{ color: "#fca5a5", fontSize: 11 }}>{desktopError}</div>}
-          {desktopPreviewSrc ? <img src={desktopPreviewSrc} alt={`Desktop screenshot from ${selectedFleetNodeId || "This computer"}`} onClick={handleDesktopViewportClick} onWheel={(event) => { if (desktopAvailableOnTarget) void callComputerApi("/api/desktop/scroll", { delta_y: Math.round(event.deltaY) }, (data) => { if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`); }); }} style={{ width: "100%", display: "block", borderRadius: 8, border: "1px solid #334155", cursor: desktopAvailableOnTarget ? "crosshair" : "default" }} /> : <div className="browser-panel-empty"><strong>No desktop capture yet</strong><p>Capture the selected computer’s screen to inspect its current state.</p></div>}
+          {desktopPreviewSrc ? <div style={{ position: "relative" }}><img ref={desktopPreviewRef} src={desktopPreviewSrc} alt={`Desktop screenshot from ${selectedFleetNodeId || "This computer"}`} onClick={handleDesktopViewportClick} onWheel={(event) => { if (desktopAvailableOnTarget) void callComputerApi("/api/desktop/scroll", { delta_y: Math.round(event.deltaY) }, (data) => { if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`); }); }} style={{ width: "100%", display: "block", borderRadius: 8, border: "1px solid #334155", cursor: desktopAvailableOnTarget ? "crosshair" : "default" }} />{aiDesktopPointer && <span key={aiDesktopPointer.id} role="status" aria-label={`${aiDesktopPointer.label} at screen position`} style={{ position: "absolute", left: `${aiDesktopPointer.xPct}%`, top: `${aiDesktopPointer.yPct}%`, pointerEvents: "none", transform: "translate(-2px, -2px)", filter: "drop-shadow(0 1px 3px rgba(0,0,0,.65))" }}><span style={{ position: "absolute", width: 24, height: 24, left: -8, top: -8, borderRadius: "50%", border: "2px solid #38bdf8", background: "rgba(56,189,248,.2)" }} /><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3L19 12L12 13.5L9 20L5 3Z" fill="#2563eb" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" /></svg></span>}</div> : <div className="browser-panel-empty"><strong>No desktop capture yet</strong><p>Capture the selected computer’s screen to inspect its current state.</p></div>}
           <button type="button" disabled={!desktopAvailableOnTarget || desktopLoading} onClick={() => void refreshDesktop()} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #3b82f6", background: "rgba(37,99,235,.16)", color: "#bfdbfe", cursor: desktopAvailableOnTarget && !desktopLoading ? "pointer" : "not-allowed" }}>{desktopLoading ? "Working…" : "Capture desktop"}</button>
           <div style={{ display: "flex", gap: 6 }}><input aria-label="Text to type on desktop" disabled={!desktopAvailableOnTarget || desktopLoading} value={desktopTypeText} onChange={(event) => setDesktopTypeText(event.target.value)} placeholder="Type into the focused app" style={{ ...inputStyle, flex: 1, fontSize: 12 }} /><button type="button" disabled={!desktopAvailableOnTarget || desktopLoading || !desktopTypeText.trim()} onClick={() => void callComputerApi("/api/desktop/type", { text: desktopTypeText }, (data) => { if (typeof data.data === "string" && typeof data.media_type === "string") setDesktopPreviewSrc(`data:${data.media_type};base64,${data.data}`); })} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer" }}>Type</button></div>
         </section>}
