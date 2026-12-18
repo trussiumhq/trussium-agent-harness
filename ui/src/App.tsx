@@ -500,6 +500,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sandboxDiffModal, setSandboxDiffModal] = useState<{ sandbox_id: string; branch: string; diff: string } | null>(null);
   const [githubConnector, setGithubConnector] = useState<{ connected: boolean; username: string | null; repos: Array<{ full_name: string; html_url: string; default_branch: string; private: boolean }> }>({ connected: false, username: null, repos: [] });
   const [githubTokenInput, setGithubTokenInput] = useState("");
+  const [githubError, setGithubError] = useState("");
   const refreshGithubConnector = async () => {
     try {
       const res = await fetch("/api/connectors/github");
@@ -4206,20 +4207,31 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   }} style={{ padding: "6px 10px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", fontSize: 12, cursor: "pointer" }}>Disconnect</button>
                 ) : (
                   <button type="button" onClick={async () => {
+                    setGithubError("");
                     const res = await fetch("/api/connectors/github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ use_gh_cli: true }) });
-                    if (res.ok) await refreshGithubConnector();
+                    if (res.ok) {
+                      await refreshGithubConnector();
+                    } else {
+                      const err = (await res.json().catch(() => ({}))) as { detail?: string };
+                      setGithubError(err.detail || "Could not authenticate with local gh CLI.");
+                    }
                   }} style={{ padding: "6px 10px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer" }}>Use local gh CLI</button>
                 )}
               </div>
+              {githubError && <div role="alert" style={{ fontSize: 12, color: "#ef4444" }}>{githubError}</div>}
               {!githubConnector.connected && (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <input type="password" placeholder="GitHub token (ghp_...)" value={githubTokenInput} onChange={(e) => setGithubTokenInput(e.target.value)} style={{ flex: "1 1 200px", padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                   <button type="button" onClick={async () => {
                     if (!githubTokenInput.trim()) return;
+                    setGithubError("");
                     const res = await fetch("/api/connectors/github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: githubTokenInput.trim() }) });
                     if (res.ok) {
                       setGithubTokenInput("");
                       await refreshGithubConnector();
+                    } else {
+                      const err = (await res.json().catch(() => ({}))) as { detail?: string };
+                      setGithubError(err.detail || "Invalid GitHub token.");
                     }
                   }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Connect GitHub</button>
                 </div>
