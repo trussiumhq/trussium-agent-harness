@@ -145,10 +145,13 @@ node ID and hostname with the node credentials before saving the connection.
 Pairing codes, NAT traversal, and cloud relay are not supported.
 
 An internet gateway is not needed when both computers share a Wi-Fi access point
-that passes local traffic. Allow UDP 5353 for mDNS and the configured Sandbox
-TCP port between nodes. Client isolation or multicast filtering can prevent
-discovery, and mDNS normally does not cross routers or VLANs. If discovery fails,
-check network settings or use manual endpoint entry.
+that passes local traffic. For an offline test, keep the Wi-Fi access point or
+router powered on and disconnect only its WAN/upstream internet link; turning
+off the access point itself removes the LAN the devices need to share. Allow UDP
+5353 for mDNS and the configured Sandbox TCP port between nodes. Client
+isolation or multicast filtering can prevent discovery, and mDNS normally does
+not cross routers or VLANs. If discovery fails, check network settings or use
+manual endpoint entry.
 
 On macOS 15 and later, Bonjour access is subject to Local Network privacy.
 Apple automatically allows command-line tools launched from Terminal.app or
