@@ -20,8 +20,8 @@ export SANDBOX_NODE_TAGS="gpu,linux"
 export SANDBOX_NODE_POLICY="ask-first"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 # Optional: advertise this node using mDNS/DNS-SD on the local network.
-export SANDBOX_DISCOVERY_ENABLED=true
-export SANDBOX_DISCOVERY_HOSTNAME="gpu-worker-1" # defaults to the system hostname
+export SANDBOX_MDNS_ENABLED=true
+export SANDBOX_MDNS_HOSTNAME="gpu-worker-1" # defaults to the system hostname
 # Optional: limit advertisement to one private LAN interface.
 # export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
 # Generate a unique approval secret per node and enter the same value in Harness.
