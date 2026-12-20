@@ -24,8 +24,10 @@ import httpx
 import uvicorn
 import websockets
 from fastapi import (
+    Body,
     FastAPI,
     File,
+    Header,
     HTTPException,
     Response,
     UploadFile,
@@ -43,6 +45,7 @@ from trussium_agent_harness.checkpoints import (
     FileCheckpointRecorder,
     undo_run_checkpoints,
 )
+from trussium_agent_harness.cloud_runtime import CloudRuntimeBridge, CloudRuntimeError
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
@@ -2605,6 +2608,101 @@ def create_app(
         del cloud_sandboxes[sandbox_id]
         _save_sandboxes(cloud_sandboxes)
         return {"terminated": True, "sandbox_id": sandbox_id}
+
+    def _require_cloud_runtime_bridge() -> CloudRuntimeBridge:
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
+        if not cloud_api:
+            raise HTTPException(
+                status_code=503,
+                detail="TRUSSIUM_CLOUD_API_URL is not configured",
+            )
+        return CloudRuntimeBridge(cloud_api)
+
+    async def _forward_cloud_runtime(coro: Any) -> dict[str, Any]:
+        try:
+            return await coro
+        except CloudRuntimeError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Cloud API request failed: {exc}",
+            ) from exc
+
+    @app.get("/api/cloud/runtimes")
+    async def list_cloud_runtimes() -> dict[str, Any]:
+        bridge = _require_cloud_runtime_bridge()
+        return await _forward_cloud_runtime(bridge.list_runtimes())
+
+    @app.post("/api/cloud/runtimes/register")
+    async def register_cloud_runtime(payload: dict[str, Any]) -> dict[str, Any]:
+        bridge = _require_cloud_runtime_bridge()
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="name is required")
+        workspace_id = str(payload.get("workspace_id") or "").strip()
+        raw_caps = payload.get("capabilities")
+        capabilities = [str(c) for c in raw_caps] if isinstance(raw_caps, list) else []
+        ttl_seconds = payload.get("ttl_seconds")
+        ttl = int(ttl_seconds) if isinstance(ttl_seconds, int) else None
+        return await _forward_cloud_runtime(
+            bridge.register(name, workspace_id, capabilities, ttl_seconds=ttl)
+        )
+
+    @app.post("/api/cloud/runtimes/{runtime_id}/heartbeat")
+    async def heartbeat_cloud_runtime(
+        runtime_id: str,
+        payload: dict[str, Any] | None = Body(default=None),
+        x_runtime_token: str | None = Header(default=None, alias="X-Runtime-Token"),
+    ) -> dict[str, Any]:
+        bridge = _require_cloud_runtime_bridge()
+        body = payload or {}
+        runtime_token = str(
+            body.get("token") or body.get("runtime_token") or x_runtime_token or ""
+        ).strip()
+        workspace_id = str(body.get("workspace_id") or "").strip() or None
+        return await _forward_cloud_runtime(
+            bridge.heartbeat(runtime_id, runtime_token, workspace_id=workspace_id)
+        )
+
+    @app.post("/api/cloud/runtimes/{runtime_id}/events")
+    async def post_cloud_runtime_event(
+        runtime_id: str,
+        payload: dict[str, Any],
+        x_runtime_token: str | None = Header(default=None, alias="X-Runtime-Token"),
+    ) -> dict[str, Any]:
+        bridge = _require_cloud_runtime_bridge()
+        runtime_token = (
+            str(
+                payload.get("token")
+                or payload.get("runtime_token")
+                or x_runtime_token
+                or ""
+            ).strip()
+            or None
+        )
+        if "event" in payload and isinstance(payload["event"], dict) and "type" not in payload:
+            event = payload["event"]
+        else:
+            event = {
+                k: v for k, v in payload.items() if k not in {"token", "runtime_token"}
+            }
+        return await _forward_cloud_runtime(
+            bridge.post_event(runtime_id, runtime_token, event)
+        )
+
+    @app.post("/api/cloud/runtimes/{runtime_id}/approvals")
+    async def route_cloud_runtime_approval(
+        runtime_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        bridge = _require_cloud_runtime_bridge()
+        return await _forward_cloud_runtime(bridge.route_approval(runtime_id, payload))
+
+    @app.delete("/api/cloud/runtimes/{runtime_id}")
+    async def revoke_cloud_runtime(runtime_id: str) -> dict[str, Any]:
+        bridge = _require_cloud_runtime_bridge()
+        return await _forward_cloud_runtime(bridge.revoke(runtime_id))
 
     @app.get("/api/services/health")
     async def services_health() -> dict[str, Any]:
