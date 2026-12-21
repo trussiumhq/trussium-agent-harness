@@ -110,6 +110,11 @@ class TraceRefineRequest(BaseModel):
     events: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class SkillTrustRequest(BaseModel):
+    project_id: str | None = None
+    sha256: str | None = None
+
+
 class SpaceItemCreate(BaseModel):
     project_id: str | None = None
     name: str = Field(min_length=1, max_length=260)
@@ -635,6 +640,37 @@ def create_app(
                 found.append(configured)
         return found, dict(catalog.context_limits)
 
+    def _list_skills_payload(project_id: str | None = None) -> list[dict[str, Any]]:
+        from trussium_agent_harness.capabilities import discover_skills, evaluate_skill_trust
+
+        project = active_store.get_project(project_id) if project_id else None
+        if project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        skills = discover_skills(project_root=Path(project.folder_path) if project else None)
+        trust_by_name = {t.name: t for t in active_store.list_skill_trusts()}
+        return [evaluate_skill_trust(s, trust_by_name.get(s.name)) for s in skills]
+
+    def _find_skill(name: str, project_id: str | None = None) -> Any:
+        from trussium_agent_harness.capabilities import discover_skills
+
+        if project_id is not None:
+            project = active_store.get_project(project_id)
+            if project is None:
+                raise HTTPException(status_code=404, detail="Project not found")
+            for s in discover_skills(project_root=Path(project.folder_path)):
+                if s.name == name:
+                    return s
+            return None
+
+        for s in discover_skills(project_root=None):
+            if s.name == name:
+                return s
+        for project in active_store.list_projects():
+            for s in discover_skills(project_root=Path(project.folder_path), include_user=False):
+                if s.name == name:
+                    return s
+        return None
+
     @app.get("/api/agents")
     async def list_agents() -> dict[str, Any]:
         from trussium_agent_harness.capabilities import BUILTIN_AGENTS
@@ -643,21 +679,61 @@ def create_app(
 
     @app.get("/api/skills")
     async def list_skills(project_id: str | None = None) -> dict[str, Any]:
-        from trussium_agent_harness.capabilities import discover_skills
+        return {"skills": _list_skills_payload(project_id=project_id)}
 
-        project = active_store.get_project(project_id) if project_id else None
-        skills = discover_skills(project_root=Path(project.folder_path) if project else None)
+    @app.post("/api/skills/{name}/trust")
+    async def trust_skill(
+        name: str,
+        project_id: str | None = None,
+        payload: SkillTrustRequest | None = Body(default=None),
+    ) -> dict[str, Any]:
+        from trussium_agent_harness.capabilities import evaluate_skill_trust
+
+        target_project_id = (payload.project_id if payload else None) or project_id
+        skill = _find_skill(name, project_id=target_project_id)
+        if skill is None:
+            raise HTTPException(status_code=404, detail=f"Skill '{name}' not found")
+        if payload and payload.sha256 and payload.sha256 != skill.sha256:
+            raise HTTPException(status_code=409, detail="Skill sha256 mismatch")
+
+        record = active_store.set_skill_trust(skill.name, skill.sha256, trusted=True)
         return {
-            "skills": [
-                {"name": s.name, "description": s.description, "path": s.path} for s in skills
-            ]
+            "skill": evaluate_skill_trust(skill, record),
+            "trusted": True,
+            "sha256": record.sha256,
+            "trusted_at": record.trusted_at,
         }
 
-    @app.get("/api/commands")
-    async def list_commands() -> dict[str, Any]:
-        from trussium_agent_harness.capabilities import BUILTIN_COMMANDS
+    @app.delete("/api/skills/{name}/trust")
+    async def untrust_skill(name: str) -> dict[str, Any]:
+        removed = active_store.delete_skill_trust(name)
+        return {"name": name, "trusted": False, "removed": removed}
 
-        return {"commands": [{"name": k, "description": v} for k, v in BUILTIN_COMMANDS.items()]}
+    @app.get("/api/commands")
+    async def list_commands(project_id: str | None = None) -> dict[str, Any]:
+        from dataclasses import asdict
+        from trussium_agent_harness.capabilities import discover_commands
+
+        project = active_store.get_project(project_id) if project_id else None
+        if project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        commands = discover_commands(project_root=Path(project.folder_path) if project else None)
+        return {"commands": [asdict(c) for c in commands]}
+
+    @app.get("/api/capabilities")
+    async def list_capabilities(project_id: str | None = None) -> dict[str, Any]:
+        from dataclasses import asdict
+        from trussium_agent_harness.capabilities import BUILTIN_AGENTS, discover_commands
+
+        project = active_store.get_project(project_id) if project_id else None
+        if project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        commands = discover_commands(project_root=Path(project.folder_path) if project else None)
+        return {
+            "agents": BUILTIN_AGENTS,
+            "skills": _list_skills_payload(project_id=project_id),
+            "commands": [asdict(c) for c in commands],
+        }
 
     async def _discover_cloudflare_models(cf_account_id: str, cf_api_token: str) -> tuple[list[str], set[str], set[str]]:
         models: list[str] = []

@@ -130,6 +130,13 @@ class SessionMessage(BaseModel):
     created_at: str
 
 
+class SkillTrustRecord(BaseModel):
+    name: str
+    sha256: str
+    trusted: bool
+    trusted_at: str
+
+
 def default_db_path() -> Path:
     env_path = os.environ.get("TRUSSIUM_HARNESS_DB")
     if env_path:
@@ -233,6 +240,12 @@ class HarnessStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE(run_id, path)
+                );
+                CREATE TABLE IF NOT EXISTS skill_trust (
+                    name TEXT PRIMARY KEY,
+                    sha256 TEXT NOT NULL,
+                    trusted INTEGER NOT NULL DEFAULT 1,
+                    trusted_at TEXT NOT NULL
                 );
                 """
             )
@@ -747,3 +760,56 @@ class HarnessStore:
                 (session_id, limit),
             ).fetchall()
         return [SessionMessage.model_validate(dict(r)) for r in reversed(rows)]
+
+    def get_skill_trust(self, name: str) -> SkillTrustRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT name, sha256, trusted, trusted_at FROM skill_trust WHERE name = ?",
+                (name,),
+            ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["trusted"] = bool(data["trusted"])
+        return SkillTrustRecord.model_validate(data)
+
+    def list_skill_trusts(self) -> list[SkillTrustRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT name, sha256, trusted, trusted_at FROM skill_trust ORDER BY name ASC"
+            ).fetchall()
+        records: list[SkillTrustRecord] = []
+        for row in rows:
+            data = dict(row)
+            data["trusted"] = bool(data["trusted"])
+            records.append(SkillTrustRecord.model_validate(data))
+        return records
+
+    def set_skill_trust(
+        self,
+        name: str,
+        sha256: str,
+        *,
+        trusted: bool = True,
+    ) -> SkillTrustRecord:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO skill_trust (name, sha256, trusted, trusted_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    sha256 = excluded.sha256,
+                    trusted = excluded.trusted,
+                    trusted_at = excluded.trusted_at
+                """,
+                (name, sha256, 1 if trusted else 0, now),
+            )
+            self._conn.commit()
+        return SkillTrustRecord(name=name, sha256=sha256, trusted=trusted, trusted_at=now)
+
+    def delete_skill_trust(self, name: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM skill_trust WHERE name = ?", (name,))
+            self._conn.commit()
+        return cur.rowcount > 0
