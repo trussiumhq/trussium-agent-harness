@@ -1856,7 +1856,12 @@ def create_app(
             capabilities.append("desktop")
         if {"search_files", "read_file"}.issubset(names):
             capabilities.append("files")
-        return {"node_id": node_id, "capabilities": capabilities}
+        return {
+            "node_id": node_id,
+            "capabilities": capabilities,
+            "available": True,
+            "message": None,
+        }
 
     @app.post("/api/browser/navigate")
     async def browser_navigate(payload: BrowserNavigateRequest) -> dict[str, Any]:

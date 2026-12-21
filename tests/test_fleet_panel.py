@@ -111,7 +111,12 @@ def test_capability_discovery_only_returns_tools_actually_advertised(tmp_path: P
     response = client.get("/api/computer/capabilities?node_id=node-a")
 
     assert response.status_code == 200
-    assert response.json() == {"node_id": "node-a", "capabilities": ["desktop", "files"]}
+    assert response.json() == {
+        "node_id": "node-a",
+        "capabilities": ["desktop", "files"],
+        "available": True,
+        "message": None,
+    }
     assert "node-a-secret" not in response.text
 
 
