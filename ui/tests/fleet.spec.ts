@@ -133,9 +133,13 @@ test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ p
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
-test("LAN discovery is opt-in, unauthenticated until explicit credential verification, and responsive", async ({ page }) => {
+test("LAN discovery starts automatically without IP entry and stays unauthenticated until explicit verification", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  let registered: Array<{ node_id: string; mcp_url: string; online: boolean }> = [];
+  let registered: Array<{ node_id: string; mcp_url: string; online: boolean }> = [{
+    node_id: "studio-mac",
+    mcp_url: "https://old-studio-endpoint.local:8443/v1/mcp",
+    online: false,
+  }];
   let connectBody: Record<string, unknown> | null = null;
   await page.route("**/api/nodes/health", async (route) => route.fulfill({
     status: 200,
@@ -171,18 +175,16 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   });
 
   await page.goto("/settings/fleet");
-  const enableDiscovery = page.getByLabel("Enable LAN discovery");
-  await expect(enableDiscovery).not.toBeChecked();
-  await expect(page.getByRole("button", { name: "Scan local network" })).toBeDisabled();
-  await enableDiscovery.check();
-  await page.getByLabel("Discovery interface IP").fill("192.168.1.20");
-  await page.getByRole("button", { name: "Scan local network" }).click();
+  const enableDiscovery = page.getByLabel("Discover computers automatically");
+  await expect(enableDiscovery).toBeChecked();
   await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
+  await expect(page.getByText(/no IP address needs to be entered or shared/)).toBeVisible();
+  await expect(page.getByText(/LAN IP:/)).toHaveCount(0);
   await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
   await expect(page.getByText(/does not connect a computer or grant access/)).toBeVisible();
 
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "Reconnect", exact: true }).click();
   await expect(page.getByLabel("Node ID")).toHaveValue("studio-mac");
   await expect(page.getByLabel("MCP endpoint")).toHaveValue("https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp");
   await page.getByLabel("Node bearer token").fill("private-node-token");
@@ -272,8 +274,7 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
     }] }),
   }));
   await page.goto("/settings/fleet");
-  await page.getByLabel("Enable LAN discovery").check();
-  await page.getByRole("button", { name: "Scan local network" }).click();
+  await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const warning = page.getByRole("alert");
   await expect(warning).toContainText("A spoofed local advertisement could capture the bearer token");
@@ -299,12 +300,11 @@ test("unavailable LAN discovery explains multicast blockers and keeps manual set
   }));
 
   await page.goto("/settings/fleet");
-  await page.getByLabel("Enable LAN discovery").check();
-  await page.getByRole("button", { name: "Scan local network" }).click();
+  await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
 
   const scanStatus = page.getByRole("status");
   await expect(scanStatus).toContainText("Check local multicast access, UDP 5353, and Wi-Fi client isolation");
-  await expect(scanStatus).toContainText("Manual endpoint entry remains available below");
+  await expect(scanStatus).toContainText("A local hostname can be entered below if needed");
   await expect(page.getByLabel("MCP endpoint")).toBeVisible();
   await page.getByLabel("MCP endpoint").fill("http://worker.local:8080/v1/mcp");
   await expect(page.getByLabel("MCP endpoint")).toHaveValue("http://worker.local:8080/v1/mcp");

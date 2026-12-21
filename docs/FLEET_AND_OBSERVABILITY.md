@@ -46,20 +46,20 @@ access. If an older Sandbox does not report the field, the UI says so. The live
 permission list is unavailable while the node is offline, and offline nodes
 cannot be selected for runs.
 
-For automatic local discovery, enable **LAN discovery** in **Settings → Fleet**
-and click **Scan local network**. The scan listens briefly for the Trussium
-Sandbox mDNS/DNS-SD service on the local link; it does not scan IP ranges or
-require internet access. The displayed hostname is the configured node
-hostname; the DNS-SD endpoint hostname may include a stable node-ID suffix so
-duplicate friendly names can resolve without changing node identity. After
-the first scan, results refresh every 30 seconds while Fleet Settings remains
-open and discovery stays enabled. Optionally enter
-the Harness computer's private interface IP to scope discovery when it has
-multiple network interfaces. Select a discovered computer, then enter its bearer
-token and matching `SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
+For automatic local discovery, open **Settings → Fleet**. The Harness scans for
+Trussium Sandbox mDNS/DNS-SD advertisements on the local link and refreshes the
+results every 30 seconds while the page is open. It does not scan IP ranges,
+require an IP address to be entered or shared, or require internet access. Use
+**Scan again** to request an immediate refresh. The displayed hostname is the
+configured node hostname; the DNS-SD endpoint hostname may include a stable
+node-ID suffix so duplicate friendly names can resolve without changing node
+identity. Select a discovered computer, then enter its bearer token and matching
+`SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
 `/node/info` and checks the returned node ID and hostname against the discovered
 record before it saves credentials. Discovery records are untrusted hints, not
-authorization. The node is not selected for a run automatically. Duplicate
+authorization. An offline registration with the same node ID can be
+reauthenticated from its discovered entry using **Reconnect**. The node is not
+selected for a run automatically. Duplicate
 friendly hostnames are distinguished by stable node ID; the UI also shows the
 unique mDNS endpoint hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
 for this discovery and trust decision.
@@ -138,10 +138,9 @@ same selected node; a failed or offline target is not redirected to the hub's
 local sandbox. These checks mitigate cross-site requests; they are not a
 substitute for network-level authentication.
 
-LAN discovery is optional and disabled by default. When enabled in Harness
-**Settings → Fleet**, it scans immediately and refreshes every 30 seconds while
-the Fleet settings page is open; **Scan local network** requests an additional
-scan. Each result replaces the previous untrusted hint list, so nodes whose
+LAN discovery is enabled by default in Harness **Settings → Fleet**. The page
+scans immediately and refreshes every 30 seconds while open; **Scan again**
+requests an immediate additional scan. Each result replaces the previous untrusted hint list, so nodes whose
 advertisements disappear are removed on the next refresh. Discovery uses
 mDNS/DNS-SD on the local link, not subnet scans. A discovered node is never
 trusted or connected automatically; the user must provide its credentials, and
@@ -162,20 +161,23 @@ browser can stay on the hub, so the Harness UI does not need to be exposed to th
 LAN. The Sandbox listener must accept LAN connections. Configure a unique
 `SANDBOX_NODE_ID`, `MCP_SANDBOX_TOKEN` (or `SANDBOX_NODE_TOKEN`),
 `SANDBOX_FLEET_APPROVAL_SECRET`, and `WORKSPACE_ROOT` on the second computer,
-then start it with `HOST=0.0.0.0`, its chosen `PORT` (default `8080`), and
-`SANDBOX_MDNS_ENABLED=true`. Use a workspace containing only disposable test
+then start it listening on `0.0.0.0` at its chosen `PORT` (default `8080`). For
+the Rust Sandbox, a stable `SANDBOX_NODE_ID` and node bearer token enable
+advertising automatically; `SANDBOX_MDNS_ENABLED=false` disables it. Python
+Sandbox advertising remains opt-in. Use a workspace containing only disposable test
 files. Keep credentials unique per Sandbox node and enter that node's own values
 when connecting it in Fleet.
 
 Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
 trusted/private Wi-Fi interface in both computers' firewalls. On macOS, allow
-the Python/Sandbox listener when the system firewall prompts; on Windows, create
-private-network inbound rules for UDP 5353 and the Sandbox TCP port; on Linux,
-allow those ports in the host firewall and ensure an mDNS responder/service is
-available. Firewall interfaces differ by OS and distribution, so verify the
-rule is scoped to the private LAN rather than a public network. Both devices
-must be on the same link and the access point must permit peer-to-peer multicast
-and client traffic.
+the Sandbox process or executable when the system firewall prompts; on Windows,
+create private-network inbound rules for UDP 5353 and the Sandbox TCP port; on
+Linux, allow those ports in the host firewall. The Rust Sandbox includes its
+mDNS advertiser, so a separate Avahi service is not required for advertising;
+the OS still needs to resolve `.local` names for endpoint connections. Firewall
+interfaces differ by OS and distribution, so scope rules to the private LAN
+rather than a public network. Both devices must be on the same link and the
+access point must permit peer-to-peer multicast and client traffic.
 
 In Harness **Settings → Fleet**, enable discovery, wait for its initial scan or
 request one manually, verify the friendly hostname and stable node ID, then
@@ -194,8 +196,9 @@ two-process CI test does not prove discovery across physical devices, specific
 Wi-Fi access points, or an internet-gateway-disconnected network. Record those
 results separately for each tested OS/network combination.
 
-The Sandbox must advertise the service with `SANDBOX_MDNS_ENABLED=true`; its
-advertising is opt-in. The two-node CI test attempts real mDNS discovery first.
+The Rust Sandbox advertises automatically when `SANDBOX_NODE_ID` and a node
+bearer token are configured; its Python implementation remains opt-in. The
+two-node CI test attempts real mDNS discovery first.
 When the runner cannot receive multicast records, it uses service-record
 fixtures to continue validating explicit authentication, approval, and
 node-bound dispatch against two live Sandbox HTTP processes. This default CI
@@ -274,7 +277,7 @@ docker compose -f docker-compose.observability.yml up -d
 
 ## Physical LAN Discovery & Reachability Checks
 
-- **Embedded Zeroconf**: `trussium-mcp-sandbox` advertises over its embedded Zeroconf/mDNS implementation, so no separate Linux mDNS daemon (such as Avahi) is required.
+- **Embedded Zeroconf**: the Rust `trussium-mcp-sandbox` advertises using its embedded mDNS implementation, so a separate Linux advertiser such as Avahi is not required. The operating system still needs to resolve the advertised `.local` endpoint for connections.
 - **Direct Health Check**: Before debugging multicast mDNS, verify direct host/firewall reachability from the Hub to the remote node:
   ```bash
   curl -sf http://<node-ip>:8080/health/live
