@@ -40,6 +40,19 @@ interface Settings {
   approval_mode: string;
 }
 
+interface SkillTrustRecord {
+  name: string;
+  description?: string;
+  source: string;
+  workspace_local: boolean;
+  sha256: string;
+  trusted: boolean;
+  hash_mismatch: boolean;
+  trust_status: "trusted" | "untrusted" | "hash_mismatch";
+  trusted_sha256?: string | null;
+  trusted_at?: string | null;
+}
+
 interface FleetNode {
   node_id: string;
   hostname?: string;
@@ -597,6 +610,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [setupVerifyBusy, setSetupVerifyBusy] = useState(false);
   const [setupVerifyResult, setSetupVerifyResult] = useState<SetupVerifyResult | null>(null);
   const [setupVerifyError, setSetupVerifyError] = useState<string | null>(null);
+  const [skills, setSkills] = useState<SkillTrustRecord[]>([]);
+  const [skillsBusy, setSkillsBusy] = useState(false);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [sessionSyncBusy, setSessionSyncBusy] = useState(false);
+  const [sessionSyncVersions, setSessionSyncVersions] = useState<Record<string, number>>({});
+  const [sessionSyncNotice, setSessionSyncNotice] = useState<{
+    type: "synced" | "conflict" | "error";
+    message: string;
+    currentVersion?: number;
+  } | null>(null);
   const [fleetNodes, setFleetNodes] = useState<FleetNode[]>([]);
   const [selectedFleetNodeId, setSelectedFleetNodeId] = useState("");
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
@@ -1291,6 +1314,129 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     a.download = `${data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "session"}.md`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  useEffect(() => {
+    setSessionSyncNotice(null);
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    if (settingsOpen && settingsSection === "general") {
+      void refreshSkills();
+    }
+  }, [settingsOpen, settingsSection, activeProjectId]);
+
+  async function refreshSkills(projectId = activeProjectId) {
+    setSkillsBusy(true);
+    setSkillsError(null);
+    try {
+      const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      const res = await fetch(`${API_BASE}/api/skills${qs}`);
+      if (!res.ok) {
+        setSkillsError(`Failed to load skills (${res.status})`);
+        return;
+      }
+      const data = (await res.json()) as { skills?: SkillTrustRecord[] };
+      setSkills(Array.isArray(data.skills) ? data.skills : []);
+    } catch (err) {
+      setSkillsError(err instanceof Error ? err.message : "Failed to load skills");
+    } finally {
+      setSkillsBusy(false);
+    }
+  }
+
+  async function trustSkill(skill: SkillTrustRecord) {
+    setSkillsError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/skills/${encodeURIComponent(skill.name)}/trust`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sha256: skill.sha256,
+          project_id: activeProjectId || null,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        setSkillsError(body.detail || `Failed to trust skill (${res.status})`);
+        return;
+      }
+      await refreshSkills();
+    } catch (err) {
+      setSkillsError(err instanceof Error ? err.message : "Failed to trust skill");
+    }
+  }
+
+  async function revokeSkillTrust(name: string) {
+    setSkillsError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/skills/${encodeURIComponent(name)}/trust`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setSkillsError(`Failed to revoke skill trust (${res.status})`);
+        return;
+      }
+      await refreshSkills();
+    } catch (err) {
+      setSkillsError(err instanceof Error ? err.message : "Failed to revoke skill trust");
+    }
+  }
+
+  async function syncActiveSession(overrideVersion?: number) {
+    if (!activeSessionId) return;
+    setSessionSyncBusy(true);
+    setSessionSyncNotice(null);
+    const versionToSend = overrideVersion ?? (sessionSyncVersions[activeSessionId] ?? 0);
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/cloud/sessions/${encodeURIComponent(activeSessionId)}/sync`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            opt_in: true,
+            version: versionToSend,
+            workspace_id: activeProjectId || null,
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        detail?: string;
+        current_version?: number;
+        session?: { version?: number };
+      };
+      if (res.status === 409) {
+        const serverVer = typeof body.current_version === "number" ? body.current_version : undefined;
+        setSessionSyncNotice({
+          type: "conflict",
+          message: `Sync conflict (409)${serverVer !== undefined ? `: server at v${serverVer}` : ""}`,
+          currentVersion: serverVer,
+        });
+        return;
+      }
+      if (!res.ok) {
+        setSessionSyncNotice({
+          type: "error",
+          message: body.detail || `Sync failed (${res.status})`,
+        });
+        return;
+      }
+      const nextVersion =
+        typeof body.session?.version === "number" ? body.session.version : versionToSend + 1;
+      setSessionSyncVersions((prev) => ({ ...prev, [activeSessionId]: nextVersion }));
+      setSessionSyncNotice({
+        type: "synced",
+        message: `Synced v${nextVersion}`,
+      });
+    } catch (err) {
+      setSessionSyncNotice({
+        type: "error",
+        message: err instanceof Error ? err.message : "Sync failed",
+      });
+    } finally {
+      setSessionSyncBusy(false);
+    }
   }
 
   async function forkActiveSession() {
@@ -2588,6 +2734,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-fields[data-settings-section="runtime"] > :nth-child(12) { display: none !important; }
         .settings-fields[data-settings-section="fleet"] > .settings-fleet-content { display: grid !important; }
         .settings-fields[data-settings-section="models"] > .settings-setup-verify { display: grid !important; }
+        .settings-fields[data-settings-section="general"] > .settings-skills-trust { display: grid !important; }
         .settings-fields[data-settings-section="runtime"] .settings-model-field,
         .settings-fields[data-settings-section="providers"] .settings-model-field,
         .settings-fields[data-settings-section="general"] .settings-model-field { display: none !important; }
@@ -3248,6 +3395,91 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </div>
             </div>
             <div className="workbench-header-agents">
+              {activeSessionId && (
+                <div className="session-sync-controls" style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    disabled={sessionSyncBusy}
+                    onClick={() => void syncActiveSession()}
+                    style={{
+                      padding: "4px 9px",
+                      borderRadius: 7,
+                      border: "1px solid #334155",
+                      background: isLight ? "#ffffff" : "#0f172a",
+                      color: isLight ? "#0f172a" : "#e2e8f0",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: sessionSyncBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {sessionSyncBusy ? "Syncing…" : "Sync session"}
+                  </button>
+                  {typeof sessionSyncVersions[activeSessionId] === "number" && (
+                    <span
+                      role="status"
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 7px",
+                        borderRadius: 999,
+                        border: "1px solid #10b981",
+                        color: "#10b981",
+                      }}
+                    >
+                      Synced v{sessionSyncVersions[activeSessionId]}
+                    </span>
+                  )}
+                  {sessionSyncNotice?.type === "conflict" && (
+                    <span
+                      role="alert"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 7,
+                        border: "1px solid #f59e0b",
+                        background: isLight ? "#fffbeb" : "rgba(245,158,11,0.14)",
+                        color: isLight ? "#92400e" : "#fcd34d",
+                      }}
+                    >
+                      <span>{sessionSyncNotice.message}</span>
+                      {typeof sessionSyncNotice.currentVersion === "number" && (
+                        <button
+                          type="button"
+                          onClick={() => void syncActiveSession(sessionSyncNotice.currentVersion)}
+                          style={{
+                            padding: "1px 6px",
+                            borderRadius: 5,
+                            border: "1px solid #f59e0b",
+                            background: "transparent",
+                            color: "inherit",
+                            fontSize: 10,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Sync on v{sessionSyncNotice.currentVersion}
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  {sessionSyncNotice?.type === "error" && (
+                    <span
+                      role="alert"
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 7,
+                        border: "1px solid #ef4444",
+                        color: "#fca5a5",
+                      }}
+                    >
+                      {sessionSyncNotice.message}
+                    </span>
+                  )}
+                </div>
+              )}
               {Object.values(subagents).map((sub) => (
                   <span
                     key={sub.id}
@@ -4565,6 +4797,157 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </div>
               )}
             </div>
+            {settingsSection === "general" && (
+              <section
+                className="settings-skills-trust"
+                aria-label="Skills & Trust"
+                style={{
+                  display: "grid",
+                  gap: 10,
+                  marginTop: 6,
+                  padding: 12,
+                  border: `1px solid ${isLight ? "#dbe4f0" : "#334155"}`,
+                  borderRadius: 12,
+                  background: isLight ? "#ffffff" : "#172033",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Skills &amp; Trust</strong>
+                    <div style={{ fontSize: 11, color: "#94a3b8" }}>
+                      Pin SHA-256 digests for discovered workspace and external skills.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={skillsBusy}
+                    onClick={() => void refreshSkills()}
+                    style={{
+                      padding: "5px 10px",
+                      borderRadius: 7,
+                      border: "1px solid rgba(148,163,184,0.4)",
+                      background: "transparent",
+                      color: "inherit",
+                      fontSize: 11,
+                      cursor: skillsBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {skillsBusy ? "Refreshing…" : "Refresh"}
+                  </button>
+                </div>
+                {skillsError && (
+                  <div role="alert" style={{ fontSize: 11, color: "#fca5a5" }}>
+                    {skillsError}
+                  </div>
+                )}
+                {skills.length === 0 ? (
+                  <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                    No skills discovered in this workspace.
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gap: 8 }}>
+                    {skills.map((skill) => (
+                      <div
+                        key={skill.name}
+                        data-testid={`skill-row-${skill.name}`}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          border: "1px solid rgba(148,163,184,0.22)",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <div style={{ display: "grid", gap: 3, minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: 12 }}>{skill.name}</strong>
+                            <code style={{ fontSize: 10, color: "#94a3b8" }}>
+                              {skill.sha256.slice(0, 12)}
+                            </code>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: "1px 6px",
+                                borderRadius: 999,
+                                border: "1px solid rgba(148,163,184,0.35)",
+                              }}
+                            >
+                              {skill.workspace_local ? "workspace-local" : skill.source}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                padding: "1px 6px",
+                                borderRadius: 999,
+                                border: `1px solid ${
+                                  skill.trust_status === "trusted"
+                                    ? "#10b981"
+                                    : skill.trust_status === "hash_mismatch"
+                                      ? "#f59e0b"
+                                      : "#64748b"
+                                }`,
+                                color:
+                                  skill.trust_status === "trusted"
+                                    ? "#10b981"
+                                    : skill.trust_status === "hash_mismatch"
+                                      ? "#f59e0b"
+                                      : "#94a3b8",
+                              }}
+                            >
+                              {skill.trust_status}
+                            </span>
+                          </div>
+                          {skill.description && (
+                            <div style={{ fontSize: 11, color: "#94a3b8" }}>{skill.description}</div>
+                          )}
+                        </div>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          {skill.trust_status !== "trusted" && (
+                            <button
+                              type="button"
+                              onClick={() => void trustSkill(skill)}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: 6,
+                                border: "1px solid #3b82f6",
+                                background: "#1d4ed8",
+                                color: "#fff",
+                                fontSize: 11,
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Trust
+                            </button>
+                          )}
+                          {(skill.trust_status === "trusted" || skill.trust_status === "hash_mismatch") && (
+                            <button
+                              type="button"
+                              onClick={() => void revokeSkillTrust(skill.name)}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: 6,
+                                border: "1px solid rgba(239,68,68,0.45)",
+                                background: "transparent",
+                                color: "#ef4444",
+                                fontSize: 11,
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
           {settingsSection === "providers" && <div className="settings-provider-cards" aria-label="AI providers">

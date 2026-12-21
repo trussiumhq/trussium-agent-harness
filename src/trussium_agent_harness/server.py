@@ -35,7 +35,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from trussium_sdk import APIError, TrussiumClient
@@ -62,6 +62,11 @@ from trussium_agent_harness.model_discovery import (
     ModelCatalog,
     ModelDiscoveryCache,
     ModelDiscoveryScope,
+)
+from trussium_agent_harness.session_sync import (
+    CloudSessionSyncClient,
+    SessionSyncError,
+    SessionVersionConflictError,
 )
 from trussium_agent_harness.store import (
     HarnessSettings,
@@ -113,6 +118,13 @@ class TraceRefineRequest(BaseModel):
 class SkillTrustRequest(BaseModel):
     project_id: str | None = None
     sha256: str | None = None
+
+
+class CloudSessionSyncRequest(BaseModel):
+    opt_in: bool = False
+    version: int = 0
+    retention_days: int = 30
+    workspace_id: str | None = None
 
 
 class SpaceItemCreate(BaseModel):
@@ -2779,6 +2791,95 @@ def create_app(
     async def revoke_cloud_runtime(runtime_id: str) -> dict[str, Any]:
         bridge = _require_cloud_runtime_bridge()
         return await _forward_cloud_runtime(bridge.revoke(runtime_id))
+
+    def _require_cloud_session_sync_client() -> CloudSessionSyncClient:
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
+        if not cloud_api:
+            raise HTTPException(
+                status_code=503,
+                detail="TRUSSIUM_CLOUD_API_URL is not configured",
+            )
+        return CloudSessionSyncClient(cloud_api)
+
+    async def _forward_cloud_session_sync(coro: Any) -> dict[str, Any]:
+        try:
+            return await coro
+        except SessionVersionConflictError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=exc.detail,
+            ) from exc
+        except SessionSyncError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Cloud API request failed: {exc}",
+            ) from exc
+
+    @app.get("/api/cloud/sessions")
+    async def list_cloud_sessions(workspace_id: str | None = None) -> dict[str, Any]:
+        client = _require_cloud_session_sync_client()
+        return await _forward_cloud_session_sync(
+            client.list_sessions(workspace_id=workspace_id)
+        )
+
+    @app.get("/api/cloud/sessions/{session_id}")
+    async def get_cloud_session(
+        session_id: str, workspace_id: str | None = None
+    ) -> dict[str, Any]:
+        client = _require_cloud_session_sync_client()
+        return await _forward_cloud_session_sync(
+            client.get_session(session_id, workspace_id=workspace_id)
+        )
+
+    @app.post("/api/cloud/sessions/{session_id}/sync", response_model=None)
+    async def sync_cloud_session(
+        session_id: str,
+        payload: CloudSessionSyncRequest = Body(default_factory=CloudSessionSyncRequest),
+    ) -> dict[str, Any] | JSONResponse:
+        client = _require_cloud_session_sync_client()
+        if not payload.opt_in:
+            raise HTTPException(status_code=400, detail="opt_in_required")
+        session = active_store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="session_not_found")
+        messages = active_store.list_session_messages(session_id, limit=200)
+        try:
+            return await client.sync_session(
+                session_id,
+                opt_in=payload.opt_in,
+                version=payload.version,
+                workspace_id=payload.workspace_id or session.project_id,
+                title=session.title,
+                messages=[m.model_dump() for m in messages],
+                retention_days=payload.retention_days,
+            )
+        except SessionVersionConflictError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": "session_version_conflict",
+                    "current_version": exc.current_version,
+                    "session": exc.server_session,
+                },
+            )
+        except SessionSyncError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Cloud API request failed: {exc}",
+            ) from exc
+
+    @app.delete("/api/cloud/sessions/{session_id}")
+    async def delete_cloud_session(
+        session_id: str, workspace_id: str | None = None
+    ) -> dict[str, Any]:
+        client = _require_cloud_session_sync_client()
+        return await _forward_cloud_session_sync(
+            client.delete_session(session_id, workspace_id=workspace_id)
+        )
 
     @app.get("/api/services/health")
     async def services_health() -> dict[str, Any]:
