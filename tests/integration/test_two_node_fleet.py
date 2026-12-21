@@ -47,9 +47,12 @@ class _SandboxProcess:
 
     def start(self) -> None:
         self.workspace.mkdir(parents=True, exist_ok=True)
+        node_tmp = self.log.parent / f".{self.node_id}-tmp"
+        node_tmp.mkdir(parents=True, exist_ok=True)
         self._log_stream = self.log.open("ab")
         env = {
             **os.environ,
+            "TMPDIR": str(node_tmp),
             "HOST": "0.0.0.0",
             "PORT": str(self.port),
             "WORKSPACE_ROOT": str(self.workspace),
@@ -65,12 +68,20 @@ class _SandboxProcess:
             "MCP_SANDBOX_TOKEN": self.token,
             "SANDBOX_FLEET_APPROVAL_SECRET": self.approval_secret,
         }
-        self.process = subprocess.Popen(
-            [
+        if os.environ.get("CI") or os.environ.get("SANDBOX_CHROME_NO_SANDBOX"):
+            env["SANDBOX_CHROME_NO_SANDBOX"] = "1"
+        sandbox_bin = os.environ.get("TRUSSIUM_SANDBOX_BIN", "").strip()
+        command = (
+            [sandbox_bin]
+            if sandbox_bin
+            else [
                 sys.executable,
                 "-c",
                 "from trussium_mcp_sandbox.app import main; main()",
-            ],
+            ]
+        )
+        self.process = subprocess.Popen(
+            command,
             env=env,
             stdout=self._log_stream,
             stderr=subprocess.STDOUT,
