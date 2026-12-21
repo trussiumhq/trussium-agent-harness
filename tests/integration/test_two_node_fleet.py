@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +42,7 @@ class _SandboxProcess:
         self.log = log
         self.process: subprocess.Popen[bytes] | None = None
         self._log_stream: Any = None
+        self._tmp_dir: Path | None = None
 
     @property
     def mcp_url(self) -> str:
@@ -47,9 +50,11 @@ class _SandboxProcess:
 
     def start(self) -> None:
         self.workspace.mkdir(parents=True, exist_ok=True)
+        self._tmp_dir = Path(tempfile.mkdtemp(prefix=f"{self.node_id}-"))
         self._log_stream = self.log.open("ab")
         env = {
             **os.environ,
+            "TMPDIR": str(self._tmp_dir),
             "HOST": "0.0.0.0",
             "PORT": str(self.port),
             "WORKSPACE_ROOT": str(self.workspace),
@@ -65,12 +70,20 @@ class _SandboxProcess:
             "MCP_SANDBOX_TOKEN": self.token,
             "SANDBOX_FLEET_APPROVAL_SECRET": self.approval_secret,
         }
-        self.process = subprocess.Popen(
-            [
+        if os.environ.get("CI") or os.environ.get("SANDBOX_CHROME_NO_SANDBOX"):
+            env["SANDBOX_CHROME_NO_SANDBOX"] = "1"
+        sandbox_bin = os.environ.get("TRUSSIUM_SANDBOX_BIN", "").strip()
+        command = (
+            [sandbox_bin]
+            if sandbox_bin
+            else [
                 sys.executable,
                 "-c",
                 "from trussium_mcp_sandbox.app import main; main()",
-            ],
+            ]
+        )
+        self.process = subprocess.Popen(
+            command,
             env=env,
             stdout=self._log_stream,
             stderr=subprocess.STDOUT,
@@ -107,6 +120,9 @@ class _SandboxProcess:
         if self._log_stream is not None:
             self._log_stream.close()
             self._log_stream = None
+        if self._tmp_dir is not None:
+            shutil.rmtree(self._tmp_dir, ignore_errors=True)
+            self._tmp_dir = None
 
 
 class _PageHandler(BaseHTTPRequestHandler):
