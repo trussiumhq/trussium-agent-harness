@@ -120,4 +120,4 @@ jobs:
           free -h
           find /tmp/pytest-of-runner -maxdepth 5 -type f -name '*.log' -print -exec tail -n 120 {} \; 2>/dev/null || true
           echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
