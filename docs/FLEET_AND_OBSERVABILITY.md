@@ -201,12 +201,12 @@ fixtures to continue validating explicit authentication, approval, and
 node-bound dispatch against two live Sandbox HTTP processes. This default CI
 mode does not prove multicast discovery. On a LAN-capable machine, run the test
 with `TRUSSIUM_REQUIRE_LIVE_MDNS=1` to fail instead of using fixtures when live
-advertisements are missing. Add `TRUSSIUM_REQUIRE_NATIVE_MDNS=1` to also require
-the host operating system to resolve the advertised `.local` names and to
-disable the loopback resolver shim. These strict modes validate same-host
-Sandbox processes; they still do not replace physical-device testing. A real
-Wi-Fi test with the internet gateway disconnected is still required before
-claiming that environment is validated.
+advertisements are missing. This strict mode also requires the host operating
+system to resolve the advertised `.local` names; it disables both service-record
+fixture fallback and the loopback resolver shim. The strict smoke test validates
+same-host Sandbox processes and native mDNS resolution on that machine; it does
+not replace physical-device testing. A real Wi-Fi test with the internet gateway
+disconnected is still required before claiming that environment is validated.
 See the Sandbox
 [fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
 for host firewall and listening requirements.
