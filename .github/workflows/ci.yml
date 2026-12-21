@@ -49,6 +49,28 @@ jobs:
           npx playwright install --with-deps chromium
           npm run test:e2e
 
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build container image
+        run: docker build -t trussium-agent-harness:test .
+      - name: Smoke test container health
+        run: |
+          docker run -d --name harness-smoke -p 8787:8787 \
+            -e TRUSSIUM_HARNESS_DB=/var/lib/trussium-harness/harness.db \
+            trussium-agent-harness:test
+          trap 'docker logs harness-smoke || true; docker rm -f harness-smoke || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8787/health/live; then
+              echo ""
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Container failed to become healthy" >&2
+          exit 1
+
   deploy:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
