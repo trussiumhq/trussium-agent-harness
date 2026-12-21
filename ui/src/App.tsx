@@ -498,6 +498,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const browserPreviewRef = useRef<HTMLImageElement | null>(null);
   const [computerPanel, setComputerPanel] = useState<"browser" | "desktop" | "files">("browser");
   const [computerCapabilities, setComputerCapabilities] = useState<string[]>([]);
+  const [computerCapabilityStatus, setComputerCapabilityStatus] = useState<{ target: string; available: boolean; capabilities: string[]; message: string | null } | null>(null);
   const [computerDiscoveryMessage, setComputerDiscoveryMessage] = useState<string | null>(null);
   const [desktopPreviewSrc, setDesktopPreviewSrc] = useState<string | null>(null);
   const desktopPreviewRef = useRef<HTMLImageElement | null>(null);
@@ -672,10 +673,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   useEffect(() => {
     let current = true;
     const nodeQuery = selectedFleetNodeId ? `?node_id=${encodeURIComponent(selectedFleetNodeId)}` : "";
+    setComputerCapabilities([]);
+    setComputerCapabilityStatus({ target: selectedFleetNodeId, available: false, capabilities: [], message: "Checking this computer’s Sandbox capabilities…" });
     void fetch(`${API_BASE}/api/computer/capabilities${nodeQuery}`)
-      .then(async (response) => response.json() as Promise<{ capabilities?: string[]; message?: string }>)
-      .then((data) => { if (current) { setComputerCapabilities(data.capabilities ?? []); setComputerDiscoveryMessage(data.message ?? null); } })
-      .catch(() => { if (current) { setComputerCapabilities([]); setComputerDiscoveryMessage("Could not contact the configured MCP Sandbox."); } });
+      .then(async (response) => response.json() as Promise<{ capabilities?: string[]; available?: boolean; message?: string | null }>)
+      .then((data) => { if (current) { const capabilities = data.capabilities ?? []; const message = data.message ?? null; setComputerCapabilities(capabilities); setComputerDiscoveryMessage(message); setComputerCapabilityStatus({ target: selectedFleetNodeId, available: data.available === true, capabilities, message }); } })
+      .catch(() => { if (current) { const message = "Could not contact the configured MCP Sandbox."; setComputerCapabilities([]); setComputerDiscoveryMessage(message); setComputerCapabilityStatus({ target: selectedFleetNodeId, available: false, capabilities: [], message }); } });
     return () => { current = false; };
   }, [selectedFleetNodeId, fleetNodes]);
   useEffect(() => {
@@ -2186,6 +2189,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
   const currentStop = stopRequest?.runId === runId ? stopRequest : null;
   const selectedFleetNode = fleetNodes.find((node) => node.node_id === selectedFleetNodeId) ?? null;
+  const currentComputerCapabilityStatus = computerCapabilityStatus?.target === selectedFleetNodeId ? computerCapabilityStatus : null;
   const browserAvailableOnTarget = computerCapabilities.includes("browser");
   const desktopAvailableOnTarget = computerCapabilities.includes("desktop");
   const filesAvailableOnTarget = computerCapabilities.includes("files");
@@ -4071,6 +4075,15 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   {fleetNodes.map((node) => <option key={node.node_id} value={node.node_id} disabled={!node.online}>{node.node_id}{node.online ? "" : " · Offline"}</option>)}
                 </select>
               </label>
+              {currentComputerCapabilityStatus && <div role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: 5, minHeight: 28, fontSize: 11, color: currentComputerCapabilityStatus.available ? "#94a3b8" : "#fbbf24" }}>
+                {currentComputerCapabilityStatus.available ? <>
+                  <span>Can do:</span>
+                  {(["browser", "desktop", "files"] as const).map((capability) => {
+                    const supported = currentComputerCapabilityStatus.capabilities.includes(capability);
+                    return <span key={capability} title={supported ? `${capability} is supported on this target` : `${capability} is not supported on this target`} style={{ padding: "2px 6px", borderRadius: 999, background: supported ? "rgba(34,197,94,.14)" : "rgba(148,163,184,.12)", color: supported ? "#86efac" : "#94a3b8", textTransform: "capitalize" }}>{capability}: {supported ? "ready" : "unavailable"}</span>;
+                  })}
+                </> : <span>{currentComputerCapabilityStatus.message ?? "Checking this computer’s Sandbox capabilities…"}</span>}
+              </div>}
               <details ref={runOptionsMenu} className="run-option-menu run-model-menu" title="Model settings" onKeyDown={closeDisclosureOnEscape}>
                 <summary aria-label="Model settings" className="run-option-trigger" onClick={() => reasoningMenu.current?.removeAttribute("open")}><span aria-hidden="true">▱</span><span>Model</span><strong>{selectedModel}</strong><span aria-hidden="true">⌄</span></summary>
                 <div className="run-option-popover">

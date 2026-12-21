@@ -302,6 +302,36 @@ def _explicit_tool_request(goal: str, available_names: set[str]) -> tuple[str | 
     return None, None
 
 
+def _explicit_missing_capability(goal: str, available_names: set[str]) -> str | None:
+    """Return a requested computer capability that this target cannot provide.
+
+    Only classify clear user intent. This lets the Harness explain a missing
+    capability before asking a model to improvise or claim that it succeeded.
+    """
+    lowered = goal.lower()
+    browser_requested = bool(
+        re.search(r"\b(browser|website|webpage|url)\b", lowered)
+        or "web page" in lowered
+        or "fill a form" in lowered
+        or "open a page" in lowered
+    )
+    desktop_requested = any(
+        phrase in lowered
+        for phrase in ("desktop", "screen", "window", "mouse", "keyboard", "computer use", "open the app")
+    )
+    file_requested = any(
+        phrase in lowered
+        for phrase in ("read file", "open file", "search files", "find in the repo", "inspect the file")
+    )
+    if browser_requested and not (available_names & _BROWSER_TOOL_NAMES):
+        return "browser"
+    if desktop_requested and not (available_names & _DESKTOP_TOOL_NAMES):
+        return "desktop"
+    if file_requested and not (available_names & {"read_file", "search_files"}):
+        return "files"
+    return None
+
+
 def _supports_reasoning(model: str) -> bool:
     low = model.strip().lower()
     return any(
@@ -864,6 +894,39 @@ class AgentHarness:
         available_tool_names = {
             str(tool.get("name")) for tool in tools if isinstance(tool.get("name"), str)
         }
+        missing_capability = _explicit_missing_capability(goal, available_tool_names)
+        if missing_capability:
+            labels = {
+                "browser": "browser automation",
+                "desktop": "desktop control",
+                "files": "workspace file access",
+            }
+            advertised = sorted({
+                capability
+                for name in available_tool_names
+                for capability, names in (
+                    ("browser", _BROWSER_TOOL_NAMES),
+                    ("desktop", _DESKTOP_TOOL_NAMES),
+                    ("files", {"read_file", "write_file", "edit_file", "list_files", "search_files"}),
+                )
+                if name in names
+            })
+            available_text = ", ".join(advertised) if advertised else "no computer tools"
+            message = (
+                f"This computer cannot do {labels[missing_capability]} with its current MCP Sandbox. "
+                f"It currently exposes: {available_text}. Choose a computer that advertises "
+                f"{missing_capability}, or enable that capability on this Sandbox and reconnect. "
+                "No action was run."
+            )
+            self._emit({
+                "type": "error",
+                "step": 0,
+                "agent": "coding",
+                "code": "requested_capability_unavailable",
+                "capability": missing_capability,
+                "message": message,
+            })
+            return AgentRunResult(status="error", steps=0, final_answer=message)
         requested_tool, unavailable_requested_tool = _explicit_tool_request(
             goal, available_tool_names
         )

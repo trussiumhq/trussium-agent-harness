@@ -105,6 +105,14 @@ that node's configured `WORKSPACE_ROOT`. The panel does not expose write or
 shell controls. For **This computer**, the same capabilities are discovered
 from the locally configured Sandbox.
 
+The composer reports the selected target's live Browser, Desktop, and Files
+capabilities. If a request clearly needs a capability that target does not
+advertise, the Harness returns an explicit unsupported message with the current
+capabilities and next steps before asking the model to act. This is an
+availability hint from the selected Sandbox; a capability can still fail at
+runtime if its underlying browser or desktop session stops working. Failed
+actions are reported as failures and are never described as completed.
+
 Run history includes the selected `node_id` on emitted action events and records
 an `approval_decision` event with the run ID, node, tool, and approved/denied
 result. Direct Desktop and Files panel actions performed during an active run

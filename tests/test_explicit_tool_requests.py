@@ -101,6 +101,29 @@ def test_explicit_tool_request_fails_without_claiming_unverified_result() -> Non
     assert any(event.get("code") == "requested_tool_not_called" for event in events)
 
 
+def test_unsupported_browser_request_gets_actionable_message_before_model_call() -> None:
+    runtime = _Runtime([])
+    sandbox = _Sandbox()
+    events: list[dict[str, Any]] = []
+
+    result = AgentHarness(
+        _config(), trussium_client=runtime, sandbox_client=sandbox, on_event=events.append
+    ).run("Open a browser page and fill the contact form.")
+
+    assert result.status == "error"
+    assert "cannot do browser automation" in result.final_answer
+    assert "currently exposes: files" in result.final_answer
+    assert "enable that capability" in result.final_answer
+    assert "No action was run." in result.final_answer
+    assert runtime.payloads == []
+    assert sandbox.calls == []
+    assert any(
+        event.get("code") == "requested_capability_unavailable"
+        and event.get("capability") == "browser"
+        for event in events
+    )
+
+
 def test_explicit_tool_request_dispatches_nested_inline_json_arguments() -> None:
     runtime = _Runtime([
         {"choices": [{"message": {
