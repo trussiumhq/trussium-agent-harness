@@ -15,7 +15,7 @@ Trussium Agent Harness is the chat and agent workspace for Trussium. It provides
 - Optional image attachments, vision model selection, and rendered Markdown/code responses.
 - Live run status, step and usage reporting, approval prompts, cancellation, and run detail history.
 - A local MCP sandbox connection for filesystem and command tools, with approval behavior controlled by the harness and sandbox.
-- Optional private-network fleet control: discover MCP Sandbox workstations on the local link using opt-in mDNS/DNS-SD, explicitly authenticate and connect a node, choose a run target, review remote approvals, and inspect node-bound Browser, Desktop, and Files capabilities. Discovery does not require internet and does not establish trust. Fleet setup and the current observability contract are documented in [Fleet computer use](docs/FLEET_AND_OBSERVABILITY.md).
+- Optional private-network fleet control: automatically discover MCP Sandbox workstations on the local link using mDNS/DNS-SD, explicitly authenticate and connect a node, choose a run target, review remote approvals, and inspect node-bound Browser, Desktop, and Files capabilities. Discovery does not require internet or IP address exchange and does not establish trust. Fleet setup and the current observability contract are documented in [Fleet computer use](docs/FLEET_AND_OBSERVABILITY.md).
 - Browser based and Tauri desktop UI builds. The desktop wrapper connects to the harness service; it does not bundle the Python backend or model services.
 
 The harness is the interaction and orchestration layer. The Trussium runtime performs model inference and policy controlled execution; MCP sandbox and Ollama are separate optional services.

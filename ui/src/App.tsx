@@ -629,8 +629,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetApprovalSecretInput, setFleetApprovalSecretInput] = useState("");
   const [fleetTagsInput, setFleetTagsInput] = useState("");
   const [fleetMessage, setFleetMessage] = useState("");
-  const [fleetDiscoveryEnabled, setFleetDiscoveryEnabled] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_enabled") === "true");
-  const [fleetDiscoveryInterface, setFleetDiscoveryInterface] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_interface") ?? "");
+  const [fleetDiscoveryEnabled, setFleetDiscoveryEnabled] = useState(() => window.localStorage.getItem("trussium_fleet_discovery_enabled") !== "false");
   const [discoveredFleetNodes, setDiscoveredFleetNodes] = useState<DiscoveredFleetNode[]>([]);
   const [fleetDiscoveryBusy, setFleetDiscoveryBusy] = useState(false);
   const [fleetDiscoveryMessage, setFleetDiscoveryMessage] = useState("");
@@ -654,14 +653,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setFleetDiscoveryMessage("Scanning this local network…");
     try {
       const query = new URLSearchParams({ timeout_seconds: "1.5" });
-      if (fleetDiscoveryInterface.trim()) query.set("interface", fleetDiscoveryInterface.trim());
       const res = await fetch(`/api/nodes/discovered?${query.toString()}`);
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
       setDiscoveredFleetNodes(data.nodes ?? []);
-      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, Sandbox discovery is enabled, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; manual endpoint entry remains available below.");
+      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
     } catch (error) {
-      setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. Manual endpoint entry remains available below.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. Manual endpoint entry remains available below.");
+      setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.");
       setDiscoveredFleetNodes([]);
     } finally {
       setFleetDiscoveryBusy(false);
@@ -693,7 +691,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     // Keep local discovery fresh while the Fleet panel is open. Each API scan
     // is bounded to 1.5 seconds and replaces the previous untrusted hint list,
     // so nodes whose advertisements disappear are removed on the next scan.
-    // Discovery remains opt-in and never connects or selects a node.
+    // Discovery starts by default and never connects or selects a node.
     let inFlight = false;
     const scan = async () => {
       if (inFlight) return;
@@ -707,7 +705,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     void scan();
     const timer = window.setInterval(() => { void scan(); }, 30000);
     return () => window.clearInterval(timer);
-  }, [settingsOpen, settingsSection, fleetDiscoveryEnabled, fleetDiscoveryInterface]);
+  }, [settingsOpen, settingsSection, fleetDiscoveryEnabled]);
   const checkForUpdates = async () => {
     if (!isTauri || !updatesEnabled) return;
     setUpdateMessage("");
@@ -4539,26 +4537,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       <div><strong style={{ fontSize: 14 }}>Local network discovery</strong><div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, color: fleetDiscoveryBusy ? "#93c5fd" : "#94a3b8", fontSize: 11 }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: fleetDiscoveryBusy ? "#3b82f6" : fleetDiscoveryEnabled ? "#64748b" : "#64748b" }} />{fleetDiscoveryBusy ? "Scanning this network…" : fleetDiscoveryEnabled ? "Discovery enabled · refreshes every 30 seconds while open" : "Discovery off"}</div></div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Enable LAN discovery</label>
-                      <button type="button" disabled={!fleetDiscoveryEnabled || fleetDiscoveryBusy} onClick={() => { void refreshDiscoveredFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.45)", background: "transparent", color: "inherit", fontSize: 12, cursor: fleetDiscoveryEnabled && !fleetDiscoveryBusy ? "pointer" : "not-allowed", opacity: fleetDiscoveryEnabled ? 1 : 0.55 }}>{fleetDiscoveryBusy ? "Scanning…" : "Scan local network"}</button>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}><input type="checkbox" checked={fleetDiscoveryEnabled} onChange={(event) => { const enabled = event.target.checked; setFleetDiscoveryEnabled(enabled); window.localStorage.setItem("trussium_fleet_discovery_enabled", String(enabled)); if (!enabled) { setDiscoveredFleetNodes([]); setFleetDiscoveryMessage("Discovery is off."); } }} />Discover computers automatically</label>
+                      <button type="button" disabled={!fleetDiscoveryEnabled || fleetDiscoveryBusy} onClick={() => { void refreshDiscoveredFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.45)", background: "transparent", color: "inherit", fontSize: 12, cursor: fleetDiscoveryEnabled && !fleetDiscoveryBusy ? "pointer" : "not-allowed", opacity: fleetDiscoveryEnabled ? 1 : 0.55 }}>{fleetDiscoveryBusy ? "Scanning…" : "Scan again"}</button>
                     </div>
                   </div>
-                  <label style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 4, maxWidth: 480, fontSize: 11, color: "#cbd5e1" }}>Limit discovery to this interface IP (optional)<input aria-label="Discovery interface IP" type="text" inputMode="decimal" placeholder="e.g. 192.168.1.20" value={fleetDiscoveryInterface} onChange={(event) => { setFleetDiscoveryInterface(event.target.value); window.localStorage.setItem("trussium_fleet_discovery_interface", event.target.value); }} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
-                  <div style={{ display: "flex", alignItems: "flex-start", gap: 7, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)", color: "#94a3b8", fontSize: 11 }}><span aria-hidden="true">ⓘ</span><span>Discovery uses mDNS on your local network only. It does not connect a computer or grant access. Discovered details are unauthenticated hints; you must verify each node before use. Internet access is not required.</span></div>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 7, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)", color: "#94a3b8", fontSize: 11 }}><span aria-hidden="true">ⓘ</span><span>Computers are found by their local mDNS names; no IP address needs to be entered or shared. Discovery does not connect a computer or grant access. Verify each node before use. Internet access is not required.</span></div>
                   {fleetDiscoveryMessage && <div role="status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
                   {discoveredFleetNodes.map((node) => {
-                    const alreadyConnected = fleetNodes.some((registered) => registered.node_id === node.node_id);
+                    const registeredNode = fleetNodes.find((registered) => registered.node_id === node.node_id);
+                    const alreadyConnected = registeredNode?.online === true;
                     return <article key={`${node.node_id}:${node.hostname}`} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.2)" }}>
                       <div style={{ minWidth: 0 }}>
                         <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{node.hostname}</strong>
-                        <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 3, overflowWrap: "anywhere" }}>ID: {node.node_id} · Endpoint: {node.endpoint_hostname}:{node.port}{node.addresses.length ? ` · LAN IP: ${node.addresses.join(", ")}` : " · address resolved by mDNS"}</div>
+                        <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 3, overflowWrap: "anywhere" }}>ID: {node.node_id} · Endpoint: {node.endpoint_hostname}:{node.port} · resolved by mDNS</div>
                         <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
                           <span style={{ fontSize: 10, color: "#94a3b8" }}>Advertised capabilities</span>
                           {node.capabilities.length ? node.capabilities.map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>) : <span style={{ fontSize: 10, color: "#94a3b8" }}>Not reported</span>}
                           <span style={{ fontSize: 10, color: "#fbbf24" }}>Not authenticated · Not connected</span>
                         </div>
                       </div>
-                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetMessage(`Enter this node’s credentials to authenticate ${node.hostname}. It will not be selected for a run automatically.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : "Connect"}</button>
+                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetMessage(`${registeredNode ? "Re-enter" : "Enter"} this node’s credentials to authenticate ${node.hostname}. It will not be selected for a run automatically.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : registeredNode ? "Reconnect" : "Connect"}</button>
                     </article>;
                   })}
                 </section>
