@@ -207,6 +207,48 @@ test("LAN discovery is opt-in, unauthenticated until explicit credential verific
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test("enabled LAN discovery refreshes periodically and removes stale hints", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  let scans = 0;
+  await page.addInitScript(() => {
+    window.localStorage.setItem("trussium_fleet_discovery_enabled", "true");
+  });
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => {
+    scans += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ nodes: scans === 1 ? [{
+        node_id: "worker-lan",
+        hostname: "worker-lan.local",
+        endpoint_hostname: "worker-lan-f00d.local",
+        port: 8080,
+        scheme: "http",
+        endpoint: "http://worker-lan-f00d.local:8080/v1/mcp",
+        addresses: ["192.168.1.43"],
+        capabilities: ["files"],
+        status: "discovered",
+        authenticated: false,
+      }] : [] }),
+    });
+  });
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByText("worker-lan.local", { exact: true })).toBeVisible();
+  expect(scans).toBe(1);
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("No Sandbox computers found.")).toBeVisible();
+  await expect(page.getByText("worker-lan.local", { exact: true })).toHaveCount(0);
+  expect(scans).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
 test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.route("**/api/nodes/health", async (route) => route.fulfill({
