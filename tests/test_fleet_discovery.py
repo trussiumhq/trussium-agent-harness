@@ -80,6 +80,55 @@ def test_friendly_hostname_is_separate_from_unique_mdns_endpoint() -> None:
     assert record["endpoint"] == "http://studio-mac-a1b2c3d4e5.local:8080/v1/mcp"
 
 
+def test_discovery_keeps_nodes_with_duplicate_friendly_hostnames() -> None:
+    service_names = [
+        "node-a._trussium-mcp._tcp.local.",
+        "node-b._trussium-mcp._tcp.local.",
+    ]
+    service_infos = {
+        service_names[0]: _service_info(
+            node_id=b"node-a", server_name=b"studio-mac-a1b2c3d4e5.local."
+        ),
+        service_names[1]: _service_info(
+            node_id=b"node-b", server_name=b"studio-mac-b2c3d4e5f6.local."
+        ),
+    }
+
+    class FakeZeroconf:
+        def get_service_info(self, _service_type: str, name: str, timeout: int) -> Any:
+            assert timeout <= 700
+            return service_infos[name]
+
+        def close(self) -> None:
+            return None
+
+    class FakeBrowser:
+        def __init__(self, _zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            assert service_type == fleet_discovery.SERVICE_TYPE
+            for name in service_names:
+                listener.add_service(_zc, service_type, name)
+
+        def cancel(self) -> None:
+            return None
+
+    nodes = fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    )
+
+    assert [node["node_id"] for node in nodes] == ["node-a", "node-b"]
+    assert [node["hostname"] for node in nodes] == [
+        "studio-mac.local",
+        "studio-mac.local",
+    ]
+    assert [node["endpoint_hostname"] for node in nodes] == [
+        "studio-mac-a1b2c3d4e5.local",
+        "studio-mac-b2c3d4e5f6.local",
+    ]
+    assert all(node["authenticated"] is False for node in nodes)
+
+
 def test_discovery_listener_removes_records_and_closes_browser() -> None:
     info = _service_info()
 
