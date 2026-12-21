@@ -138,7 +138,11 @@ same selected node; a failed or offline target is not redirected to the hub's
 local sandbox. These checks mitigate cross-site requests; they are not a
 substitute for network-level authentication.
 
-LAN discovery is optional and only runs after the user requests a scan. It uses
+LAN discovery is optional and disabled by default. When enabled in Harness
+**Settings → Fleet**, it scans immediately and refreshes every 30 seconds while
+the Fleet settings page is open; **Scan local network** requests an additional
+scan. Each result replaces the previous untrusted hint list, so nodes whose
+advertisements disappear are removed on the next refresh. Discovery uses
 mDNS/DNS-SD on the local link, not subnet scans. A discovered node is never
 trusted or connected automatically; the user must provide its credentials, and
 the Harness authenticates its node ID and hostname before saving it. Pairing
@@ -173,8 +177,9 @@ rule is scoped to the private LAN rather than a public network. Both devices
 must be on the same link and the access point must permit peer-to-peer multicast
 and client traffic.
 
-In Harness **Settings → Fleet**, enable discovery, scan, verify the friendly
-hostname and stable node ID, then explicitly connect using that node's
+In Harness **Settings → Fleet**, enable discovery, wait for its initial scan or
+request one manually, verify the friendly hostname and stable node ID, then
+explicitly connect using that node's
 credentials. For an HTTP advertisement, acknowledge the plaintext-transport
 warning only on a trusted private network: the bearer token and tool traffic are
 not encrypted. Prefer HTTPS with a trusted certificate whose SAN includes the
