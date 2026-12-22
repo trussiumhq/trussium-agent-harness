@@ -302,7 +302,7 @@ test("unavailable LAN discovery explains multicast blockers and keeps manual set
   await page.goto("/settings/fleet");
   await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
 
-  const scanStatus = page.getByRole("status");
+  const scanStatus = page.getByRole("status", { name: "LAN discovery status" });
   await expect(scanStatus).toContainText("Check local multicast access, UDP 5353, and Wi-Fi client isolation");
   await expect(scanStatus).toContainText("A local hostname can be entered below if needed");
   await expect(page.getByLabel("MCP endpoint")).toBeVisible();

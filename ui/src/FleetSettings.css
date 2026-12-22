@@ -1,0 +1,66 @@
+/* Keep Fleet controls usable in the narrow right-side/mobile settings view. */
+.settings-fleet-content,
+.settings-fleet-content > section,
+.settings-fleet-content > section > * {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.fleet-cloud-repo-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 8px;
+}
+.fleet-cloud-repo-picker > *,
+.fleet-cloud-provision-row > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.fleet-cloud-provision-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 0.35fr) auto;
+  gap: 8px;
+}
+.fleet-cloud-sandbox-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fleet-cloud-sandbox-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fleet-cloud-sandbox-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fleet-refresh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fleet-refresh-row > p { min-width: 0; overflow-wrap: anywhere; }
+.fleet-discovered-node {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+@media (max-width: 620px) {
+  .fleet-cloud-repo-picker { grid-template-columns: minmax(0, 1fr); }
+  .fleet-cloud-provision-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .fleet-cloud-provision-row > input:first-child { grid-column: 1 / -1; }
+  .fleet-cloud-provision-row > button { grid-column: 1 / -1; width: 100%; }
+  .fleet-cloud-sandbox-actions { width: 100%; }
+  .fleet-cloud-sandbox-actions > button { flex: 1 1 110px; }
+  .fleet-refresh-row { align-items: stretch; flex-direction: column; }
+  .fleet-refresh-row > button { align-self: flex-start; }
+  .fleet-discovered-node { grid-template-columns: minmax(0, 1fr); }
+  .fleet-discovered-node > button { justify-self: start; }
+}

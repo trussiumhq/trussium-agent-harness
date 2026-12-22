@@ -4467,7 +4467,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <section aria-label="Cloud Sandboxes" style={{ display: "grid", gap: 10, padding: 14, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 12 }}>
                   <strong style={{ fontSize: 13 }}>Cloud Sandboxes (Hosted Environments)</strong>
                   {githubConnector.repos.length > 0 && (
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 8 }}>
+                    <div className="fleet-cloud-repo-picker">
                       <input type="text" aria-label="Filter GitHub repositories" placeholder="Filter repos…" value={githubRepoFilter} onChange={(e) => setGithubRepoFilter(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                       <select
                         aria-label="Select GitHub repository"
@@ -4490,7 +4490,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       </select>
                     </div>
                   )}
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+                  <div className="fleet-cloud-provision-row">
                     <input type="text" placeholder="Git repo URL (e.g. https://github.com/org/repo)" value={sandboxRepoInput} onChange={(e) => setSandboxRepoInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <input type="text" placeholder="Branch" value={sandboxBranchInput} onChange={(e) => setSandboxBranchInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <button type="button" onClick={async () => {
@@ -4511,9 +4511,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   {cloudSandboxLoading && <div role="status">Loading hosted sandboxes…</div>}
                   {cloudSandboxError && <div role="alert">{cloudSandboxError} <button type="button" onClick={() => void refreshCloudSandboxes()}>Retry</button></div>}
                   {cloudSandboxes.map((s) => (
-                    <div key={s.sandbox_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, paddingTop: 4, gap: 8, flexWrap: "wrap" }}>
+                    <div key={s.sandbox_id} className="fleet-cloud-sandbox-row" style={{ fontSize: 12, paddingTop: 4 }}>
                       <span><strong>{s.sandbox_id}</strong> · {s.status}{s.repo_url ? ` · ${s.repo_url} (${s.branch ?? "main"})` : ""}</span>
-                      <div style={{ display: "flex", gap: 6 }}>
+                      <div className="fleet-cloud-sandbox-actions">
                         <button type="button" onClick={() => setReviewSource({
                           kind: "sandboxes", id: s.sandbox_id, label: s.sandbox_id, branch: s.branch,
                         })} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.4)", background: "transparent", color: "inherit", cursor: "pointer" }}>Review changes</button>
@@ -4542,7 +4542,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 7, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)", color: "#94a3b8", fontSize: 11 }}><span aria-hidden="true">ⓘ</span><span>Computers are found by their local mDNS names; no IP address needs to be entered or shared. Discovery does not connect a computer or grant access. Verify each node before use. Internet access is not required.</span></div>
-                  {fleetDiscoveryMessage && <div role="status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
+                  {fleetDiscoveryMessage && <div role="status" aria-label="LAN discovery status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
                   {discoveredFleetNodes.map((node) => {
                     const registeredNode = fleetNodes.find((registered) => registered.node_id === node.node_id);
                     const alreadyConnected = registeredNode?.online === true;
@@ -4560,7 +4560,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </article>;
                   })}
                 </section>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div className="fleet-refresh-row">
                   <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use unique <code>MCP_SANDBOX_TOKEN</code> and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> values for each node, and connect over a trusted private network. This hub stores both credentials locally and never returns them from its API.</p>
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
