@@ -12,7 +12,8 @@ This guide covers deploying **Trussium Agent Harness** and its companion service
 
 ## Prerequisites
 
-- **Python**: 3.11+ (with `uv` or `venv`)
+- **Python**: 3.12+ (with `uv` or `venv`) for the Harness service
+- **Rust**: 1.86+ and Cargo for building the MCP Sandbox from source
 - **Node.js**: 20+ (only needed if rebuilding `ui/` from source)
 - **Ollama** (optional, for local models such as `qwen2.5-coder:7b` and `qwen3-vl:2b`)
 
@@ -34,16 +35,18 @@ cd ui && npm ci && npm run build && cd ..
 ```bash
 git clone https://github.com/trussiumhq/trussium-mcp-sandbox.git
 cd trussium-mcp-sandbox
-uv venv .venv
-uv pip install -e .
+cargo build --release --locked --manifest-path rust/Cargo.toml
 
 WORKSPACE_ROOT=/path/to/your/workspace \
-MCP_SANDBOX_TOKEN=change-me-to-a-strong-token \
-  .venv/bin/trussium-mcp-sandbox --port 8080
+SANDBOX_NODE_ID=worker-1 \
+MCP_SANDBOX_TOKEN=replace-with-a-unique-random-token \
+SANDBOX_NODE_TOKEN=replace-with-the-same-token \
+SANDBOX_FLEET_APPROVAL_SECRET=replace-with-a-unique-32-byte-or-longer-secret \
+  rust/target/release/trussium-mcp-sandbox-rs
 ```
 
 > [!IMPORTANT]
-> Always set `MCP_SANDBOX_TOKEN` in production and configure the matching token in **Settings → Runtime** (`mcp_sandbox_token`) inside the Harness UI.
+> The Rust Sandbox listens on `0.0.0.0:8080` by default. Keep it behind a trusted network boundary, use a unique bearer token and approval secret per node, and configure the same credentials when explicitly connecting it in **Settings → Fleet**. With a node ID and token configured, LAN mDNS advertising is enabled by default. Do not use the placeholder values above as production credentials.
 
 ## 3. Start Local Models (Optional)
 

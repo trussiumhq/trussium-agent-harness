@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://docs.trussiumhq.com/agent-harness/">Trussium harness documentation</a> · <a href="https://trussiumhq.com/download">Downloads</a> · <a href="https://github.com/trussiumhq/trussium-agent-harness/releases">Releases</a></p>
 
-Trussium Agent Harness is the chat and agent workspace for Trussium. It provides projects and sessions, model and provider settings, run progress, tool approvals, and a web UI. The Python service stores local data in SQLite and serves the built React UI. The Tauri project in `ui/src-tauri/` wraps that UI for desktop builds.
+Trussium Agent Harness is the chat and agent workspace for Trussium. It provides projects and sessions, model and provider settings, run progress, tool approvals, and a web UI. The Harness control-plane service is Python and stores local data in SQLite; computer tools run through the separate Rust-based Trussium MCP Sandbox. The Tauri project in `ui/src-tauri/` wraps the UI for desktop builds.
 
 ## What it provides
 
@@ -145,7 +145,7 @@ See the [self hosted deployment guide](docs/SELF_HOSTED_DEPLOYMENT.md) for a ser
 
 ## Desktop and releases
 
-The desktop project is a Tauri shell around the UI. It does not bundle the Python runtime, MCP sandbox, or Ollama. Connect it to a running local or cloud service before using those capabilities.
+The desktop project is a Tauri shell around the UI. It does not bundle the Python Harness service, Rust MCP Sandbox, or Ollama. Connect it to a running local or cloud service before using those capabilities.
 
 The [latest stable release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest) contains source and hosted UI bundles and may include unsigned native installers. Checksums and GitHub provenance help verify artifact integrity and build origin; they are not platform code signatures. macOS installers are not notarized, and Windows is excluded from stable releases until SignPath signing is configured. [Unsigned desktop previews](https://github.com/trussiumhq/trussium-agent-harness/releases/tag/desktop-preview) remain separate from stable downloads.
 
