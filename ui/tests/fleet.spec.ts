@@ -310,3 +310,57 @@ test("unavailable LAN discovery explains multicast blockers and keeps manual set
   await expect(page.getByLabel("MCP endpoint")).toHaveValue("http://worker.local:8080/v1/mcp");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
+
+test("desktop Fleet layout stays within the viewport and a run targets only the explicitly selected node", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "desktop-fleet-node",
+      mcp_url: "http://desktop-fleet-node.local:8080/v1/mcp",
+      online: true,
+      last_seen: "2026-12-22T18:00:00Z",
+      capabilities: ["files"],
+      info: { os: "linux", arch: "x86_64", cpu_count: 8, capabilities: ["files"] },
+    }] }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
+
+  let submittedRun: Record<string, unknown> | null = null;
+  await page.route("**/api/runs", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    submittedRun = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "fleet_node_offline" }),
+    });
+  });
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
+  await expect(page.getByRole("article").getByText("desktop-fleet-node", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+  await page.getByRole("button", { name: "Close settings" }).click();
+
+  const target = page.getByRole("combobox", { name: "Run on computer" });
+  await expect(target).toHaveValue("");
+  await expect(target.locator("option").nth(1)).toContainText("desktop-fleet-node");
+  await expect(target.locator("option").nth(1)).toBeEnabled();
+  await target.selectOption("desktop-fleet-node");
+  await expect(target).toHaveValue("desktop-fleet-node");
+
+  const goalInput = page.getByPlaceholder(/Describe the outcome you want/);
+  await goalInput.fill("Summarize the repository");
+  await page.getByRole("button", { name: "Run agent" }).click();
+  await expect.poll(() => submittedRun).not.toBeNull();
+  expect(submittedRun).toMatchObject({ goal: "Summarize the repository", node_id: "desktop-fleet-node" });
+  await expect(page.getByText(/run request was rejected \(HTTP 409\)/i)).toBeVisible();
+  await expect(goalInput).toHaveValue("Summarize the repository");
+});
