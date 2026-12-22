@@ -177,6 +177,8 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await page.goto("/settings/fleet");
   const enableDiscovery = page.getByLabel("Discover computers automatically");
   await expect(enableDiscovery).toBeChecked();
+  await expect(page.getByRole("status", { name: "LAN discovery status" })).toContainText("unverified Sandbox advertisement");
+  await expect(page.getByRole("status", { name: "LAN discovery status" })).toContainText("Discovery does not authenticate or connect nodes");
   await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText(/no IP address needs to be entered or shared/)).toBeVisible();

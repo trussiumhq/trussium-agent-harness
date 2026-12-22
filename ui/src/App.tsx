@@ -666,7 +666,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
       setDiscoveredFleetNodes(data.nodes ?? []);
-      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
+      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} unverified Sandbox ${data.nodes.length === 1 ? "advertisement" : "advertisements"}. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
     } catch (error) {
       setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.");
       setDiscoveredFleetNodes([]);
