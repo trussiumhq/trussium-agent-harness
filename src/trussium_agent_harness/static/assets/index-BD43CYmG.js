@@ -539,7 +539,7 @@ Error generating stack: `+a.message+`
         .settings-footer { grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${p?"#f8fafc":"#111827"}; }
         .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
         .settings-fleet-content { width: 100%; max-width: 100%; min-width: 0; }
-        .settings-fleet-content > section { width: 100%; max-width: 100%; min-width: 0; }
+        .settings-fleet-content > section { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
         .settings-fleet-content > section[aria-label="Cloud Sandboxes"] input,
         .settings-fleet-content > section[aria-label="Cloud Sandboxes"] select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
         .fleet-cloud-repo-picker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px; min-width: 0; }
