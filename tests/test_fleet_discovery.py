@@ -311,6 +311,47 @@ def test_discovery_listener_refreshes_changed_addresses_for_existing_service() -
     assert nodes[0]["endpoint_hostname"] == "studio-mac.local"
 
 
+def test_discovery_listener_replaces_record_when_friendly_hostname_changes() -> None:
+    service_name = "node-a._trussium-mcp._tcp.local."
+    current_info = _service_info(
+        server_name=b"node-a-unique.local.", addresses=["192.168.1.42"]
+    )
+
+    class FakeZeroconf:
+        def get_service_info(self, _service_type: str, _name: str, timeout: int) -> Any:
+            assert timeout <= 700
+            return current_info
+
+        def close(self) -> None:
+            return None
+
+    class FakeBrowser:
+        def __init__(self, _zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            assert service_type == fleet_discovery.SERVICE_TYPE
+            listener.add_service(_zc, service_type, service_name)
+            nonlocal current_info
+            current_info = _service_info(
+                server_name=b"node-a-unique.local.", addresses=["192.168.1.43"]
+            )
+            current_info.properties[b"hostname"] = b"renamed-node.local"
+            listener.update_service(_zc, service_type, service_name)
+
+        def cancel(self) -> None:
+            return None
+
+    nodes = fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    )
+
+    assert len(nodes) == 1
+    assert nodes[0]["node_id"] == "node-a"
+    assert nodes[0]["hostname"] == "renamed-node.local"
+    assert nodes[0]["endpoint_hostname"] == "node-a-unique.local"
+    assert nodes[0]["addresses"] == ["192.168.1.43"]
+
+
 def test_discovery_timeout_and_interface_are_bounded() -> None:
     with pytest.raises(ValueError, match="between 0.25 and 5 seconds"):
         fleet_discovery.discover_sandbox_nodes(timeout_seconds=5.1)
