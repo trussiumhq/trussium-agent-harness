@@ -129,6 +129,119 @@ def test_discovery_keeps_nodes_with_duplicate_friendly_hostnames() -> None:
     assert all(node["authenticated"] is False for node in nodes)
 
 
+def test_discovery_drops_conflicting_records_with_duplicate_stable_node_id() -> None:
+    service_names = [
+        "node-a-one._trussium-mcp._tcp.local.",
+        "node-a-two._trussium-mcp._tcp.local.",
+        "node-b._trussium-mcp._tcp.local.",
+    ]
+    service_infos = {
+        service_names[0]: _service_info(
+            node_id=b"node-a", server_name=b"node-a-one.local.",
+            addresses=["192.168.1.41"],
+        ),
+        service_names[1]: _service_info(
+            node_id=b"node-a", server_name=b"node-a-two.local.",
+            addresses=["192.168.1.42"],
+        ),
+        service_names[2]: _service_info(
+            node_id=b"node-b", server_name=b"node-b.local.",
+            addresses=["192.168.1.43"],
+        ),
+    }
+
+    class FakeZeroconf:
+        def get_service_info(self, _service_type: str, name: str, timeout: int) -> Any:
+            return service_infos[name]
+
+        def close(self) -> None:
+            return None
+
+    class FakeBrowser:
+        def __init__(self, zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            for name in service_names:
+                listener.add_service(zc, service_type, name)
+
+        def cancel(self) -> None:
+            return None
+
+    nodes = fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    )
+
+    assert [node["node_id"] for node in nodes] == ["node-b"]
+    assert nodes[0]["endpoint_hostname"] == "node-b.local"
+
+
+def test_discovery_deduplicates_identical_advertisements() -> None:
+    service_names = [
+        "node-a-one._trussium-mcp._tcp.local.",
+        "node-a-alias._trussium-mcp._tcp.local.",
+    ]
+    service_info = _service_info(
+        node_id=b"node-a", server_name=b"node-a.local.",
+        addresses=["192.168.1.41", "192.168.1.41"],
+    )
+
+    class FakeZeroconf:
+        def get_service_info(self, _service_type: str, _name: str, timeout: int) -> Any:
+            return service_info
+
+        def close(self) -> None:
+            return None
+
+    class FakeBrowser:
+        def __init__(self, zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            for name in service_names:
+                listener.add_service(zc, service_type, name)
+
+        def cancel(self) -> None:
+            return None
+
+    nodes = fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    )
+    assert len(nodes) == 1
+    assert nodes[0]["node_id"] == "node-a"
+
+
+def test_discovery_drops_stable_id_with_conflicting_resolved_addresses() -> None:
+    service_names = ["one._trussium-mcp._tcp.local.", "two._trussium-mcp._tcp.local."]
+    service_infos = {
+        service_names[0]: _service_info(
+            node_id=b"node-a", server_name=b"node-a.local.", addresses=["192.168.1.41"]
+        ),
+        service_names[1]: _service_info(
+            node_id=b"node-a", server_name=b"node-a.local.", addresses=["192.168.1.42"]
+        ),
+    }
+
+    class FakeZeroconf:
+        def get_service_info(self, _service_type: str, name: str, timeout: int) -> Any:
+            return service_infos[name]
+
+        def close(self) -> None:
+            return None
+
+    class FakeBrowser:
+        def __init__(self, zc: FakeZeroconf, service_type: str, listener: Any) -> None:
+            for name in service_names:
+                listener.add_service(zc, service_type, name)
+
+        def cancel(self) -> None:
+            return None
+
+    assert fleet_discovery.discover_sandbox_nodes(
+        timeout_seconds=0.25,
+        zeroconf_factory=FakeZeroconf,
+        browser_factory=FakeBrowser,
+    ) == []
+
+
 def test_discovery_listener_removes_records_and_closes_browser() -> None:
     info = _service_info()
 
@@ -317,6 +430,22 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
     assert [node["node_id"] for node in client.get("/api/nodes").json()["nodes"]] == [
         "node-a"
     ]
+
+    # Explicit reauthentication of the same stable ID and authenticated
+    # hostname remains supported so users can rotate saved credentials.
+    authenticated_node_id = "node-a"
+    reconnected = client.post(
+        "/api/nodes/discovered/connect",
+        json={
+            **body,
+            "mcp_token": "rotated-private-node-token",
+            "approval_secret": "b" * 40,
+        },
+    )
+    assert reconnected.status_code == 200, reconnected.text
+    assert reconnected.json()["node"]["online"] is True
+    assert "rotated-private-node-token" not in reconnected.text
+    assert len(client.get("/api/nodes").json()["nodes"]) == 1
 
     invalid_endpoint = client.post(
         "/api/nodes/discovered/connect",

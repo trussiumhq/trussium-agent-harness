@@ -106,7 +106,7 @@ def discover_sandbox_nodes(
             raise ValueError("Discovery interface must be a private LAN IP address")
         interfaces = [str(parsed_interface)]
 
-    found: dict[tuple[str, str], dict[str, Any]] = {}
+    found: dict[str, dict[str, Any]] = {}
     lock = threading.Lock()
 
     class Listener:
@@ -136,7 +136,10 @@ def discover_sandbox_nodes(
             normalized = parse_sandbox_service(info, name)
             if normalized is None:
                 return
-            key = (normalized["node_id"], normalized["hostname"])
+            # Keep distinct advertisements until the full scan can detect a
+            # stable-ID collision. Keying by the advertised identity alone
+            # allowed the last conflicting endpoint to silently win.
+            key = normalized["service_name"]
             with lock:
                 found[key] = normalized
 
@@ -150,6 +153,31 @@ def discover_sandbox_nodes(
             browser.cancel()
         zc.close()
     with lock:
-        return sorted(
-            found.values(), key=lambda item: (item["hostname"], item["node_id"])
+        records = list(found.values())
+    # A stable node ID must identify exactly one advertised identity and
+    # endpoint in a scan. mDNS is unauthenticated, so do not arbitrarily pick
+    # one of conflicting records (or let a later callback win).
+    endpoints_by_id: dict[str, set[tuple[str, str, int, str, tuple[str, ...]]]] = {}
+    for item in records:
+        endpoints_by_id.setdefault(item["node_id"], set()).add(
+            (
+                item["hostname"],
+                item["endpoint_hostname"],
+                item["port"],
+                item["scheme"],
+                tuple(item["addresses"]),
+            )
         )
+    ambiguous_ids = {
+        node_id for node_id, endpoints in endpoints_by_id.items() if len(endpoints) > 1
+    }
+    unique: dict[tuple[str, str, str, int, str, tuple[str, ...]], dict[str, Any]] = {}
+    for item in records:
+        if item["node_id"] in ambiguous_ids:
+            continue
+        fingerprint = (
+            item["node_id"], item["hostname"], item["endpoint_hostname"],
+            item["port"], item["scheme"], tuple(item["addresses"]),
+        )
+        unique.setdefault(fingerprint, item)
+    return sorted(unique.values(), key=lambda item: (item["hostname"], item["node_id"]))
