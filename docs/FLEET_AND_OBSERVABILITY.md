@@ -163,9 +163,9 @@ LAN. The Sandbox listener must accept LAN connections. Configure a unique
 `SANDBOX_FLEET_APPROVAL_SECRET`, and `WORKSPACE_ROOT` on the second computer,
 then start it listening on `0.0.0.0` at its chosen `PORT` (default `8080`). For
 the Rust Sandbox, a stable `SANDBOX_NODE_ID` and node bearer token enable
-advertising automatically; `SANDBOX_MDNS_ENABLED=false` disables it. Python
-Sandbox advertising remains opt-in. Use a workspace containing only disposable test
-files. Keep credentials unique per Sandbox node and enter that node's own values
+advertising automatically; `SANDBOX_MDNS_ENABLED=false` disables it. Use a
+workspace containing only disposable test files. Keep credentials unique per
+Sandbox node and enter that node's own values
 when connecting it in Fleet.
 
 Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
@@ -197,8 +197,7 @@ Wi-Fi access points, or an internet-gateway-disconnected network. Record those
 results separately for each tested OS/network combination.
 
 The Rust Sandbox advertises automatically when `SANDBOX_NODE_ID` and a node
-bearer token are configured; its Python implementation remains opt-in. The
-two-node CI test attempts real mDNS discovery first.
+bearer token are configured. The two-node CI test attempts real mDNS discovery first.
 When the runner cannot receive multicast records, it uses service-record
 fixtures to continue validating explicit authentication, approval, and
 node-bound dispatch against two live Sandbox HTTP processes. This default CI

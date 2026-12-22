@@ -177,6 +177,8 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await page.goto("/settings/fleet");
   const enableDiscovery = page.getByLabel("Discover computers automatically");
   await expect(enableDiscovery).toBeChecked();
+  await expect(page.getByRole("status", { name: "LAN discovery status" })).toContainText("unverified Sandbox advertisement");
+  await expect(page.getByRole("status", { name: "LAN discovery status" })).toContainText("Discovery does not authenticate or connect nodes");
   await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText(/no IP address needs to be entered or shared/)).toBeVisible();
@@ -302,7 +304,7 @@ test("unavailable LAN discovery explains multicast blockers and keeps manual set
   await page.goto("/settings/fleet");
   await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
 
-  const scanStatus = page.getByRole("status");
+  const scanStatus = page.getByRole("status", { name: "LAN discovery status" });
   await expect(scanStatus).toContainText("Check local multicast access, UDP 5353, and Wi-Fi client isolation");
   await expect(scanStatus).toContainText("A local hostname can be entered below if needed");
   await expect(page.getByLabel("MCP endpoint")).toBeVisible();

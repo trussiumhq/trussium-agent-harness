@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import queue
+import re
 import sys
 import tempfile
 import threading
@@ -46,6 +47,14 @@ from trussium_agent_harness.checkpoints import (
     undo_run_checkpoints,
 )
 from trussium_agent_harness.cloud_runtime import CloudRuntimeBridge, CloudRuntimeError
+from trussium_agent_harness.code_review import (
+    ReviewError,
+    github_file,
+    github_slug,
+    local_changes,
+    local_patch,
+    local_repository,
+)
 from trussium_agent_harness.config import (
     DEFAULT_CLOUD_SANDBOX_URL,
     DEFAULT_CLOUD_TRUSSIUM_URL,
@@ -386,8 +395,11 @@ def create_app(
         # remain same-origin so a hostile page cannot trigger a hub operation.
         protected_paths = (
             "/api/nodes", "/api/runs/", "/api/browser/", "/api/desktop/", "/api/files/",
+            "/api/review/", "/api/sandboxes",
         )
-        if request.url.path.startswith(protected_paths):
+        if request.url.path.startswith(protected_paths) or (
+            request.url.path.startswith("/api/projects/") and "/review" in request.url.path
+        ):
             origin = request.headers.get("origin")
             same_origin = origin == f"{request.url.scheme}://{request.url.netloc}"
             if origin and not same_origin and origin not in ui_origins:
@@ -2600,32 +2612,76 @@ def create_app(
             github_connector_file.unlink()
         return {"connected": False}
 
+    async def _hosted_sandbox_request(
+        method: str,
+        path: str,
+        *,
+        payload: dict[str, Any] | None = None,
+        params: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
+        if not cloud_api:
+            raise HTTPException(status_code=503, detail="Connect a hosted Sandbox service to review its workspace.")
+        token = _stored_cloud_token() or os.getenv("TRUSSIUM_API_KEY", "").strip()
+        if not token:
+            raise HTTPException(status_code=401, detail="Sign in to Trussium Cloud to access hosted sandboxes.")
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client, client.stream(
+                method, f"{cloud_api}/v1/sandboxes{path}", headers=headers, json=payload, params=params,
+            ) as response:
+                result = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(result) + len(chunk) > 4 * 1024 * 1024:
+                        raise HTTPException(status_code=502, detail="Hosted sandbox response exceeds the preview limit.")
+                    result.extend(chunk)
+                status = response.status_code
+            data = json.loads(result)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="Could not reach the hosted sandbox service.") from exc
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=502, detail="Unexpected response from the hosted sandbox service.")
+        if not 200 <= status < 300:
+            error = data.get("detail")
+            if not isinstance(error, str):
+                error = {
+                    401: "Sign in to Trussium Cloud again to access hosted sandboxes.",
+                    403: "Your account does not have access to this hosted sandbox.",
+                    404: "This hosted sandbox or workspace review is unavailable.",
+                    409: "The hosted workspace is not ready. Refresh to try again.",
+                    422: "The hosted workspace could not provide this Git diff. Refresh to try again.",
+                    429: "The hosted sandbox limit was reached.",
+                    503: "Workspace review is unavailable. Check that the hosted sandbox supports review and is running.",
+                }.get(status, "The hosted sandbox service could not complete this request.")
+            raise HTTPException(status_code=status if 400 <= status < 600 else 502, detail=error)
+        return data
+
+    @app.get("/api/sandboxes/{sandbox_id}/review")
+    async def get_hosted_workspace_review(
+        sandbox_id: str, response: Response, scope: str | None = None, path: str | None = None,
+    ) -> dict[str, Any]:
+        if not re.fullmatch(r"sbx-[a-z0-9-]{1,59}", sandbox_id):
+            raise HTTPException(status_code=404, detail="Hosted sandbox not found.")
+        response.headers["Cache-Control"] = "no-store"
+        if (scope is None) != (path is None):
+            raise HTTPException(status_code=422, detail="Choose a file and change group together.")
+        params = {"scope": scope, "path": path} if scope is not None and path is not None else None
+        return await _hosted_sandbox_request(
+            "GET", f"/{quote(sandbox_id, safe='')}/review", params=params,
+        )
+
     @app.get("/api/sandboxes")
     async def list_cloud_sandboxes() -> dict[str, Any]:
-        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
-        if cloud_api:
-            try:
-                async with httpx.AsyncClient(timeout=5.0) as client:
-                    res = await client.get(f"{cloud_api}/v1/sandboxes")
-                    if res.status_code == 200:
-                        return res.json()
-            except Exception:
-                pass
+        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip():
+            return await _hosted_sandbox_request("GET", "")
         return {"sandboxes": list(cloud_sandboxes.values())}
 
     @app.post("/api/sandboxes")
     async def create_cloud_sandbox(payload: dict[str, Any]) -> dict[str, Any]:
         import uuid
 
-        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
-        if cloud_api:
-            try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    res = await client.post(f"{cloud_api}/v1/sandboxes", json=payload)
-                    if res.status_code < 400:
-                        return res.json()
-            except Exception:
-                pass
+        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip():
+            return await _hosted_sandbox_request("POST", "", payload=payload)
 
         project_id = str(payload.get("project_id") or "default").strip()
         repo_url = str(payload.get("repo_url") or "").strip()
@@ -2644,35 +2700,129 @@ def create_app(
         _save_sandboxes(cloud_sandboxes)
         return {"sandbox": sandbox}
 
+    def _review_project_folder(project_id: str) -> Path:
+        project = active_store.get_project(project_id)
+        if not project or not project.folder_path:
+            raise HTTPException(status_code=404, detail="Link a folder to this project to review Git changes.")
+        return Path(project.folder_path).expanduser()
+
+    @app.get("/api/projects/{project_id}/review")
+    def get_project_review(project_id: str) -> dict[str, Any]:
+        try:
+            return local_changes(_review_project_folder(project_id))
+        except ReviewError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/review/file")
+    def get_project_review_file(project_id: str, scope: str, path: str) -> dict[str, Any]:
+        try:
+            return local_patch(_review_project_folder(project_id), scope, path)
+        except ReviewError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    async def _review_sandbox(sandbox_id: str) -> dict[str, Any]:
+        sandbox = next(
+            (item for item in (await list_cloud_sandboxes()).get("sandboxes", [])
+             if item.get("sandbox_id") == sandbox_id),
+            None,
+        )
+        if sandbox is None:
+            raise HTTPException(status_code=404, detail="Sandbox not found.")
+        return sandbox
+
+    async def _github_review(path: str, **params: str | int) -> tuple[Any, bool]:
+        token = (github_connector_state.get("token") or os.getenv("GITHUB_TOKEN", "")).strip()
+        headers = {"Accept": "application/vnd.github+json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.get(f"https://api.github.com/repos/{path}", headers=headers, params=params)
+            if res.status_code in {401, 403, 404, 429}:
+                raise HTTPException(
+                    status_code=res.status_code,
+                    detail="GitHub could not provide these changes. Check repository access or the branch name, and try again.",
+                )
+            res.raise_for_status()
+            return res.json(), "next" in res.links
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="Could not read GitHub. Try again.") from exc
+
+    async def _review_repository(source: str, source_id: str) -> str:
+        if source == "projects":
+            try:
+                repo = await asyncio.to_thread(local_repository, _review_project_folder(source_id))
+            except ReviewError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        elif source == "sandboxes":
+            repo = github_slug(str((await _review_sandbox(source_id)).get("repo_url") or ""))
+        else:
+            raise HTTPException(status_code=404, detail="Review source not found.")
+        if not repo:
+            raise HTTPException(status_code=422, detail="This workspace has no supported GitHub repository.")
+        return repo
+
     @app.get("/api/sandboxes/{sandbox_id}/diff")
     async def get_cloud_sandbox_diff(sandbox_id: str) -> dict[str, Any]:
-        if sandbox_id not in cloud_sandboxes:
-            raise HTTPException(status_code=404, detail="Sandbox not found")
-        sbx = cloud_sandboxes[sandbox_id]
-        return {
-            "sandbox_id": sandbox_id,
-            "branch": sbx.get("branch") or "main",
-            "diff": f"# Sandbox {sandbox_id} ({sbx.get('repo_url') or 'local'} @ {sbx.get('branch') or 'main'})\n# No uncommitted changes yet.",
-        }
+        sandbox = await _review_sandbox(sandbox_id)
+        repo = github_slug(str(sandbox.get("repo_url") or ""))
+        branch = str(sandbox.get("branch") or "main")
+        if not repo:
+            return {"branch": branch, "repository": None, "files": [],
+                    "notice": "Link a GitHub repository to review this sandbox’s published branch."}
+        repository, _ = await _github_review(repo)
+        base = repository["default_branch"]
+        files = []
+        if base != branch:
+            comparison = quote(f"{base}...{branch}", safe="")
+            try:
+                result, _ = await _github_review(f"{repo}/compare/{comparison}", per_page=1)
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="GitHub could not find this comparison. Push the sandbox branch and refresh.",
+                    ) from exc
+                raise
+            files = [github_file(item) for item in result.get("files", [])]
+        return {"branch": branch, "base": base, "repository": repo, "files": files,
+                "limited": len(files) >= 300}
+
+    @app.get("/api/review/{source}/{source_id}/pulls")
+    async def list_review_pulls(source: str, source_id: str, page: int = 1) -> dict[str, Any]:
+        repo = await _review_repository(source, source_id)
+        items, more = await _github_review(f"{repo}/pulls", state="open", per_page=30, page=max(1, page))
+        return {"repository": repo, "more": more, "pulls": [
+            {"number": item["number"], "title": item["title"], "draft": item["draft"],
+             "head": item["head"]["label"], "base": item["base"]["ref"],
+             "author": (item.get("user") or {}).get("login")}
+            for item in items
+        ]}
+
+    @app.get("/api/review/{source}/{source_id}/pulls/{number}/files")
+    async def list_review_pull_files(source: str, source_id: str, number: int, page: int = 1) -> dict[str, Any]:
+        repo = await _review_repository(source, source_id)
+        items, more = await _github_review(f"{repo}/pulls/{number}/files", per_page=30, page=max(1, page))
+        return {"more": more, "files": [github_file(item) for item in items]}
 
     @app.post("/api/sandboxes/{sandbox_id}/pr")
     async def create_cloud_sandbox_pr(sandbox_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if sandbox_id not in cloud_sandboxes:
-            raise HTTPException(status_code=404, detail="Sandbox not found")
+        sbx = await _review_sandbox(sandbox_id)
         token = (github_connector_state.get("token") or os.getenv("GITHUB_TOKEN", "")).strip()
         if not token:
             raise HTTPException(status_code=401, detail="Connect GitHub in Settings -> Providers first.")
-        sbx = cloud_sandboxes[sandbox_id]
-        repo_url = str(payload.get("repo_url") or sbx.get("repo_url") or "").strip()
-        if "github.com/" not in repo_url:
-            raise HTTPException(status_code=400, detail="A GitHub repo_url is required to open a PR.")
-        repo_slug = repo_url.split("github.com/", 1)[1].rstrip("/").removesuffix(".git")
+        repo_slug = github_slug(str(sbx.get("repo_url") or ""))
+        if not repo_slug:
+            raise HTTPException(status_code=400, detail="A GitHub repository is required to open a PR.")
         title = str(payload.get("title") or f"Changes from sandbox {sandbox_id}").strip()
         head = str(payload.get("head") or sbx.get("branch") or "main").strip()
-        base = str(payload.get("base") or "main").strip()
         body = str(payload.get("body") or f"Created from Trussium Cloud Sandbox `{sandbox_id}`.").strip()
         if os.getenv("TRUSSIUM_GITHUB_SKIP_VERIFY") == "1":
             return {"pr_url": f"https://github.com/{repo_slug}/pull/1", "number": 1, "title": title}
+        base = str(payload.get("base") or "").strip()
+        if not base:
+            repository, _ = await _github_review(repo_slug)
+            base = repository["default_branch"]
         async with httpx.AsyncClient(timeout=10.0) as client:
             res = await client.post(
                 f"https://api.github.com/repos/{repo_slug}/pulls",
@@ -2687,15 +2837,9 @@ def create_app(
 
     @app.delete("/api/sandboxes/{sandbox_id}")
     async def delete_cloud_sandbox(sandbox_id: str) -> dict[str, Any]:
-        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
-        if cloud_api:
-            try:
-                async with httpx.AsyncClient(timeout=5.0) as client:
-                    res = await client.delete(f"{cloud_api}/v1/sandboxes/{sandbox_id}")
-                    if res.status_code < 400:
-                        return res.json()
-            except Exception:
-                pass
+        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip():
+            return await _hosted_sandbox_request("DELETE", f"/{quote(sandbox_id, safe='')}")
+
         if sandbox_id not in cloud_sandboxes:
             raise HTTPException(status_code=404, detail="Sandbox not found")
         del cloud_sandboxes[sandbox_id]

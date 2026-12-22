@@ -1,3 +1,4 @@
+import { CodeReview, type ReviewSource } from "./CodeReview";
 import { TaskProgress } from "./TaskProgress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -545,13 +546,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [cloudSandboxes, setCloudSandboxes] = useState<Array<{ sandbox_id: string; project_id: string; repo_url?: string; branch?: string; status: string }>>([]);
-  const [sandboxDiffModal, setSandboxDiffModal] = useState<{ sandbox_id: string; branch: string; diff: string } | null>(null);
+  const [reviewSource, setReviewSource] = useState<ReviewSource | null>(null);
   const [githubConnector, setGithubConnector] = useState<{ connected: boolean; username: string | null; repos: Array<{ full_name: string; html_url: string; default_branch: string; private: boolean }> }>({ connected: false, username: null, repos: [] });
   const [githubTokenInput, setGithubTokenInput] = useState("");
   const [githubError, setGithubError] = useState("");
   const [githubRepoFilter, setGithubRepoFilter] = useState("");
-  const [prTitleInput, setPrTitleInput] = useState("");
-  const [prStatusMsg, setPrStatusMsg] = useState("");
   const refreshGithubConnector = async () => {
     try {
       const res = await fetch("/api/connectors/github");
@@ -564,16 +563,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   };
   const [sandboxRepoInput, setSandboxRepoInput] = useState("");
+  const [cloudSandboxError, setCloudSandboxError] = useState("");
+  const [cloudSandboxLoading, setCloudSandboxLoading] = useState(false);
   const [sandboxBranchInput, setSandboxBranchInput] = useState("main");
+  const requestCloudSandboxes = async (path: string, init?: RequestInit) => {
+    const res = await fetch(`${API_BASE}/api/sandboxes${path}`, init);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not access the hosted sandbox service.");
+    return data;
+  };
   const refreshCloudSandboxes = async () => {
+    setCloudSandboxLoading(true);
+    setCloudSandboxError("");
     try {
-      const res = await fetch("/api/sandboxes");
-      if (res.ok) {
-        const data = (await res.json()) as { sandboxes?: typeof cloudSandboxes };
-        setCloudSandboxes(data.sandboxes ?? []);
-      }
-    } catch {
-      // ignore
+      const data = await requestCloudSandboxes("");
+      setCloudSandboxes(data.sandboxes ?? []);
+    } catch (error) {
+      setCloudSandboxes([]);
+      setCloudSandboxError(error instanceof Error ? error.message : "Could not load hosted sandboxes.");
+    } finally {
+      setCloudSandboxLoading(false);
     }
   };
   const [executionTargets, setExecutionTargets] = useState<Record<string, Target>>(() => {
@@ -657,7 +666,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
       setDiscoveredFleetNodes(data.nodes ?? []);
-      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Not connected yet.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
+      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} unverified Sandbox ${data.nodes.length === 1 ? "advertisement" : "advertisements"}. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
     } catch (error) {
       setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.");
       setDiscoveredFleetNodes([]);
@@ -2922,7 +2931,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           border: 2px solid transparent;
           background-clip: content-box;
         }
-        [data-theme="dark"] button:not(.account-signin-btn):hover:not(:disabled) {
+        [data-theme="dark"] button:not(.account-signin-btn, .code-review button):hover:not(:disabled) {
           background-color: rgba(255, 255, 255, 0.14) !important;
         }
         .account-signin-btn {
@@ -2932,14 +2941,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .account-signin-btn:hover:not(:disabled) {
           background-color: #1d4ed8 !important;
         }
-        [data-theme="light"] button {
+        [data-theme="light"] button:not(.code-review button) {
           background-color: rgba(15, 23, 42, 0.06) !important;
           color: #0f172a !important;
           border-color: rgba(15, 23, 42, 0.14) !important;
           backdrop-filter: blur(8px);
           transition: background-color 0.15s ease, border-color 0.15s ease;
         }
-        [data-theme="light"] button:hover:not(:disabled) {
+        [data-theme="light"] button:hover:not(:disabled, .code-review button) {
           background-color: rgba(15, 23, 42, 0.12) !important;
         }
         [data-theme="light"] aside {
@@ -3410,6 +3419,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </div>
             </div>
             <div className="workbench-header-agents">
+              {activeProject?.folder_path && <button type="button" className="primary-nav-button"
+                onClick={() => setReviewSource({ kind: "projects", id: activeProject.id, label: activeProject.name })}
+                style={{ border: "1px solid #567095", borderRadius: 7, color: "inherit", cursor: "pointer" }}>
+                Changes
+              </button>}
               {activeSessionId && (
                 <div className="session-sync-controls" style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                   <button
@@ -4423,6 +4437,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </div>
       )}
 
+      {reviewSource && <CodeReview key={`${reviewSource.kind}:${reviewSource.id}`} source={reviewSource}
+        api={API_BASE} close={() => setReviewSource(null)} />}
+
       {settingsOpen && (
         <div className="settings-overlay settings-inline" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
           <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-heading" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setSettingsOpen(false); settingsTrigger.current?.focus(); } }} style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
@@ -4450,7 +4467,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <section aria-label="Cloud Sandboxes" style={{ display: "grid", gap: 10, padding: 14, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 12 }}>
                   <strong style={{ fontSize: 13 }}>Cloud Sandboxes (Hosted Environments)</strong>
                   {githubConnector.repos.length > 0 && (
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 8 }}>
+                    <div className="fleet-cloud-repo-picker">
                       <input type="text" aria-label="Filter GitHub repositories" placeholder="Filter repos…" value={githubRepoFilter} onChange={(e) => setGithubRepoFilter(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                       <select
                         aria-label="Select GitHub repository"
@@ -4473,62 +4490,45 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       </select>
                     </div>
                   )}
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+                  <div className="fleet-cloud-provision-row">
                     <input type="text" placeholder="Git repo URL (e.g. https://github.com/org/repo)" value={sandboxRepoInput} onChange={(e) => setSandboxRepoInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <input type="text" placeholder="Branch" value={sandboxBranchInput} onChange={(e) => setSandboxBranchInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <button type="button" onClick={async () => {
-                      const res = await fetch("/api/sandboxes", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ project_id: activeProjectId || "default", repo_url: sandboxRepoInput.trim(), branch: sandboxBranchInput.trim() || "main" }),
-                      });
-                      if (res.ok) {
+                      setCloudSandboxError("");
+                      try {
+                        await requestCloudSandboxes("", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ project_id: activeProjectId || "default", repo_url: sandboxRepoInput.trim(), branch: sandboxBranchInput.trim() || "main" }),
+                        });
                         setSandboxRepoInput("");
                         await refreshCloudSandboxes();
+                      } catch (error) {
+                        setCloudSandboxError(error instanceof Error ? error.message : "Could not provision the sandbox.");
                       }
                     }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Provision sandbox</button>
                   </div>
+                  {cloudSandboxLoading && <div role="status">Loading hosted sandboxes…</div>}
+                  {cloudSandboxError && <div role="alert">{cloudSandboxError} <button type="button" onClick={() => void refreshCloudSandboxes()}>Retry</button></div>}
                   {cloudSandboxes.map((s) => (
-                    <div key={s.sandbox_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, paddingTop: 4, gap: 8, flexWrap: "wrap" }}>
+                    <div key={s.sandbox_id} className="fleet-cloud-sandbox-row" style={{ fontSize: 12, paddingTop: 4 }}>
                       <span><strong>{s.sandbox_id}</strong> · {s.status}{s.repo_url ? ` · ${s.repo_url} (${s.branch ?? "main"})` : ""}</span>
-                      <div style={{ display: "flex", gap: 6 }}>
+                      <div className="fleet-cloud-sandbox-actions">
+                        <button type="button" onClick={() => setReviewSource({
+                          kind: "sandboxes", id: s.sandbox_id, label: s.sandbox_id, branch: s.branch,
+                        })} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.4)", background: "transparent", color: "inherit", cursor: "pointer" }}>Review changes</button>
                         <button type="button" onClick={async () => {
-                          const res = await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}/diff`);
-                          if (res.ok) {
-                            const data = (await res.json()) as { sandbox_id: string; branch: string; diff: string };
-                            setSandboxDiffModal(data);
+                          setCloudSandboxError("");
+                          try {
+                            await requestCloudSandboxes(`/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
+                            await refreshCloudSandboxes();
+                          } catch (error) {
+                            setCloudSandboxError(error instanceof Error ? error.message : "Could not terminate the sandbox.");
                           }
-                        }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.4)", background: "transparent", color: "inherit", cursor: "pointer" }}>View diff</button>
-                        <button type="button" onClick={async () => {
-                          await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
-                          await refreshCloudSandboxes();
                         }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", cursor: "pointer" }}>Terminate</button>
                       </div>
                     </div>
                   ))}
-                  {sandboxDiffModal && (
-                    <div role="dialog" aria-label="Sandbox Diff & PR Handoff" style={{ marginTop: 8, padding: 12, borderRadius: 10, border: "1px solid rgba(59,130,246,0.4)", background: isLight ? "#f8fafc" : "#09090b", display: "grid", gap: 8 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <strong style={{ fontSize: 12 }}>Sandbox Diff &amp; PR Handoff · {sandboxDiffModal.sandbox_id} ({sandboxDiffModal.branch})</strong>
-                        <button type="button" onClick={() => { setSandboxDiffModal(null); setPrStatusMsg(""); }} style={{ padding: "3px 8px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 11, cursor: "pointer" }}>Close</button>
-                      </div>
-                      <pre style={{ margin: 0, fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", opacity: 0.88 }}>{sandboxDiffModal.diff}</pre>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                        <input type="text" placeholder="PR title" value={prTitleInput} onChange={(e) => setPrTitleInput(e.target.value)} style={{ flex: "1 1 180px", padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
-                        <button type="button" onClick={async () => {
-                          setPrStatusMsg("");
-                          const res = await fetch(`/api/sandboxes/${encodeURIComponent(sandboxDiffModal.sandbox_id)}/pr`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ title: prTitleInput.trim() || `Changes from ${sandboxDiffModal.sandbox_id}` }),
-                          });
-                          const data = (await res.json().catch(() => ({}))) as { pr_url?: string; detail?: string };
-                          setPrStatusMsg(res.ok ? `PR opened: ${data.pr_url ?? "created"}` : (data.detail || "Could not create PR."));
-                        }} style={{ padding: "6px 12px", borderRadius: 7, border: 0, background: "#16a34a", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Open PR</button>
-                      </div>
-                      {prStatusMsg && <div style={{ fontSize: 11, opacity: 0.9 }}>{prStatusMsg}</div>}
-                    </div>
-                  )}
                 </section>
                 <section aria-label="Local network discovery" style={{ display: "grid", gap: 12, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
@@ -4542,7 +4542,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 7, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)", color: "#94a3b8", fontSize: 11 }}><span aria-hidden="true">ⓘ</span><span>Computers are found by their local mDNS names; no IP address needs to be entered or shared. Discovery does not connect a computer or grant access. Verify each node before use. Internet access is not required.</span></div>
-                  {fleetDiscoveryMessage && <div role="status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
+                  {fleetDiscoveryMessage && <div role="status" aria-label="LAN discovery status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
                   {discoveredFleetNodes.map((node) => {
                     const registeredNode = fleetNodes.find((registered) => registered.node_id === node.node_id);
                     const alreadyConnected = registeredNode?.online === true;
@@ -4560,7 +4560,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </article>;
                   })}
                 </section>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div className="fleet-refresh-row">
                   <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use unique <code>MCP_SANDBOX_TOKEN</code> and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> values for each node, and connect over a trusted private network. This hub stores both credentials locally and never returns them from its API.</p>
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
