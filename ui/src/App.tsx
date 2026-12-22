@@ -2726,6 +2726,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-tabs button:hover { background: ${isLight ? "#e8f1ff" : "#243b5e"} !important; }
         .settings-content { grid-column: 2; grid-row: 2; overflow-y: auto; padding: 16px 20px 90px; }
         .settings-fields { display: flex; flex-direction: column; gap: 12px; }
+        .settings-fields[data-settings-section="fleet"] { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
         .settings-fields[data-settings-section] > * { display: none !important; }
         .settings-fields[data-settings-section="general"] > :nth-child(-n+3),
         .settings-fields[data-settings-section="providers"] > :nth-child(n+4):nth-child(-n+7),
@@ -2822,6 +2823,22 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-section-title { margin: 18px 0 4px; font-size: 13px; color: ${isLight ? "#1d4ed8" : "#93c5fd"}; }
         .settings-footer { grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid #334155; background: ${isLight ? "#f8fafc" : "#111827"}; }
         .settings-footer .settings-save { background-color: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
+        .settings-fleet-content { width: 100%; max-width: 100%; min-width: 0; }
+        .settings-fleet-content > section { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+        .settings-fleet-content > section[aria-label="Cloud Sandboxes"] input,
+        .settings-fleet-content > section[aria-label="Cloud Sandboxes"] select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+        .fleet-cloud-repo-picker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px; min-width: 0; }
+        .fleet-cloud-provision-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, .35fr) auto; gap: 8px; min-width: 0; }
+        .fleet-cloud-sandbox-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
+        .fleet-cloud-sandbox-row > span { min-width: 0; overflow-wrap: anywhere; }
+        .fleet-cloud-sandbox-actions { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+        .fleet-refresh-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+        .fleet-refresh-row > p { min-width: 0; overflow-wrap: anywhere; }
+        .fleet-discovered-node { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-width: 0; }
+        .fleet-add-computer-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; width: 100%; max-width: 100%; min-width: 0; }
+        .fleet-add-computer-fields > label, .fleet-add-computer-fields input, .fleet-node-card, .fleet-node-card > div, .fleet-node-actions { min-width: 0; max-width: 100%; box-sizing: border-box; }
+        .fleet-add-computer-fields input { width: 100%; }
+        .fleet-node-card { width: 100%; }
         @media (max-width: 960px) {
           .workbench-shell { grid-template-columns: minmax(0, 1fr) !important; }
           .workbench-drawer--left, .workbench-drawer--right { position: fixed !important; top: 0; bottom: 0; z-index: 40 !important; height: 100% !important; box-shadow: 0 0 32px rgba(15,23,42,.22); }
@@ -2852,10 +2869,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           .settings-header { flex: 0 0 auto; width: 100%; box-sizing: border-box; }
           .settings-resize { display: none; }
           .settings-content { flex: 1 1 auto; min-width: 0; width: 100%; box-sizing: border-box; padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); }
+          .settings-content { overflow-x: hidden; }
           .settings-footer { flex: 0 0 auto; width: 100%; box-sizing: border-box; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
           .fleet-node-card { grid-template-columns: minmax(0, 1fr) !important; }
-          .fleet-node-actions { justify-content: stretch !important; }
-          .fleet-node-actions > button { flex: 1 1 120px; }
+          .fleet-node-actions { justify-content: stretch !important; width: 100%; }
+          .fleet-node-actions > button { flex: 1 1 120px; min-width: 0; max-width: 100%; }
+          .fleet-add-computer-fields { grid-template-columns: minmax(0, 1fr); }
+          .fleet-cloud-repo-picker { grid-template-columns: minmax(0, 1fr); }
+          .fleet-cloud-provision-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+          .fleet-cloud-provision-row > input:first-child, .fleet-cloud-provision-row > button { grid-column: 1 / -1; }
+          .fleet-cloud-sandbox-actions { width: 100%; }
+          .fleet-cloud-sandbox-actions > button { flex: 1 1 110px; }
+          .fleet-refresh-row { align-items: stretch; flex-direction: column; }
+          .fleet-refresh-row > button { align-self: flex-start; }
+          .fleet-discovered-node { grid-template-columns: minmax(0, 1fr); }
+          .fleet-discovered-node > button { justify-self: start; }
           .workbench-header { height: auto !important; min-height: 50px; padding-block: 8px !important; }
           .workbench-header-summary { flex-wrap: wrap !important; white-space: normal !important; overflow: visible !important; overflow-wrap: anywhere; padding-right: var(--browser-toggle-space); }
           .workbench-header-summary > strong { flex-basis: 100%; line-height: 1.25; }
@@ -4577,7 +4605,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </div>
                 <section id="fleet-add-computer" aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
                   <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here.</p></div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
+                  <div className="fleet-add-computer-fields">
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => { setFleetNodeIdInput(e.target.value); setFleetConnectCandidate(null); }} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://sandbox-host.local:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => { setFleetMcpUrlInput(e.target.value); setFleetConnectCandidate(null); }} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node bearer token<input aria-label="Node bearer token" type="password" autoComplete="new-password" placeholder="Paste the node token" value={fleetMcpTokenInput} onChange={(e) => setFleetMcpTokenInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
