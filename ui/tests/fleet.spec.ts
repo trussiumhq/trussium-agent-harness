@@ -44,7 +44,24 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
     expect(bounds.left).toBeGreaterThanOrEqual(navBounds.left);
     expect(bounds.right).toBeLessThanOrEqual(navBounds.right);
   }
-  await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
+  const addComputer = page.getByRole("region", { name: "Add a computer" });
+  await expect(addComputer).toBeVisible();
+  const addComputerBounds = await addComputer.boundingBox();
+  expect(addComputerBounds).not.toBeNull();
+  expect(addComputerBounds!.x + addComputerBounds!.width).toBeLessThanOrEqual(390);
+  const addComputerFields = addComputer.locator(".fleet-add-computer-fields");
+  const addComputerFieldMetrics = await addComputerFields.evaluate((fields) => ({
+    width: fields.clientWidth,
+    scrollWidth: fields.scrollWidth,
+    columns: getComputedStyle(fields).gridTemplateColumns,
+  }));
+  expect(addComputerFieldMetrics.scrollWidth).toBeLessThanOrEqual(addComputerFieldMetrics.width);
+  expect(addComputerFieldMetrics.columns.split(" ")).toHaveLength(1);
+  const settingsContentMetrics = await page.locator(".settings-content").evaluate((content) => ({
+    width: content.clientWidth,
+    scrollWidth: content.scrollWidth,
+  }));
+  expect(settingsContentMetrics.scrollWidth).toBeLessThanOrEqual(settingsContentMetrics.width);
   await expect(page.getByLabel("Fleet approval secret")).toBeVisible();
   await expect(page.getByText(/Mutating actions require Harness approval/)).toBeVisible();
   await expect(page.getByText("Ask before actions", { exact: true })).toHaveCount(0);
@@ -122,12 +139,12 @@ test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ p
   permissions = [];
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(permissionSummary.getByText("No tools allowed")).toBeVisible();
-  await expect(permissionSummary.getByText(/Browser backend is available, but this Sandbox policy blocks browser actions/)).toBeVisible();
+  await expect(permissionSummary.getByText(/This Sandbox policy does not allow browser actions/)).toBeVisible();
 
   permissions = ["read_file", "browser_navigate"];
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(permissionSummary.getByText("browser_navigate", { exact: true })).toBeVisible();
-  await expect(permissionSummary.getByText(/Browser backend is available, but this Sandbox policy blocks browser actions/)).toHaveCount(0);
+  await expect(permissionSummary.getByText(/This Sandbox policy does not allow browser actions/)).toHaveCount(0);
 
   permissions = undefined;
   await page.getByRole("button", { name: "Refresh" }).click();
