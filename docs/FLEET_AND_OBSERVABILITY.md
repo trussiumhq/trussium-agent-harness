@@ -105,6 +105,16 @@ that node's configured `WORKSPACE_ROOT`. The panel does not expose write or
 shell controls. For **This computer**, the same capabilities are discovered
 from the locally configured Sandbox.
 
+For native app control on a remote worker, enable the Sandbox `desktop` feature
+and explicitly allow the required `desktop_*`, `app_list_windows`, and
+`app_focus` tools. Prompts can name an application (for example, “open
+Calculator on worker-1”); the Harness does not need an executable path for each
+app. `app_focus` focuses or launches by display name, then screenshot and input
+tools operate on that worker's active desktop session. Browser capability is a
+separate browser session and does not control an existing desktop browser
+window. On macOS, the Sandbox process also needs Screen Recording and
+Accessibility permissions. See the Sandbox [Fleet setup guide](https://github.com/trussiumhq/trussium-mcp-sandbox/blob/main/docs/FLEET_SETUP.md) for node configuration.
+
 The composer reports the selected target's live Browser, Desktop, and Files
 capabilities. If a request clearly needs a capability that target does not
 advertise, the Harness returns an explicit unsupported message with the current
