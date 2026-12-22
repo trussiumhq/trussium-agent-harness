@@ -365,6 +365,7 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
     monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet.json"))
     monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
     authenticated_node_id = "node-a"
+    authenticated_hostname = "studio-mac.local"
 
     class FakeAsyncClient:
         def __init__(self, **_kwargs: Any) -> None:
@@ -381,9 +382,7 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
                 status_code=200,
                 json=lambda: {
                     "node_id": authenticated_node_id,
-                    "hostname": "studio-mac.local"
-                    if authenticated_node_id == "node-a"
-                    else "other.local",
+                    "hostname": authenticated_hostname,
                     "capabilities": ["browser", "files"],
                     "allowed_tools": ["browser_navigate"],
                 },
@@ -446,6 +445,26 @@ def test_discovered_connect_authenticates_identity_before_persisting_credentials
     assert reconnected.json()["node"]["online"] is True
     assert "rotated-private-node-token" not in reconnected.text
     assert len(client.get("/api/nodes").json()["nodes"]) == 1
+
+    # A separate authenticated endpoint must not replace a saved identity by
+    # reusing its stable node ID with a different advertised hostname.
+    authenticated_hostname = "other.local"
+    collision = client.post(
+        "/api/nodes/discovered/connect",
+        json={
+            **body,
+            "hostname": "other.local",
+            "mcp_url": "http://other-a1b2c3d4e5.local:8080/v1/mcp",
+            "mcp_token": "other-private-token",
+            "approval_secret": "c" * 40,
+        },
+    )
+    assert collision.status_code == 409
+    assert "saved node and credentials were not changed" in collision.json()["detail"]
+    saved = (tmp_path / "fleet.json").read_text(encoding="utf-8")
+    assert "studio-mac.local" in saved
+    assert "rotated-private-node-token" in saved
+    assert "other-private-token" not in saved
 
     invalid_endpoint = client.post(
         "/api/nodes/discovered/connect",
