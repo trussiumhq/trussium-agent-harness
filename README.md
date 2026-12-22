@@ -88,6 +88,29 @@ npm run dev
 
 Vite proxies `/api` and `/health` to port 8787. `npm run build` writes the production UI to `src/trussium_agent_harness/static/` for the Python service to serve.
 
+## Review code changes
+
+Open a project with a linked Git checkout and select **Changes** in the
+workbench header. The review sidebar shows staged, unstaged, and untracked
+files. Filter by file path, choose a file, and use the line numbers and hunk
+controls to inspect its patch. Select **Refresh** after editing or staging files.
+
+Select **Open pull requests** to review GitHub changes for the repository
+configured as the checkout's `origin`. Public repositories can be read
+directly. For private repositories, configure the GitHub connector under
+**Settings → Providers** with read access to the repository and its PRs.
+
+In **Settings → Fleet**, choose **Review changes** next to a cloud sandbox.
+**Uncommitted changes** shows staged, unstaged, and untracked files in that
+sandbox's checkout. It requires a signed-in Harness with
+`TRUSSIUM_CLOUD_API_URL` pointed to a Cloud API deployment that supports
+workspace review, and a review-enabled sandbox. A sandbox started on an older
+deployment can still use **Published branch** and **Open pull requests**.
+
+**Published branch** compares changes already pushed to GitHub against the
+repository's default branch. Opening a pull request requires a GitHub
+connection with permission to create pull requests in the repository.
+
 ## Runtime and data
 
 The harness can connect to a local Trussium runtime at
