@@ -241,11 +241,13 @@ test("LAN discovery distinguishes advertisement trust from saved node connection
   }));
 
   await page.goto("/settings/fleet");
+  await expect(page.getByText("Found 1 Sandbox computer. Discovery does not authenticate or connect nodes; connection status is shown on each card.")).toBeVisible();
   await expect(page.getByText("Advertisement unverified · registered node connected")).toBeVisible();
   await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeDisabled();
 
   registered = [{ ...registered[0], online: false, connection_state: "offline" }];
   await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Found 1 Sandbox computer. Discovery does not authenticate or connect nodes; connection status is shown on each card.")).toBeVisible();
   await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reconnect", exact: true })).toBeEnabled();
 
