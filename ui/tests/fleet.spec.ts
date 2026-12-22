@@ -181,7 +181,7 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText(/no IP address needs to be entered or shared/)).toBeVisible();
   await expect(page.getByText(/LAN IP:/)).toHaveCount(0);
-  await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
+  await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
   await expect(page.getByText(/does not connect a computer or grant access/)).toBeVisible();
 
   await page.getByRole("button", { name: "Reconnect", exact: true }).click();
@@ -191,6 +191,8 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await page.getByLabel("Fleet approval secret").fill("studio-approval-secret-is-at-least-thirty-two-bytes");
   await page.getByRole("button", { name: "Verify and connect" }).click();
   await expect(page.getByText("Node authenticated and connected. It was not selected for a run.")).toBeVisible();
+  await expect(page.getByText("Advertisement unverified · registered node connected")).toBeVisible();
+  await expect(page.getByText("Not authenticated · Not connected")).toHaveCount(0);
   expect(connectBody).toEqual({
     node_id: "studio-mac",
     hostname: "studio-mac.local",
@@ -206,6 +208,54 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   const runTarget = page.getByRole("combobox", { name: "Run on computer" });
   await expect(runTarget).toHaveValue("");
   await expect(runTarget.locator("option").nth(1)).toContainText("studio-mac");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("LAN discovery distinguishes advertisement trust from saved node connection state", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let registered: Array<{ node_id: string; mcp_url: string; online: boolean; connection_state: string }> = [{
+    node_id: "studio-mac",
+    mcp_url: "https://studio-mac-service.local:8443/v1/mcp",
+    online: true,
+    connection_state: "connected",
+  }];
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: registered }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "studio-mac",
+      hostname: "studio-mac.local",
+      endpoint_hostname: "studio-mac-service.local",
+      port: 8443,
+      endpoint: "https://studio-mac-service.local:8443/v1/mcp",
+      addresses: ["192.168.1.42"],
+      capabilities: ["files"],
+      status: "discovered",
+      authenticated: false,
+    }] }),
+  }));
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByText("Advertisement unverified · registered node connected")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeDisabled();
+
+  registered = [{ ...registered[0], online: false, connection_state: "offline" }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reconnect", exact: true })).toBeEnabled();
+
+  registered = [{ ...registered[0], connection_state: "authentication_failed" }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Authentication failed · not connected")).toBeVisible();
+
+  registered = [{ ...registered[0], connection_state: "identity_mismatch" }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Identity mismatch · not connected")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 

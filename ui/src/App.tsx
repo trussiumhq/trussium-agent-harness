@@ -4546,6 +4546,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   {discoveredFleetNodes.map((node) => {
                     const registeredNode = fleetNodes.find((registered) => registered.node_id === node.node_id);
                     const alreadyConnected = registeredNode?.online === true;
+                    const registrationStatus = !registeredNode
+                      ? { label: "Not authenticated · Not connected", color: "#fbbf24" }
+                      : alreadyConnected
+                        ? { label: "Advertisement unverified · registered node connected", color: "#4ade80" }
+                        : registeredNode.connection_state === "authentication_failed"
+                          ? { label: "Authentication failed · not connected", color: "#fca5a5" }
+                          : registeredNode.connection_state === "identity_mismatch"
+                            ? { label: "Identity mismatch · not connected", color: "#fca5a5" }
+                            : registeredNode.connection_state === "disconnected"
+                              ? { label: "Disconnected · not connected", color: "#94a3b8" }
+                              : { label: "Registered node offline · advertisement unverified", color: "#fbbf24" };
                     return <article key={`${node.node_id}:${node.hostname}`} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 12, alignItems: "center", padding: 12, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 10, background: "rgba(15,23,42,0.2)" }}>
                       <div style={{ minWidth: 0 }}>
                         <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{node.hostname}</strong>
@@ -4553,7 +4564,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
                           <span style={{ fontSize: 10, color: "#94a3b8" }}>Advertised capabilities</span>
                           {node.capabilities.length ? node.capabilities.map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: "rgba(59,130,246,0.14)", color: "#93c5fd" }}>{cap}</span>) : <span style={{ fontSize: 10, color: "#94a3b8" }}>Not reported</span>}
-                          <span style={{ fontSize: 10, color: "#fbbf24" }}>Not authenticated · Not connected</span>
+                          <span role="status" style={{ fontSize: 10, color: registrationStatus.color }}>{registrationStatus.label}</span>
                         </div>
                       </div>
                       <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetMessage(`${registeredNode ? "Re-enter" : "Enter"} this node’s credentials to authenticate ${node.hostname}. It will not be selected for a run automatically.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : registeredNode ? "Reconnect" : "Connect"}</button>
