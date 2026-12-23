@@ -26,11 +26,13 @@ RELEASE_RAW = "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox
 WORKER_INSTALLER_REF = "060b40103ab5184b9ef62b02c748b0829ac5c02c"
 
 
-def _request(url: str, accept: str) -> urllib.request.Request:
-    return urllib.request.Request(
-        url,
-        headers={"Accept": accept, "User-Agent": "Trussium-Agent-Harness-Build"},
-    )
+def _request(url: str, accept: str, *, authenticate: bool = False) -> urllib.request.Request:
+    headers = {"Accept": accept, "User-Agent": "Trussium-Agent-Harness-Build"}
+    if authenticate:
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    return urllib.request.Request(url, headers=headers)
 
 
 def _download(url: str, path: Path) -> None:
@@ -107,7 +109,9 @@ def _worker_assets() -> list[tuple[str, str]]:
 
 def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
     system = platform.system()
-    with urllib.request.urlopen(_request(RELEASE_API, "application/vnd.github+json"), timeout=30) as response:
+    with urllib.request.urlopen(
+        _request(RELEASE_API, "application/vnd.github+json", authenticate=True), timeout=30
+    ) as response:
         release = json.load(response)
     if release.get("draft") or release.get("prerelease"):
         raise RuntimeError("The latest worker release is not stable.")

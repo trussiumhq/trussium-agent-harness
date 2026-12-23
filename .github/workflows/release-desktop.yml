@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   build:
+    env:
+      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +167,8 @@ jobs:
     needs: macos-backend-intel
     runs-on: macos-15
     timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -33,6 +33,25 @@ def test_checksum_sidecar_rejects_unknown_archive_type():
         _checksum_asset_name("worker.bin")
 
 
+def test_release_api_request_uses_workflow_token_without_authenticating_asset_downloads(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("GH_TOKEN", "workflow-token")
+
+    api_request = prepare_native_bundle._request(
+        prepare_native_bundle.RELEASE_API,
+        "application/vnd.github+json",
+        authenticate=True,
+    )
+    asset_request = prepare_native_bundle._request(
+        "https://objects.githubusercontent.com/worker.tar.gz",
+        "application/octet-stream",
+    )
+
+    assert api_request.get_header("Authorization") == "Bearer workflow-token"
+    assert asset_request.get_header("Authorization") is None
+
+
 def test_legacy_macos_validation_can_use_universal_worker_archive():
     assets = {"trussium-mcp-sandbox-v0.18.1-macos-universal.tar.gz": {"name": "universal"}}
 

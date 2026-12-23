@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   build:
+    env:
+      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +113,8 @@ jobs:
     needs: macos-backend-intel
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -144,7 +148,7 @@ jobs:
         working-directory: ui
         run: |
           npm ci
-          npm run tauri:build -- --bundles dmg --target universal-apple-darwin
+          npm run tauri:build -- --bundles app --target universal-apple-darwin
           app="$(find src-tauri/target -type d -name '*.app' -print -quit)"
           test -n "$app"
           pkg="src-tauri/target/Trussium-Agent-Harness-macos-universal.pkg"
