@@ -40,6 +40,14 @@ def _verify_checksum(archive: Path, checksum: Path) -> None:
         raise RuntimeError(f"Worker archive checksum verification failed: {archive.name}")
 
 
+def _checksum_asset_name(archive_name: str) -> str:
+    """Return the sidecar name used by MCP Sandbox release assets."""
+    for suffix in (".tar.gz", ".zip"):
+        if archive_name.endswith(suffix):
+            return f"{archive_name[:-len(suffix)]}.sha256"
+    raise RuntimeError(f"Unsupported worker archive format: {archive_name}")
+
+
 def _worker_assets() -> list[tuple[str, str]]:
     system = platform.system()
     machine = platform.machine().lower()
@@ -56,6 +64,7 @@ def _worker_assets() -> list[tuple[str, str]]:
 
 
 def _stage_worker() -> None:
+    system = platform.system()
     with urllib.request.urlopen(_request(RELEASE_API, "application/vnd.github+json"), timeout=30) as response:
         release = json.load(response)
     if release.get("draft") or release.get("prerelease"):
@@ -73,7 +82,7 @@ def _stage_worker() -> None:
         archive_asset = next((asset for name, asset in assets.items() if name.endswith(suffix)), None)
         if archive_asset is None:
             raise RuntimeError(f"The worker release has no archive ending in {suffix}.")
-        checksum_asset = assets.get(f"{archive_asset['name']}.sha256")
+        checksum_asset = assets.get(_checksum_asset_name(archive_asset["name"]))
         if checksum_asset is None:
             raise RuntimeError(f"The worker release has no checksum for {archive_asset['name']}.")
         with tempfile.TemporaryDirectory(prefix="trussium-native-worker-") as temporary:
