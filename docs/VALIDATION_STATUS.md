@@ -9,6 +9,14 @@ Updated: 2026-12-22
 - Harness browser acceptance fixture passes in CI.
 - Fleet discovery unit coverage includes malformed service records, duplicate
   friendly hostnames, stale records, address changes, and unavailable mDNS.
+- Pairing tests cover HTTPS-only claims, trusted-certificate enforcement,
+  one-time code expiry/replay, authenticated node identity, and ensuring failed
+  claims do not save credentials. The Sandbox repository includes a Harness
+  pairing smoke script, but its current CI workflow does not run that script.
+  Physical-device pairing and its TLS trust setup remain unverified.
+- Harness worker update status and signed artifact relay are implemented and
+  covered by mocked route/CLI tests. Those tests do not prove a packaged worker
+  can activate an update and roll back after a failed post-restart check.
 - The two-node fleet integration test starts two Sandbox processes and covers
   explicit connection, authentication, selected-node approval/dispatch, and
   offline fail-closed behavior. The standard CI path may use service-record
@@ -48,3 +56,6 @@ Updated: 2026-12-22
 - Do not describe all LAN validation gates as complete until these checks have
   been recorded. Keep identity authentication, HTTP risk acknowledgement, and
   fail-closed behavior enabled during testing.
+- Do not describe remote update as release-validated until GitHub package
+  workflows pass and at least one installed worker completes both an update
+  and a forced rollback test.

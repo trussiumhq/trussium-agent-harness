@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -13,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -78,7 +82,10 @@ from trussium_agent_harness.session_sync import (
     SessionVersionConflictError,
 )
 from trussium_agent_harness.store import (
+    FleetPairRequest,
     HarnessSettings,
+    HarnessSettingsResponse,
+    HarnessSettingsUpdate,
     HarnessStore,
     ProjectCreate,
     ProjectFolder,
@@ -91,6 +98,7 @@ from trussium_agent_harness.store import (
     SessionRecord,
     SessionUpdate,
 )
+from trussium_agent_harness.worker_tls import worker_tls_verify
 
 FLEET_MUTATING_TOOLS = frozenset({
     "write_file", "edit_file", "run_command", "browser_navigate", "browser_click",
@@ -184,6 +192,10 @@ class SetupVerifyRequest(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     approved: bool
+
+
+class WorkerUpdateRequest(BaseModel):
+    confirm: bool = False
 
 
 class UndoRunRequest(BaseModel):
@@ -359,7 +371,10 @@ def create_app(
     owned_store = store is None
     active_store = store or HarnessStore()
     factory = harness_factory or _default_harness_factory
-    make_sandbox = sandbox_factory or MCPSandboxClient
+    worker_verify = worker_tls_verify()
+    make_sandbox = sandbox_factory or (
+        lambda endpoint, token: MCPSandboxClient(endpoint, token, verify=worker_verify)
+    )
     ui_dir = static_dir or (Path(__file__).resolve().parent / "static")
     active_runs: dict[str, _ActiveRun] = {}
     runs_lock = threading.Lock()
@@ -429,15 +444,50 @@ def create_app(
         discovery_cache.invalidate()
         return {"deleted": True}
 
+    def _public_settings(settings: HarnessSettings) -> HarnessSettingsResponse:
+        def configured(field: str, env_name: str) -> bool:
+            value = getattr(settings, field) or os.getenv(env_name, "")
+            return bool(str(value).strip())
+
+        return HarnessSettingsResponse(
+            trussium_url=settings.trussium_url,
+            mcp_sandbox_url=settings.mcp_sandbox_url,
+            coding_model=settings.coding_model,
+            vision_model=settings.vision_model,
+            fallback_model=settings.fallback_model,
+            cf_account_id=settings.cf_account_id,
+            desktop_backend=settings.desktop_backend,
+            screenshot_max_dim=settings.screenshot_max_dim,
+            approval_mode=settings.approval_mode,
+            mcp_sandbox_token_configured=configured("mcp_sandbox_token", "MCP_SANDBOX_TOKEN"),
+            gemini_api_key_configured=configured("gemini_api_key", "GEMINI_API_KEY"),
+            openai_api_key_configured=configured("openai_api_key", "OPENAI_API_KEY"),
+            anthropic_api_key_configured=configured("anthropic_api_key", "ANTHROPIC_API_KEY"),
+            cf_api_token_configured=configured("cf_api_token", "CF_API_TOKEN"),
+        )
+
     @app.get("/api/settings")
-    async def get_settings() -> HarnessSettings:
-        return active_store.get_settings()
+    async def get_settings() -> HarnessSettingsResponse:
+        return _public_settings(active_store.get_settings())
 
     @app.put("/api/settings")
-    async def update_settings(payload: HarnessSettings) -> HarnessSettings:
-        updated = active_store.update_settings(payload)
+    async def update_settings(payload: HarnessSettingsUpdate) -> HarnessSettingsResponse:
+        current = active_store.get_settings()
+        updates = payload.model_dump(exclude_unset=True, exclude={"clear_secret_fields"})
+        for field in (
+            "mcp_sandbox_token",
+            "gemini_api_key",
+            "openai_api_key",
+            "anthropic_api_key",
+            "cf_api_token",
+        ):
+            if not updates.get(field):
+                updates.pop(field, None)
+        for field in payload.clear_secret_fields:
+            updates[field] = ""
+        updated = active_store.update_settings(current.model_copy(update=updates))
         discovery_cache.invalidate()
-        return updated
+        return _public_settings(updated)
 
     def _credentials_path() -> Path:
         override = os.environ.get("TRUSSIUM_CREDENTIALS_PATH", "").strip()
@@ -1202,6 +1252,7 @@ def create_app(
             vision_model=vision_model,
             mcp_sandbox_url=sandbox_url,
             mcp_sandbox_token=sandbox_token,
+            worker_ca_bundle=os.environ.get("TRUSSIUM_WORKER_CA_BUNDLE") or None,
             trussium_api_key=cloud_token or None,
             fallback_model=settings.fallback_model,
             reasoning_effort=payload.reasoning_effort,
@@ -1966,7 +2017,11 @@ def create_app(
             else None
         )
         try:
-            async with websockets.connect(ws_url, additional_headers=headers) as upstream:
+            async with websockets.connect(
+                ws_url,
+                additional_headers=headers,
+                ssl=worker_verify if ws_scheme == "wss" else None,
+            ) as upstream:
                 async for message in upstream:
                     if isinstance(message, str):
                         await websocket.send_text(message)
@@ -2238,7 +2293,7 @@ def create_app(
         connection_state = "offline"
         info: dict[str, Any] | None = None
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=2.0, verify=worker_verify) as client:
                 res = await client.get(
                     url,
                     headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"},
@@ -2283,6 +2338,319 @@ def create_app(
                     saved["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _save_fleet_nodes(fleet_nodes)
         return {"nodes": [_public_fleet_node(node) for node in results]}
+
+    @app.get("/api/nodes/{node_id}/updates/status")
+    async def fleet_node_update_status(node_id: str) -> dict[str, Any]:
+        """Read a worker's update state over authenticated, verified HTTPS."""
+        node = fleet_nodes.get(node_id)
+        if node is None:
+            raise HTTPException(status_code=404, detail="Node not found")
+        mcp_url = str(node.get("mcp_url") or "")
+        parsed = urlparse(mcp_url)
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            raise HTTPException(
+                status_code=400,
+                detail="Remote update status requires a worker endpoint using verified HTTPS.",
+            )
+        if parsed.path.rstrip("/") != "/v1/mcp" or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise HTTPException(status_code=400, detail="The registered worker MCP endpoint is invalid.")
+        status_url = urlunparse(parsed._replace(path="/v1/updates/status", params="", query="", fragment=""))
+        status_code = 0
+        body = bytearray()
+        try:
+            async with httpx.AsyncClient(timeout=5.0, verify=worker_verify, follow_redirects=False) as client:
+                async with client.stream(
+                    "GET",
+                    status_url,
+                    headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"},
+                ) as response:
+                    status_code = response.status_code
+                    content_length = response.headers.get("content-length")
+                    if content_length:
+                        try:
+                            if int(content_length) > 32 * 1024:
+                                raise HTTPException(status_code=502, detail="Worker update status exceeded the response size limit.")
+                        except ValueError:
+                            raise HTTPException(status_code=502, detail="Worker returned an invalid update status size.")
+                    if status_code == 200:
+                        async for chunk in response.aiter_bytes():
+                            if len(body) + len(chunk) > 32 * 1024:
+                                raise HTTPException(status_code=502, detail="Worker update status exceeded the response size limit.")
+                            body.extend(chunk)
+        except HTTPException:
+            raise
+        except httpx.HTTPError as exc:
+            logger.warning("Worker update status failed for %s (%s)", node_id, type(exc).__name__)
+            raise HTTPException(status_code=502, detail="Could not securely read worker update status.") from exc
+        if status_code == 404:
+            raise HTTPException(status_code=501, detail="This worker does not expose remote update status yet.")
+        if status_code in {401, 403}:
+            raise HTTPException(status_code=401, detail="Worker authentication failed while reading update status.")
+        if status_code != 200:
+            raise HTTPException(status_code=502, detail="Worker returned an unavailable update status.")
+        try:
+            status = json.loads(body)
+        except (ValueError, TypeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=502, detail="Worker returned malformed update status.") from exc
+        if not isinstance(status, dict) or status.get("node_id") != node_id:
+            raise HTTPException(status_code=502, detail="Worker update status did not match the registered node.")
+        version = status.get("version")
+        target = status.get("target")
+        policy = status.get("policy")
+        state = status.get("state")
+        limits = ((version, 64), (target, 64), (policy, 32), (state, 64))
+        if not all(
+            isinstance(value, str)
+            and value
+            and len(value) <= limit
+            and not any(ord(char) < 32 for char in value)
+            for value, limit in limits
+        ):
+            raise HTTPException(status_code=502, detail="Worker returned incomplete update status.")
+        current = status.get("update")
+        safe_current = None
+        if current is not None:
+            if not isinstance(current, dict):
+                raise HTTPException(status_code=502, detail="Worker returned malformed update progress.")
+            safe_current = {}
+            for key, limit in (("id", 128), ("version", 64), ("state", 64)):
+                value = current.get(key)
+                if isinstance(value, str) and value and len(value) <= limit and not any(ord(char) < 32 for char in value):
+                    safe_current[key] = value
+            progress = current.get("progress")
+            if (
+                isinstance(progress, (int, float))
+                and not isinstance(progress, bool)
+                and math.isfinite(float(progress))
+                and 0 <= progress <= 100
+            ):
+                safe_current["progress"] = progress
+        remote_activation = status.get("remote_activation", "unavailable")
+        if remote_activation not in {"available", "unavailable", "maintenance_required"}:
+            raise HTTPException(status_code=502, detail="Worker returned an invalid remote update capability.")
+        return {
+            "node_id": node_id,
+            "version": version,
+            "target": target,
+            "policy": policy,
+            "state": state,
+            "update": safe_current,
+            "remote_activation": remote_activation,
+        }
+
+    @app.post("/api/nodes/{node_id}/updates")
+    async def fleet_node_start_update(node_id: str, payload: WorkerUpdateRequest) -> dict[str, Any]:
+        """Relay the signed latest release to one explicitly selected worker."""
+        if payload.confirm is not True:
+            raise HTTPException(status_code=400, detail="Explicit update confirmation is required.")
+        node = fleet_nodes.get(node_id)
+        if node is None:
+            raise HTTPException(status_code=404, detail="Node not found")
+        secret = str(node.get("approval_secret") or "")
+        if len(secret.encode()) < 32:
+            raise HTTPException(status_code=409, detail="Worker update approval secret is not configured.")
+        parsed = urlparse(str(node.get("mcp_url") or ""))
+        if parsed.scheme != "https" or not parsed.hostname or parsed.path.rstrip("/") != "/v1/mcp" or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise HTTPException(status_code=400, detail="Remote updates require a registered worker endpoint using verified HTTPS.")
+        target_url = urlunparse(parsed._replace(path="", params="", query="", fragment="")).rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=30.0, verify=worker_verify, follow_redirects=False) as client:
+                status_body = bytearray()
+                async with client.stream(
+                    "GET",
+                    f"{target_url}/v1/updates/status",
+                    headers={"Authorization": f"Bearer {node.get('mcp_token', '')}"},
+                ) as status_response:
+                    if status_response.status_code != 200:
+                        raise HTTPException(status_code=409, detail="Worker does not report update status or is not authenticated.")
+                    async for chunk in status_response.aiter_bytes():
+                        if len(status_body) + len(chunk) > 32 * 1024:
+                            raise HTTPException(status_code=502, detail="Worker update status exceeded the response size limit.")
+                        status_body.extend(chunk)
+                try:
+                    worker_status = json.loads(status_body)
+                except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                    raise HTTPException(status_code=502, detail="Worker returned malformed update status.") from exc
+                if not isinstance(worker_status, dict):
+                    raise HTTPException(status_code=409, detail="Worker does not report update status or is not authenticated.")
+                if not isinstance(worker_status, dict) or worker_status.get("node_id") != node_id:
+                    raise HTTPException(status_code=502, detail="Worker identity did not match the selected node.")
+                if worker_status.get("remote_activation") != "available":
+                    raise HTTPException(status_code=501, detail="This worker does not have a supervised remote updater available.")
+                if worker_status.get("state") not in {"idle", "succeeded", "failed"}:
+                    raise HTTPException(status_code=409, detail="This worker already has an update in progress.")
+                target = worker_status.get("target")
+                labels = {
+                    "linux-x86_64": ("linux-x86_64", "update-artifact-linux-x86_64"),
+                    "macos-x86_64": ("macos-11plus-x86_64", "update-artifact-macos-11plus-x86_64"),
+                    "macos-arm64": ("macos-11plus-arm64", "update-artifact-macos-11plus-arm64"),
+                    "windows-x86_64": ("windows-x86_64", "update-artifact-windows-x86_64.exe"),
+                }
+                if target not in labels:
+                    raise HTTPException(status_code=400, detail="No release artifact is published for this worker target.")
+                label, artifact_name = labels[target]
+                release_body = bytearray()
+                async with client.stream(
+                    "GET",
+                    "https://api.github.com/repos/trussiumhq/trussium-mcp-sandbox/releases/latest",
+                    headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
+                ) as release_response:
+                    if release_response.status_code != 200:
+                        raise HTTPException(status_code=502, detail="Could not read the latest Sandbox release metadata.")
+                    async for chunk in release_response.aiter_bytes():
+                        if len(release_body) + len(chunk) > 2 * 1024 * 1024:
+                            raise HTTPException(status_code=502, detail="GitHub release metadata exceeded the response size limit.")
+                        release_body.extend(chunk)
+                try:
+                    release = json.loads(release_body)
+                except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                    raise HTTPException(status_code=502, detail="GitHub returned malformed release metadata.") from exc
+                if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
+                    raise HTTPException(status_code=502, detail="GitHub returned malformed release metadata.")
+                names = {f"update-manifest-{label}.json", artifact_name}
+                assets = {asset.get("name"): asset for asset in release["assets"] if isinstance(asset, dict) and asset.get("name") in names}
+                if set(assets) != names:
+                    raise HTTPException(status_code=404, detail="The selected worker has no signed update assets in the latest release.")
+                release_tag = release.get("tag_name")
+                if not isinstance(release_tag, str) or re.fullmatch(r"v?\d+\.\d+\.\d+", release_tag) is None:
+                    raise HTTPException(status_code=502, detail="GitHub returned an invalid stable release tag.")
+                release_version = release_tag.removeprefix("v")
+
+                async def download(asset: dict[str, Any], limit: int, file_obj: Any | None = None) -> bytes | tuple[int, str]:
+                    asset_url = asset.get("browser_download_url")
+                    parsed_asset = urlparse(str(asset_url or ""))
+                    expected_path = f"/trussiumhq/trussium-mcp-sandbox/releases/download/{release_tag}/{asset.get('name')}"
+                    if (
+                        parsed_asset.scheme != "https"
+                        or parsed_asset.hostname != "github.com"
+                        or parsed_asset.path != expected_path
+                        or parsed_asset.username
+                        or parsed_asset.password
+                        or parsed_asset.fragment
+                    ):
+                        raise HTTPException(status_code=502, detail="Release asset URL was outside the approved GitHub origin.")
+                    digest = hashlib.sha256()
+                    total = 0
+                    out = bytearray() if file_obj is None else None
+                    download_url = str(asset_url)
+                    for attempt in range(2):
+                        async with client.stream("GET", download_url, follow_redirects=False) as response:
+                            if response.status_code in {302, 307} and attempt == 0:
+                                location = response.headers.get("location", "")
+                                redirect = urlparse(location)
+                                if redirect.scheme != "https" or redirect.hostname not in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}:
+                                    raise HTTPException(status_code=502, detail="GitHub release asset redirected outside the approved host.")
+                                download_url = location
+                                continue
+                            if response.status_code != 200:
+                                raise HTTPException(status_code=502, detail="GitHub release asset download failed.")
+                            content_length = response.headers.get("content-length")
+                            if content_length:
+                                try:
+                                    if int(content_length) > limit:
+                                        raise HTTPException(status_code=502, detail="A release asset exceeded its size limit.")
+                                except ValueError as exc:
+                                    raise HTTPException(status_code=502, detail="GitHub returned an invalid asset length.") from exc
+                            async for chunk in response.aiter_bytes():
+                                total += len(chunk)
+                                if total > limit:
+                                    raise HTTPException(status_code=502, detail="A release asset exceeded its size limit.")
+                                digest.update(chunk)
+                                if file_obj is not None:
+                                    file_obj.write(chunk)
+                                else:
+                                    out.extend(chunk)
+                            break
+                    else:
+                        raise HTTPException(status_code=502, detail="GitHub release asset redirect could not be followed safely.")
+                    return bytes(out) if out is not None else (total, digest.hexdigest())
+
+                manifest_bytes = await download(assets[f"update-manifest-{label}.json"], 16 * 1024)
+                try:
+                    envelope = json.loads(manifest_bytes)
+                    manifest_body = json.loads(envelope["manifest"])
+                except (ValueError, TypeError, KeyError) as exc:
+                    raise HTTPException(status_code=502, detail="Signed update manifest is malformed.") from exc
+                if (
+                    not isinstance(manifest_body, dict)
+                    or manifest_body.get("schema") != 1
+                    or manifest_body.get("target") != target
+                    or manifest_body.get("artifact_name") != artifact_name
+                    or not isinstance(manifest_body.get("version"), str)
+                    or not isinstance(manifest_body.get("size"), int)
+                    or isinstance(manifest_body.get("size"), bool)
+                    or not 0 < manifest_body["size"] <= 1024 * 1024 * 1024
+                    or not isinstance(manifest_body.get("sha256"), str)
+                    or re.fullmatch(r"[0-9a-f]{64}", manifest_body["sha256"]) is None
+                ):
+                    raise HTTPException(status_code=502, detail="Signed update manifest does not match the selected worker.")
+                version = manifest_body["version"]
+                if re.fullmatch(r"\d+\.\d+\.\d+", version) is None or version != release_version:
+                    raise HTTPException(status_code=502, detail="Signed update version did not match the GitHub release tag.")
+                current_version = worker_status.get("version", "")
+                if not isinstance(current_version, str) or re.fullmatch(r"\d+\.\d+\.\d+", current_version) is None:
+                    raise HTTPException(status_code=502, detail="Worker returned an invalid installed version.")
+                if tuple(map(int, version.split("."))) <= tuple(map(int, current_version.split("."))):
+                    raise HTTPException(status_code=409, detail="The worker already has the latest release or a newer version.")
+                update_id = str(uuid.uuid4())
+                create_body = json.dumps({"update_id": update_id, "manifest": base64.urlsafe_b64encode(manifest_bytes).decode().rstrip("=")}, separators=(",", ":")).encode()
+                def approval(action: str, body: bytes) -> str:
+                    message = f"trussium-update-v1\n{node_id}\n{update_id}\n{action}\n{hashlib.sha256(body).hexdigest()}".encode()
+                    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+                auth_header = {"Authorization": f"Bearer {node.get('mcp_token', '')}"}
+                async def bounded_worker_request(method: str, url: str, *, content: Any, headers: dict[str, str]) -> int:
+                    async with client.stream(method, url, content=content, headers=headers, follow_redirects=False) as response:
+                        response_body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            if len(response_body) + len(chunk) > 32 * 1024:
+                                raise HTTPException(status_code=502, detail="Worker update response exceeded the response size limit.")
+                            response_body.extend(chunk)
+                        return response.status_code
+
+                response_code = await bounded_worker_request(
+                    "POST",
+                    f"{target_url}/v1/updates",
+                    content=create_body,
+                    headers={**auth_header, "Content-Type": "application/json", "X-Trussium-Update-Approval": approval("create", create_body)},
+                )
+                if response_code not in {200, 202}:
+                    raise HTTPException(status_code=502, detail="Worker rejected the signed update manifest.")
+                with tempfile.TemporaryFile() as artifact_file:
+                    size, digest = await download(assets[artifact_name], 1024 * 1024 * 1024, artifact_file)
+                    if size != manifest_body["size"] or not hmac.compare_digest(digest, manifest_body["sha256"]):
+                        raise HTTPException(status_code=502, detail="Downloaded artifact did not match its signed manifest size and digest.")
+                    artifact_file.seek(0)
+                    artifact_hmac = hmac.new(secret.encode(), f"trussium-update-v1\n{node_id}\n{update_id}\nartifact\n{digest}".encode(), hashlib.sha256).hexdigest()
+
+                    async def artifact_chunks():
+                        while True:
+                            chunk = artifact_file.read(64 * 1024)
+                            if not chunk:
+                                break
+                            yield chunk
+
+                    response_code = await bounded_worker_request(
+                        "PUT",
+                        f"{target_url}/v1/updates/{update_id}/artifact",
+                        content=artifact_chunks(),
+                        headers={**auth_header, "Content-Type": "application/octet-stream", "X-Trussium-Update-Approval": artifact_hmac},
+                    )
+                if response_code not in {200, 202}:
+                    raise HTTPException(status_code=502, detail="Worker rejected the signed update artifact.")
+                response_code = await bounded_worker_request(
+                    "POST",
+                    f"{target_url}/v1/updates/{update_id}/activate",
+                    content=b"",
+                    headers={**auth_header, "Content-Type": "application/json", "X-Trussium-Update-Approval": approval("activate", b"")},
+                )
+                if response_code not in {200, 202}:
+                    raise HTTPException(status_code=502, detail="Worker could not safely activate the update.")
+                return {"node_id": node_id, "update_id": update_id, "version": version, "state": "queued", "artifact_size": size}
+        except HTTPException:
+            raise
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Worker update relay failed for %s (%s)", node_id, type(exc).__name__)
+            raise HTTPException(status_code=502, detail="Could not securely relay the signed worker update.") from exc
 
     @app.post("/api/nodes/discovered/connect")
     async def connect_discovered_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2343,6 +2711,101 @@ def create_app(
                 status_code=401,
                 detail="Authenticated Sandbox hostname did not match the selected discovery record; credentials were not saved.",
             )
+        node.update({
+            "online": True,
+            "connection_state": "connected",
+            "info": probe.get("info"),
+            "capabilities": (probe.get("info") or {}).get("capabilities", []),
+            "last_seen": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        })
+        fleet_nodes[node_id] = node
+        _save_fleet_nodes(fleet_nodes)
+        with metrics_lock:
+            probe_observations[node_id] = {"online": True, "last_seen": time.time()}
+        return {"node": _public_fleet_node(node)}
+
+    @app.post("/api/nodes/discovered/pair")
+    async def pair_discovered_fleet_node(payload: FleetPairRequest) -> dict[str, Any]:
+        """Claim credentials from one selected Sandbox over verified HTTPS."""
+        node_id = payload.node_id.strip()
+        expected_hostname = payload.hostname.strip().rstrip(".").lower()
+        mcp_url = payload.mcp_url.strip()
+        code = payload.code.strip().upper().replace("-", "")
+        # Crockford Base32 avoids ambiguous characters while retaining 80 bits
+        # of entropy. The Sandbox enforces expiry, failed-attempt limits, and
+        # one-time use; the Harness validates shape before making any request.
+        if not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{16}", code):
+            raise HTTPException(status_code=400, detail="Enter the 16-character pairing code shown on the selected Sandbox.")
+        parsed = urlparse(mcp_url)
+        if (
+            not node_id
+            or not expected_hostname.endswith(".local")
+            or parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or not parsed.hostname.lower().endswith(".local")
+        ):
+            raise HTTPException(status_code=400, detail="Secure pairing requires a discovered .local Sandbox endpoint using HTTPS.")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") != "/v1/mcp":
+            raise HTTPException(status_code=400, detail="Pairing requires a clean discovered MCP endpoint ending in /v1/mcp.")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Discovered MCP URL contains an invalid port.") from exc
+        if port is not None and not 1 <= port <= 65535:
+            raise HTTPException(status_code=400, detail="Discovered MCP URL contains an invalid port.")
+        if node_id in fleet_nodes:
+            raise HTTPException(status_code=409, detail="This node ID is already registered. Review or disconnect it before pairing again.")
+
+        pair_url = urlunparse(parsed._replace(path="/v1/pair/claim", params="", query="", fragment=""))
+        try:
+            # `verify=True` is explicit: pairing never has an HTTP or
+            # certificate-verification bypass, including on a trusted LAN.
+            async with httpx.AsyncClient(timeout=5.0, verify=worker_verify) as client:
+                response = await client.post(pair_url, json={"node_id": node_id, "code": code})
+        except httpx.HTTPError as exc:
+            logger.warning("Fleet pairing request failed for %s (%s)", node_id, type(exc).__name__)
+            raise HTTPException(status_code=502, detail="Secure pairing failed. Check the node certificate and network, then request a fresh code.") from exc
+        if response.status_code != 200:
+            # Do not pass through response bodies; a Sandbox must never cause
+            # credentials, code material, or raw upstream diagnostics to leak.
+            raise HTTPException(status_code=401, detail="Pairing code was rejected or expired. Generate a new code on the selected Sandbox.")
+        try:
+            claimed = response.json()
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=502, detail="Sandbox returned an invalid pairing response; credentials were not saved.") from exc
+        if not isinstance(claimed, dict) or claimed.get("node_id") != node_id:
+            raise HTTPException(status_code=401, detail="The pairing response did not match the selected node; credentials were not saved.")
+        mcp_token = claimed.get("mcp_token")
+        approval_secret = claimed.get("approval_secret")
+        if (
+            not isinstance(mcp_token, str)
+            or len(mcp_token.encode("utf-8")) < 32
+            or len(mcp_token.encode("utf-8")) > 4096
+            or not isinstance(approval_secret, str)
+            or len(approval_secret.encode("utf-8")) < 32
+            or len(approval_secret.encode("utf-8")) > 4096
+        ):
+            raise HTTPException(status_code=502, detail="Sandbox returned invalid pairing credentials; credentials were not saved.")
+
+        node = {
+            "node_id": node_id,
+            "hostname": expected_hostname,
+            "mcp_url": mcp_url,
+            "mcp_token": mcp_token,
+            "approval_secret": approval_secret,
+            "tags": payload.tags,
+            "policy": "ask-first",
+            "online": False,
+            "connection_state": "discovered",
+            "last_seen": None,
+            "capabilities": [],
+            "discovery_source": "mdns",
+        }
+        probe = await _probe(node)
+        if not probe.get("online"):
+            raise HTTPException(status_code=401, detail="Paired node authentication or identity verification failed; credentials were not saved.")
+        # _probe verifies both stable node ID and normalized advertised host
+        # identity, including the common short-name vs `.local` form.
         node.update({
             "online": True,
             "connection_state": "connected",

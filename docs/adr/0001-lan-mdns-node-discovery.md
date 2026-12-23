@@ -13,9 +13,10 @@ bearer credentials and authenticated `/node/info` identity.
 
 ## Decision
 
-- Sandbox mDNS/DNS-SD advertising is opt-in and uses a Trussium-specific service
-  type. The Harness scans only after the user enables discovery and requests a
-  scan; refreshes are bounded and local-link scoped.
+- A configured Rust Sandbox fleet node advertises mDNS/DNS-SD by default and
+  can disable advertising explicitly. Standalone nodes without a stable node
+  ID and bearer token do not advertise. The Harness scans only after the user
+  enables discovery; refreshes are bounded and local-link scoped.
 - Advertisements contain only node ID, friendly hostname, unique resolvable
   service hostname, listener port, transport scheme, and bounded capabilities.
   They never contain credentials, approval material, workspace paths, or
@@ -23,10 +24,12 @@ bearer credentials and authenticated `/node/info` identity.
 - The friendly hostname reported by authenticated `/node/info` is distinct from
   the unique DNS-SD endpoint hostname used to resolve the connection. Stable node
   IDs distinguish duplicate friendly names.
-- Discovery results remain hints. The user must select a result, supply that
-  node's credentials, and explicitly connect. The interactive connection flow
-  authenticates `/node/info` and verifies the node ID and friendly hostname
-  before credentials are saved. Run selection is separate and is never changed
+- Discovery results remain hints. The user must select a result and explicitly
+  connect. For HTTPS nodes with a trusted certificate matching the advertised
+  endpoint, the Harness supports a short-lived, single-use worker pairing code.
+  The connection flow authenticates `/node/info` and verifies the node ID and
+  friendly hostname before credentials are saved. Manual credential entry
+  remains the fallback. Run selection is separate and is never changed
   automatically.
 - Manual endpoint entry remains available. Failed health checks and offline
   targets fail closed; dispatch never falls back to a different node.

@@ -12,6 +12,40 @@ from trussium_agent_harness.loop import AgentRunResult
 from trussium_agent_harness.store import HarnessStore
 
 
+def test_settings_api_redacts_secrets_but_preserves_and_clears_them_explicitly(tmp_path: Path) -> None:
+    store = HarnessStore(db_path=tmp_path / "harness.db")
+    store.update_settings(store.get_settings().model_copy(update={
+        "mcp_sandbox_token": "sandbox-secret",
+        "gemini_api_key": "gemini-secret",
+        "openai_api_key": "openai-secret",
+        "anthropic_api_key": "anthropic-secret",
+        "cf_api_token": "cloudflare-secret",
+    }))
+    client = TestClient(create_app(store=store))
+
+    response = client.get("/api/settings")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["mcp_sandbox_token_configured"] is True
+    assert body["gemini_api_key_configured"] is True
+    assert body["openai_api_key_configured"] is True
+    assert body["anthropic_api_key_configured"] is True
+    assert body["cf_api_token_configured"] is True
+    for secret in ("sandbox-secret", "gemini-secret", "openai-secret", "anthropic-secret", "cloudflare-secret"):
+        assert secret not in response.text
+
+    # An unrelated partial update must preserve secrets without echoing them.
+    response = client.put("/api/settings", json={"coding_model": "test-model"})
+    assert response.status_code == 200
+    assert response.json()["gemini_api_key_configured"] is True
+    assert store.get_settings().gemini_api_key == "gemini-secret"
+
+    response = client.put("/api/settings", json={"clear_secret_fields": ["gemini_api_key"]})
+    assert response.status_code == 200
+    assert response.json()["gemini_api_key_configured"] is False
+    assert store.get_settings().gemini_api_key == ""
+
+
 def test_project_surface_and_lessons_endpoints(tmp_path: Path) -> None:
     store = HarnessStore(db_path=tmp_path / "harness.db")
     project_dir = tmp_path / "workspace"

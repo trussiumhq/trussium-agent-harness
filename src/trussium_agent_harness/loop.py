@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import uuid
@@ -18,6 +19,7 @@ from trussium_sdk import TrussiumClient
 
 from trussium_agent_harness.checkpoints import FILE_MUTATION_TOOLS, FileCheckpointRecorder
 from trussium_agent_harness.config import HarnessConfig
+from trussium_agent_harness.worker_tls import worker_tls_verify
 
 SIDE_EFFECT_TOOLS = frozenset(
     {
@@ -46,6 +48,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "Always use your provided tools (`run_command`, `get_workspace_info`, `write_file`, `read_file`, `edit_file`, "
     "`search_files`) to execute code and inspect files rather than inventing tools or replying "
     "with unexecuted code snippets. "
+    "For native application requests, use `app_list_windows` to inspect available windows and `app_focus` with the "
+    "application's display name; do not ask for an executable path. Use desktop screenshot and input tools only "
+    "when they are provided for the selected computer. "
     "For example, to run or print something in Python, call `run_command` with `python3 -c '...'` "
     "(always use `python3`, not `python`)."
 )
@@ -64,8 +69,10 @@ BROWSER_SYSTEM_PROMPT = (
 
 DESKTOP_SYSTEM_PROMPT = (
     "You are Trussium's desktop-control agent. Use the supplied desktop tools only on the "
-    "selected computer. Inspect the screen before acting, make the smallest requested change, "
-    "and verify the result with a screenshot. Never submit forms or confirm dialogs unless the "
+    "selected computer. Use app_list_windows/app_focus with an application's display name to "
+    "open or focus it; do not request an executable path. Inspect the screen before acting, "
+    "make the smallest requested change, and verify the result with a screenshot. Never submit "
+    "forms or confirm dialogs unless the "
     "user explicitly asks."
 )
 
@@ -115,6 +122,22 @@ _ACTION_OR_TOOL_KEYWORDS = (
     ".md",
     ".json",
 )
+
+_NATIVE_APP_ACTION_RE = re.compile(
+    r"\b(?:open|launch|start|focus|switch to|bring up)\s+(?:the\s+)?"
+    r"[a-z0-9][a-z0-9 ._+-]{0,48}\s+(?:app|application|program)\b"
+    r"|\b(?:open|launch|start|focus|switch to|bring up)\s+(?:the\s+)?"
+    r"[a-z0-9][a-z0-9._+-]{0,40}\s+(?:on|in)\s+"
+    r"(?:worker[- ]?\w+|node[- ]?\w+|computer[- ]?\w+)\b"
+)
+
+
+def _native_app_requested(goal: str) -> bool:
+    lowered = goal.lower()
+    return bool(_NATIVE_APP_ACTION_RE.search(lowered)) or any(
+        phrase in lowered
+        for phrase in ("application", "app ", "program ", "list windows", "show windows")
+    )
 
 
 def _reported_usage_count(
@@ -180,7 +203,9 @@ def _is_chat_only_goal(goal: str) -> bool:
     if not text or len(text) > 80:
         return False
     return not (
-        any(kw in text for kw in _UI_KEYWORDS) or any(kw in text for kw in _ACTION_OR_TOOL_KEYWORDS)
+        any(kw in text for kw in _UI_KEYWORDS)
+        or any(kw in text for kw in _ACTION_OR_TOOL_KEYWORDS)
+        or _native_app_requested(text)
     )
 
 
@@ -310,15 +335,18 @@ def _explicit_missing_capability(goal: str, available_names: set[str]) -> str | 
     """
     lowered = goal.lower()
     browser_requested = bool(
-        re.search(r"\b(browser|website|webpage|url)\b", lowered)
-        or "web page" in lowered
-        or "fill a form" in lowered
-        or "open a page" in lowered
+        not _native_app_requested(lowered)
+        and (
+            re.search(r"\b(browser|website|webpage|url)\b", lowered)
+            or "web page" in lowered
+            or "fill a form" in lowered
+            or "open a page" in lowered
+        )
     )
     desktop_requested = any(
         phrase in lowered
         for phrase in ("desktop", "screen", "window", "mouse", "keyboard", "computer use", "open the app")
-    )
+    ) or _native_app_requested(lowered)
     file_requested = any(
         phrase in lowered
         for phrase in ("read file", "open file", "search files", "find in the repo", "inspect the file")
@@ -411,6 +439,7 @@ _DESKTOP_TOOL_NAMES = frozenset(
         "desktop_type",
         "desktop_hotkey",
         "desktop_scroll",
+        "app_list_windows",
         "app_focus",
     }
 )
@@ -434,13 +463,14 @@ class MCPSandboxClient:
         bearer_token: str,
         *,
         http_client: httpx.Client | None = None,
+        verify: ssl.SSLContext | bool = True,
     ) -> None:
         self._endpoint = endpoint
         self._headers = {
             "Authorization": f"Bearer {bearer_token}",
             "Content-Type": "application/json",
         }
-        self._client = http_client or httpx.Client(timeout=30.0)
+        self._client = http_client or httpx.Client(timeout=30.0, verify=verify)
         self._owns_client = http_client is None
         self._seq = 0
 
@@ -560,6 +590,7 @@ class AgentHarness:
         self._sandbox = sandbox_client or MCPSandboxClient(
             config.mcp_sandbox_url,
             config.mcp_sandbox_token,
+            verify=worker_tls_verify(config.worker_ca_bundle),
         )
         self._owns_sandbox = sandbox_client is None
         self._approval_prompt = approval_prompt or self._default_prompt
@@ -882,7 +913,7 @@ class AgentHarness:
                 desktop_goal = any(
                     keyword in goal.lower()
                     for keyword in ("desktop", "computer", "screen", "window", "app ")
-                )
+                ) or _native_app_requested(goal)
                 effective_system = (
                     BROWSER_SYSTEM_PROMPT
                     if browser_goal
@@ -972,7 +1003,7 @@ class AgentHarness:
         model_context_limits = dict(self._config.model_context_limits)
         is_ui_goal = self._forced_role == "browser" or any(
             keyword in goal.lower() for keyword in _UI_KEYWORDS
-        )
+        ) or _native_app_requested(goal)
         for step in range(1, self._config.max_steps + 1):
             if self._is_cancelled is not None and self._is_cancelled():
                 return self._cancelled_result(step - 1)
@@ -1324,16 +1355,17 @@ class AgentHarness:
     @staticmethod
     def _select_tools(all_tools: list[dict[str, Any]], goal: str) -> list[dict[str, Any]]:
         lowered = goal.lower()
-        if any(keyword in lowered for keyword in _UI_KEYWORDS):
+        if any(keyword in lowered for keyword in _UI_KEYWORDS) or _native_app_requested(lowered):
             names = {str(tool.get("name")) for tool in all_tools}
-            browser_requested = any(
+            native_app_requested = _native_app_requested(lowered)
+            browser_requested = not native_app_requested and any(
                 keyword in lowered
                 for keyword in ("browser", "web", "url", "page", "http", "website", "form")
             )
             desktop_requested = any(
                 keyword in lowered
                 for keyword in ("desktop", "computer", "screen", "window", "app ")
-            )
+                ) or native_app_requested
             selected_names: set[str] = set()
             if browser_requested:
                 selected_names.update(_BROWSER_TOOL_NAMES)
