@@ -71,7 +71,8 @@ jobs:
           if (-not $msi) { throw "Windows MSI was not produced." }
           $extract = Join-Path $env:RUNNER_TEMP "trussium-msi-payload"
           New-Item -ItemType Directory -Force $extract | Out-Null
-          $result = Start-Process msiexec.exe -ArgumentList @('/a', $msi, '/qn', "TARGETDIR=$extract") -Wait -PassThru
+          $arguments = "/a `"$msi`" /qn /norestart TARGETDIR=`"$extract`""
+          $result = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "MSI administrative extraction failed with $($result.ExitCode)." }
           $files = Get-ChildItem $extract -Recurse -File | ForEach-Object FullName
           if (-not ($files | Where-Object { $_ -like '*trussium-agent-harness.exe' })) { throw "Packaged Harness backend is missing from the MSI." }
