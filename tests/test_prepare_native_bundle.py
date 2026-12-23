@@ -43,6 +43,28 @@ def test_macos_backend_rejects_cross_arch_build(monkeypatch, tmp_path: Path):
         prepare_native_bundle._build_backend("x86_64")
 
 
+@pytest.mark.parametrize("arch", ["arm64", "x86_64"])
+def test_macos_backend_creates_architecture_output_directory(
+    monkeypatch, tmp_path: Path, arch: str
+):
+    root = tmp_path / "project"
+    resource_root = root / "ui" / "src-tauri" / "resources" / "native"
+    (root / "dist").mkdir(parents=True)
+    built = root / "dist" / "trussium-agent-harness"
+    built.write_text("backend", encoding="utf-8")
+    monkeypatch.setattr(prepare_native_bundle.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(prepare_native_bundle.platform, "machine", lambda: arch)
+    monkeypatch.setattr(prepare_native_bundle, "ROOT", root)
+    monkeypatch.setattr(prepare_native_bundle, "RESOURCE_ROOT", resource_root)
+    monkeypatch.setattr(prepare_native_bundle.subprocess, "run", lambda *args, **kwargs: None)
+
+    prepare_native_bundle._build_backend(arch)
+
+    assert (resource_root / "macos" / arch / "trussium-agent-harness").read_text(
+        encoding="utf-8"
+    ) == "backend"
+
+
 def test_missing_guided_installer_is_fetched_from_release_tag(tmp_path: Path, monkeypatch):
     root = tmp_path / "trussium-mcp-sandbox"
     root.mkdir()

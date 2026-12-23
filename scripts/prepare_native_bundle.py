@@ -193,6 +193,7 @@ def _build_backend(backend_arch: str | None = None) -> None:
     if not built.is_file():
         raise RuntimeError(f"PyInstaller did not create the backend executable: {built}")
     subprocess.run([str(built), "--version"], cwd=ROOT, check=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(built, output)
 
 
