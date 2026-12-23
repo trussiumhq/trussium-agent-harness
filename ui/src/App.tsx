@@ -14,6 +14,7 @@ const API_BASE = savedRuntimeUrl ?? (isTauri ? "http://127.0.0.1:8787" : "");
 
 type Tab = "workspace" | "projects" | "settings";
 type Target = "local" | "cloud" | "kubernetes";
+type ExecutionMode = "auto" | "local" | "cloud";
 
 interface Project {
   id: string;
@@ -611,6 +612,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       return {};
     }
   });
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => {
+    const saved = window.localStorage.getItem("trussium_execution_mode");
+    return saved === "local" || saved === "cloud" ? saved : "auto";
+  });
   const [modelSearch, setModelSearch] = useState("");
   const [modelCapabilityFilter, setModelCapabilityFilter] = useState<"all" | "chat" | "image" | "vision" | "local">("all");
   const [openModelGroups, setOpenModelGroups] = useState<Record<string, boolean>>({ Google: true, Cloudflare: false, Local: false, Other: false });
@@ -942,6 +947,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setExecutionTargets(next);
     try { window.localStorage.setItem("trussium_execution_targets", JSON.stringify(next)); } catch { /* Runs still use the selected target for this page. */ }
     if (scopeDisclosure.current) scopeDisclosure.current.open = false;
+  }
+
+  function changeExecutionMode(mode: ExecutionMode) {
+    setExecutionMode(mode);
+    try { window.localStorage.setItem("trussium_execution_mode", mode); } catch { /* The in-memory choice still applies for this session. */ }
   }
 
   function restoreScopeFocus() {
@@ -2323,8 +2333,10 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const conversationName = activeSessionId ? activeSession?.title ?? "Selected conversation" : "One-off";
   const savedTarget = executionTargets[composerScope];
   const selectedTarget: Target = savedTarget === "local" || savedTarget === "cloud" || savedTarget === "kubernetes"
-    ? savedTarget : activeProject?.target || "local";
+    ? savedTarget : activeProject?.target || (executionMode === "auto" ? (authStatus.signed_in ? "cloud" : "local") : executionMode);
   const configuredTarget = selectedTarget === "kubernetes" ? "Kubernetes" : selectedTarget === "cloud" ? "Trussium Cloud" : "Local";
+  const usingLocalWhileSignedOut = selectedTarget === "local" && !authStatus.signed_in;
+  const cloudNeedsSignIn = selectedTarget === "cloud" && !authStatus.signed_in;
   const approvalMode = approvalModeLabel(settings?.approval_mode);
   const modelName = displayedModel === "auto" ? "Auto (chosen at run time)" : displayedModel;
   const showEmptyWorkbench = events.length === 0 && sessionMessages.length === 0 && !visibleRunActive
@@ -2854,7 +2866,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-runtime-card__header { display: flex; justify-content: space-between; color: ${isLight ? "#0f172a" : "#f8fafc"}; }
         .settings-runtime-card__header span { color: ${isLight ? "#15803d" : "#86efac"}; font-size: 11px; font-weight: 700; }
         .settings-runtime-card p { margin: 5px 0 8px; color: ${isLight ? "#64748b" : "#94a3b8"}; font-size: 12px; }
-        .settings-runtime-card input, .settings-runtime-options input, .settings-runtime-options select { width: 100%; box-sizing: border-box; min-height: 36px; padding: 7px 9px; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"}; border-radius: 8px; background: ${isLight ? "#fff" : "#0b1220"}; color: ${isLight ? "#0f172a" : "#f8fafc"}; }
+        .settings-runtime-card input, .settings-runtime-card select, .settings-runtime-options input, .settings-runtime-options select { width: 100%; box-sizing: border-box; min-height: 36px; padding: 7px 9px; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"}; border-radius: 8px; background: ${isLight ? "#fff" : "#0b1220"}; color: ${isLight ? "#0f172a" : "#f8fafc"}; }
         .settings-runtime-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .settings-runtime-options label { display: grid; gap: 5px; font-size: 12px; color: ${isLight ? "#475569" : "#cbd5e1"}; }
         .settings-models-list { margin-top: 12px; border: 1px solid ${isLight ? "#dbe5f1" : "#334155"}; border-radius: 12px; overflow: hidden; background: ${isLight ? "#fff" : "#172033"}; }
@@ -4031,6 +4043,18 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               <button className="run-scope-action" type="button" onClick={() => revealScopeTarget("conversation")}>Change conversation</button>
             </div>
           </details>
+          {usingLocalWhileSignedOut && (
+            <div role="status" aria-label="Local execution status" style={{ display: "flex", alignItems: "center", gap: 7, margin: "6px 2px 0", color: isLight ? "#475569" : "#cbd5e1", fontSize: 11, lineHeight: 1.4 }}>
+              <span aria-hidden="true" style={{ color: "#16a34a" }}>●</span>
+              <span><strong>Using Local</strong> · You’re signed out, so runs stay on this device.</span>
+            </div>
+          )}
+          {cloudNeedsSignIn && (
+            <div role="status" aria-label="Cloud sign-in required" style={{ display: "flex", alignItems: "center", gap: 7, margin: "6px 2px 0", color: isLight ? "#92400e" : "#fcd34d", fontSize: 11, lineHeight: 1.4 }}>
+              <span aria-hidden="true">●</span>
+              <span><strong>Trussium Cloud selected</strong> · Sign in to run hosted agents. No local fallback will be used.</span>
+            </div>
+          )}
           <label className="composer-approval-control" title="Approval mode for agent runs">
             <span>Approval: <strong>{approvalMode}</strong></span>
             <select aria-label="Approval mode" value={settings?.approval_mode || "prompt"} disabled={!settings} onChange={(event) => void changeComposerApprovalMode(event.target.value)}>
@@ -5142,7 +5166,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             })}
           </div>}
           {settingsSection === "runtime" && <div className="settings-runtime-cards" aria-label="Execution targets">
-            {[['Local', 'Run the agent harness on this machine.', 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', 'Connected'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}
+            {[['Local', 'Run the agent harness on this machine.', 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', authStatus.signed_in ? 'Signed in' : 'Sign in required'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}
+            <section className="settings-runtime-card" aria-label="Default execution mode">
+              <div className="settings-runtime-card__header"><strong>Default execution mode</strong><span>{executionMode === "auto" ? "Automatic" : executionMode === "cloud" ? "Cloud" : "Local"}</span></div>
+              <p>Automatic uses Trussium Cloud while you’re signed in and Local while signed out. Project and per-run choices take precedence; Cloud will not silently fall back to Local.</p>
+              <label style={{ display: "grid", gap: 5, maxWidth: 420, fontSize: 12, color: isLight ? "#475569" : "#cbd5e1" }}>
+                <span>Use by default</span>
+                <select aria-label="Default execution mode" value={executionMode} onChange={(e) => changeExecutionMode(e.target.value as ExecutionMode)}>
+                  <option value="auto">Automatic</option><option value="local">Local</option><option value="cloud">Trussium Cloud</option>
+                </select>
+              </label>
+            </section>
             <div className="settings-runtime-options"><label>Execution timeout<input type="number" defaultValue={300} min={1} /></label><label>Approval mode<select value={settings!.approval_mode} onChange={(e) => setSettings({ ...settings!, approval_mode: e.target.value })}><option value="prompt">Ask before running</option><option value="auto">Automatic</option><option value="deny_side_effects">Deny side effects</option></select></label></div>
           </div>}
           {settingsSection === "models" && <section className="settings-models-list" aria-label="Enabled models">

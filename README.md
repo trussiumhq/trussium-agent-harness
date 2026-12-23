@@ -135,6 +135,12 @@ Sandbox worker and connects it automatically. Local Ollama models still
 require Ollama to be running and configured as a provider. Cloud and
 bring-your-own-key providers are configured in Settings.
 
+Agent execution defaults to **Automatic** in **Settings → Runtime**: signed-in
+users run through Trussium Cloud, and signed-out users run locally. Choose
+**Local** or **Trussium Cloud** to pin a default instead. A project target or a
+target selected for an individual run takes precedence. Selecting Cloud while
+signed out shows a sign-in notice and does not silently run locally.
+
 ### Tool-enabled setup
 
 For chat and model-only workflows, the Harness can run without the MCP
