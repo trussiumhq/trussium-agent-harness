@@ -52,6 +52,15 @@ The `trussium` command defaults to `127.0.0.1:8787`; use `trussium serve
 --host 0.0.0.0 --port 8787` when exposing it from a trusted self-hosted
 environment. `trussium --help` lists the available commands.
 
+To install the local computer-tools worker and connect it to the Harness, run
+`trussium setup`. It downloads the matching worker release, verifies its
+published SHA-256 checksum, asks which workspace the worker may access, starts
+the worker and Harness service, and saves the generated local credential in
+Harness settings. The local worker listens on loopback only. No shell exports,
+manual token copying, or separate dependency install is needed after Python
+and the Harness package are installed. Remote computers still use the explicit
+Fleet pairing flow. See [installation and pairing](docs/INSTALLATION.md).
+
 For development from source, use the [source setup](#run-from-source). See
 [PyPI publishing setup](docs/PYPI_PUBLISHING.md) for package and release
 details.
@@ -117,27 +126,24 @@ The harness can connect to a local Trussium runtime at
 `http://127.0.0.1:9000`. Tool execution through the separately maintained
 [Trussium MCP Sandbox](https://github.com/trussiumhq/trussium-mcp-sandbox) is
 optional; when enabled, its default endpoint is
-`http://127.0.0.1:8080/v1/mcp`. The harness does not install or start either
-service. Start only the services you intend to use, or change their addresses
-in Settings. Local Ollama models likewise require Ollama to be running and
-configured as a provider. Cloud and bring-your-own-key providers are
-configured in Settings.
+`http://127.0.0.1:8080/v1/mcp`. `trussium setup` installs and starts the local
+Sandbox worker and connects it automatically. Local Ollama models still
+require Ollama to be running and configured as a provider. Cloud and
+bring-your-own-key providers are configured in Settings.
 
 ### Tool-enabled setup
 
 For chat and model-only workflows, the Harness can run without the MCP
-Sandbox. Agent runs that use filesystem, shell, browser, or other MCP tools
-require the Sandbox to be running separately. From the Sandbox repository:
+Sandbox. To set up local filesystem and shell tools on this computer, use
+`trussium setup` as described above. To use another computer, install the
+Sandbox worker on that computer and pair it from **Settings → Fleet**.
+Browser and desktop capabilities depend on the worker release and the host
+application permissions.
 
-```bash
-mkdir -p workspace
-MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
-```
-
-Then set the MCP endpoint in Harness Settings to
-`http://127.0.0.1:8080/v1/mcp` and configure the matching token. The Harness
-does not install or start the Sandbox; approvals remain enforced by the
-Harness and the Sandbox policy.
+The local setup stores the generated worker credential in protected local
+configuration and writes it to Harness Settings automatically. Remote worker
+pairing requires a trusted HTTPS certificate that matches its advertised
+endpoint hostname; discovery alone never connects or authorizes a node.
 
 Projects, sessions, runs, and settings are stored in SQLite at `~/.trussium/harness.db`. Set `TRUSSIUM_HARNESS_DB` to use another path. Back up that file if you need to preserve local history.
 

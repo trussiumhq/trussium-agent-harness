@@ -449,6 +449,15 @@ def main(argv: list[str] | None = None) -> int:
     desktop.add_argument("action", nargs="?", choices=("install",), help="install the native app")
     desktop.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
 
+    subparsers.add_parser(
+        "setup",
+        help="install and connect the local computer-tools worker",
+        description=(
+            "Set up the local Trussium MCP Sandbox worker and connect it to this Harness. "
+            "No environment variables or copied credentials are required."
+        ),
+    )
+
     args = parser.parse_args(argv)
     if args.command == "chat":
         return _chat(args.url, project_id=args.project_id, model=args.model)
@@ -492,6 +501,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     if args.command == "desktop" and args.action == "install":
         return _download_desktop(args.download_page, preview=args.preview)
+    if args.command == "setup":
+        from trussium_agent_harness.local_setup import setup_local_worker
+
+        try:
+            return setup_local_worker()
+        except (httpx.HTTPError, OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+            print(f"Setup failed: {exc}", file=sys.stderr)
+            return 2
     if args.command == "desktop":
         print(
             "The desktop app is distributed as a native installer (DMG, MSI, AppImage, or DEB)."
