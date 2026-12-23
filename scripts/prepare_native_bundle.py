@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the packaged Harness backend and stage a signed Sandbox worker release."""
+"""Build the packaged Harness backend and stage a verified Sandbox worker."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ sys.path.insert(0, str(ROOT / "src"))
 RESOURCE_ROOT = ROOT / "ui" / "src-tauri" / "resources" / "native"
 RELEASE_API = "https://api.github.com/repos/trussiumhq/trussium-mcp-sandbox/releases/latest"
 RELEASE_RAW = "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox"
+# v0.18.1 predates the worker service installers. Until a stable worker
+# release includes them, use the reviewed source revision from sandbox PR #83.
+WORKER_INSTALLER_REF = "060b40103ab5184b9ef62b02c748b0829ac5c02c"
 
 
 def _request(url: str, accept: str) -> urllib.request.Request:
@@ -55,16 +58,19 @@ def _archive_root(directory: Path) -> Path:
     return roots[0] if len(roots) == 1 else directory
 
 
-def _ensure_installer(root: Path, release_tag: str, system: str) -> Path:
-    name = "install-worker.ps1" if system == "Windows" else "install-worker.sh"
-    installer = root / name
-    if installer.is_file():
-        return installer
-    url = f"{RELEASE_RAW}/{quote(release_tag, safe='')}/scripts/{name}"
-    _download(url, installer)
-    if not installer.is_file() or installer.stat().st_size == 0:
-        raise RuntimeError(f"The worker release does not include its guided installer: {name}.")
-    return installer
+def _ensure_installer(root: Path, system: str) -> Path:
+    suffix = ".ps1" if system == "Windows" else ".sh"
+    names = [f"install-worker{suffix}", f"manage-worker{suffix}", f"run-update-job{suffix}"]
+    source_ref = quote(WORKER_INSTALLER_REF, safe="")
+    for name in names:
+        destination = root / name
+        if destination.is_file() and destination.stat().st_size:
+            continue
+        url = f"{RELEASE_RAW}/{source_ref}/scripts/{name}"
+        _download(url, destination)
+        if not destination.is_file() or destination.stat().st_size == 0:
+            raise RuntimeError(f"The worker release does not include required setup file: {name}.")
+    return root / names[0]
 
 
 def _worker_assets() -> list[tuple[str, str]]:
@@ -118,11 +124,10 @@ def _stage_worker() -> None:
                 if "missing its guided installer" not in str(exc):
                     raise
                 # Older worker archives may contain the daemon and signed
-                # update metadata but omit the service installer. Retrieve
-                # that script from the exact source tag corresponding to this
-                # release, never from a floating branch.
+                # update metadata but omit service installers. Retrieve the
+                # reviewed, pinned helper scripts rather than a floating ref.
                 installer = _ensure_installer(
-                    _archive_root(extracted), str(release.get("tag_name", "")), system
+                    _archive_root(extracted), system
                 )
             expected_binary = "trussium-mcp-sandbox-rs.exe" if system == "Windows" else "trussium-mcp-sandbox-rs"
             for required in (installer, installer.parent / expected_binary, installer.parent / "update-manifest.json", installer.parent / "update-public-key.txt"):

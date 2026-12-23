@@ -43,12 +43,13 @@ def test_missing_guided_installer_is_fetched_from_release_tag(tmp_path: Path, mo
         destination.write_text("#!/bin/sh\n", encoding="utf-8")
 
     monkeypatch.setattr(prepare_native_bundle, "_download", download)
-    installer = prepare_native_bundle._ensure_installer(root, "v0.18.1", "Linux")
+    installer = prepare_native_bundle._ensure_installer(root, "Linux")
 
     assert installer.name == "install-worker.sh"
-    assert calls == [
-        (
-            "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox/v0.18.1/scripts/install-worker.sh",
-            installer,
-        )
+    assert [url for url, _ in calls] == [
+        "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox/060b40103ab5184b9ef62b02c748b0829ac5c02c/scripts/install-worker.sh",
+        "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox/060b40103ab5184b9ef62b02c748b0829ac5c02c/scripts/manage-worker.sh",
+        "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox/060b40103ab5184b9ef62b02c748b0829ac5c02c/scripts/run-update-job.sh",
     ]
+    assert installer == root / "install-worker.sh"
+    assert all(path.is_file() for _, path in calls)
