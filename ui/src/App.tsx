@@ -4644,6 +4644,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                                   : n.info.allowed_tools.length === 0 ? <span style={{ fontSize: 10, color: "#94a3b8" }}>No tools allowed</span>
                                     : n.info.allowed_tools.map((tool) => <span key={tool} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: isLight ? "#e2e8f0" : "rgba(148,163,184,0.13)", color: isLight ? "#334155" : "#cbd5e1", overflowWrap: "anywhere" }}>{tool}</span>)}
                           </div>
+                          {n.online && (n.capabilities ?? []).includes("browser") && Array.isArray(n.info?.allowed_tools) && !n.info.allowed_tools.includes("all") && !n.info.allowed_tools.some((tool) => tool.startsWith("browser_")) && <span role="status" style={{ fontSize: 10, lineHeight: 1.45, color: isLight ? "#92400e" : "#fbbf24" }}>Browser backend is available, but this Sandbox policy blocks browser actions. Add the desired browser tools to SANDBOX_ALLOWED_TOOLS and restart the node.</span>}
                         </div>
                       </div>
                       <div className="fleet-node-actions" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>

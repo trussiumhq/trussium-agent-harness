@@ -124,6 +124,50 @@ def test_unsupported_browser_request_gets_actionable_message_before_model_call()
     )
 
 
+def test_named_native_application_request_selects_desktop_tools() -> None:
+    tools = [
+        {"name": name, "description": name, "inputSchema": {"type": "object"}}
+        for name in (
+            "read_file",
+            "browser_navigate",
+            "desktop_screenshot",
+            "desktop_click",
+            "app_list_windows",
+            "app_focus",
+        )
+    ]
+
+    selected = AgentHarness._select_tools(
+        tools, "Open Chrome on worker-1 and fill the sign-in form"
+    )
+    selected_names = {tool["name"] for tool in selected}
+
+    assert {"app_list_windows", "app_focus", "desktop_screenshot", "desktop_click"} <= selected_names
+    assert "browser_navigate" not in selected_names
+    assert "read_file" not in selected_names
+
+
+def test_named_native_application_request_without_desktop_fails_before_model_call() -> None:
+    runtime = _Runtime([])
+    sandbox = _Sandbox()
+    events: list[dict[str, Any]] = []
+
+    result = AgentHarness(
+        _config(), trussium_client=runtime, sandbox_client=sandbox, on_event=events.append
+    ).run("Open Calculator on worker-1")
+
+    assert result.status == "error"
+    assert "cannot do desktop control" in result.final_answer
+    assert "No action was run." in result.final_answer
+    assert runtime.payloads == []
+    assert sandbox.calls == []
+    assert any(
+        event.get("code") == "requested_capability_unavailable"
+        and event.get("capability") == "desktop"
+        for event in events
+    )
+
+
 def test_explicit_tool_request_dispatches_nested_inline_json_arguments() -> None:
     runtime = _Runtime([
         {"choices": [{"message": {
