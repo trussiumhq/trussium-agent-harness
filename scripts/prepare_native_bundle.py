@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -88,7 +89,7 @@ def _worker_assets() -> list[tuple[str, str]]:
     raise RuntimeError(f"Native packaging is not configured for {system} ({machine}).")
 
 
-def _stage_worker() -> None:
+def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
     system = platform.system()
     with urllib.request.urlopen(_request(RELEASE_API, "application/vnd.github+json"), timeout=30) as response:
         release = json.load(response)
@@ -130,15 +131,47 @@ def _stage_worker() -> None:
                     _archive_root(extracted), system
                 )
             expected_binary = "trussium-mcp-sandbox-rs.exe" if system == "Windows" else "trussium-mcp-sandbox-rs"
-            for required in (installer, installer.parent / expected_binary, installer.parent / "update-manifest.json", installer.parent / "update-public-key.txt"):
+            required_files = [installer, installer.parent / expected_binary]
+            update_files = [installer.parent / "update-manifest.json", installer.parent / "update-public-key.txt"]
+            for required in required_files:
                 if not required.is_file():
                     raise RuntimeError(f"The worker release is missing a required native bundle file: {required.name}")
+            missing_update_files = [path.name for path in update_files if not path.is_file()]
+            if len(missing_update_files) == 1:
+                raise RuntimeError(
+                    "The worker release has incomplete signed update metadata: "
+                    + ", ".join(missing_update_files)
+                )
+            if missing_update_files and not allow_legacy_metadata:
+                raise RuntimeError(
+                    "The worker release is missing signed update metadata: "
+                    + ", ".join(missing_update_files)
+                )
+            if missing_update_files:
+                print(
+                    "CI validation only: packaging the legacy worker without "
+                    "auto-update metadata (" + ", ".join(missing_update_files) + ")."
+                )
             shutil.copytree(installer.parent, destination_root / label)
 
 
-def _build_backend() -> None:
+def _build_backend(backend_arch: str | None = None) -> None:
+    system = platform.system()
+    if system == "Darwin":
+        machine = platform.machine().lower()
+        current_arch = "arm64" if machine in {"arm64", "aarch64"} else "x86_64" if machine in {"x86_64", "amd64"} else machine
+        backend_arch = backend_arch or current_arch
+        if backend_arch not in {"arm64", "x86_64"} or backend_arch != current_arch:
+            raise RuntimeError(
+                f"Build the {backend_arch} backend with a matching Python process; "
+                f"this process is {current_arch}."
+            )
     binary_name = "trussium-agent-harness.exe" if os.name == "nt" else "trussium-agent-harness"
-    output = RESOURCE_ROOT / binary_name
+    output = (
+        RESOURCE_ROOT / "macos" / backend_arch / binary_name
+        if system == "Darwin"
+        else RESOURCE_ROOT / binary_name
+    )
     RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
     command = [
         sys.executable,
@@ -155,8 +188,6 @@ def _build_backend() -> None:
         "trussium_agent_harness",
         str(ROOT / "src" / "trussium_agent_harness" / "cli.py"),
     ]
-    if platform.system() == "Darwin":
-        command[3:3] = ["--target-arch", "universal2"]
     subprocess.run(command, cwd=ROOT, check=True)
     built = ROOT / "dist" / binary_name
     if not built.is_file():
@@ -166,8 +197,24 @@ def _build_backend() -> None:
 
 
 def main() -> None:
-    _build_backend()
-    _stage_worker()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend-arch", choices=("arm64", "x86_64"))
+    parser.add_argument("--backend-only", action="store_true")
+    parser.add_argument("--worker-only", action="store_true")
+    parser.add_argument(
+        "--allow-legacy-worker-metadata",
+        action="store_true",
+        help="Allow CI-only packaging when a released worker predates signed update metadata.",
+    )
+    args = parser.parse_args()
+    if args.backend_only and args.worker_only:
+        parser.error("--backend-only and --worker-only cannot be combined")
+    if args.backend_only and args.backend_arch is None and platform.system() == "Darwin":
+        parser.error("macOS backend-only builds require --backend-arch")
+    if not args.worker_only:
+        _build_backend(args.backend_arch)
+    if not args.backend_only:
+        _stage_worker(allow_legacy_metadata=args.allow_legacy_worker_metadata)
     print(f"Prepared native backend and worker resources in {RESOURCE_ROOT}")
 
 

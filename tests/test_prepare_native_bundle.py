@@ -33,6 +33,16 @@ def test_checksum_sidecar_rejects_unknown_archive_type():
         _checksum_asset_name("worker.bin")
 
 
+def test_macos_backend_rejects_cross_arch_build(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(prepare_native_bundle.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(prepare_native_bundle.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(prepare_native_bundle, "ROOT", tmp_path)
+    monkeypatch.setattr(prepare_native_bundle, "RESOURCE_ROOT", tmp_path / "resources")
+
+    with pytest.raises(RuntimeError, match="matching Python process"):
+        prepare_native_bundle._build_backend("x86_64")
+
+
 def test_missing_guided_installer_is_fetched_from_release_tag(tmp_path: Path, monkeypatch):
     root = tmp_path / "trussium-mcp-sandbox"
     root.mkdir()

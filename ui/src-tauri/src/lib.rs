@@ -31,11 +31,23 @@ pub fn run() {
             fs::create_dir_all(&workspace)?;
 
             let native_resources = app.path().resource_dir()?.join("resources").join("native");
-            let backend = native_resources.join(if cfg!(windows) {
+            let backend_name = if cfg!(windows) {
                 "trussium-agent-harness.exe"
             } else {
                 "trussium-agent-harness"
-            });
+            };
+            let backend = if cfg!(target_os = "macos") {
+                native_resources
+                    .join("macos")
+                    .join(if cfg!(target_arch = "aarch64") {
+                        "arm64"
+                    } else {
+                        "x86_64"
+                    })
+                    .join(backend_name)
+            } else {
+                native_resources.join(backend_name)
+            };
             let worker_label = if cfg!(target_os = "macos") {
                 if cfg!(target_arch = "aarch64") {
                     "arm64"

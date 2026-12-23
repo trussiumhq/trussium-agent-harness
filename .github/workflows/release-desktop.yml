@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15-intel
+          - os: macos-15
             platform: macos
             args: --target universal-apple-darwin
           # Windows is published with an explicit unsigned asset name until
@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: matrix.platform != 'macos'
         with:
           python-version: "3.12"
 
@@ -59,9 +60,38 @@ jobs:
         run: npm ci
 
       - name: Build bundled Harness backend and worker
+        if: matrix.platform != 'macos'
         run: |
           python -m pip install --disable-pip-version-check . pyinstaller
           python scripts/prepare_native_bundle.py
+      - uses: actions/setup-python@v5
+        if: matrix.platform == 'macos'
+        with:
+          python-version: "3.12"
+          architecture: arm64
+      - name: Build Apple Silicon Harness backend
+        if: matrix.platform == 'macos'
+        run: |
+          python -m pip install --disable-pip-version-check . pyinstaller
+          python scripts/prepare_native_bundle.py --backend-only --backend-arch arm64
+      - uses: actions/setup-python@v5
+        if: matrix.platform == 'macos'
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Build Intel Harness backend
+        if: matrix.platform == 'macos'
+        run: |
+          python -m pip install --disable-pip-version-check . pyinstaller
+          python scripts/prepare_native_bundle.py --backend-only --backend-arch x86_64
+      - uses: actions/setup-python@v5
+        if: matrix.platform == 'macos'
+        with:
+          python-version: "3.12"
+          architecture: arm64
+      - name: Stage macOS worker resources
+        if: matrix.platform == 'macos'
+        run: python scripts/prepare_native_bundle.py --worker-only
 
       - uses: dtolnay/rust-toolchain@stable
         with:
