@@ -130,3 +130,11 @@ jobs:
             find ui/src-tauri/target -name '*.AppImage' -print -quit | grep -q .
             find ui/src-tauri/target -name '*.deb' -print -quit | grep -q .
           fi
+      - name: Upload macOS PKG for install validation
+        if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trussium-agent-harness-macos-universal-pkg
+          path: ui/src-tauri/target/Trussium-Agent-Harness-macos-universal.pkg
+          if-no-files-found: error
+          retention-days: 7
