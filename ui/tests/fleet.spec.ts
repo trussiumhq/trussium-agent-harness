@@ -139,12 +139,12 @@ test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ p
   permissions = [];
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(permissionSummary.getByText("No tools allowed")).toBeVisible();
-  await expect(permissionSummary.getByText(/This Sandbox policy does not allow browser actions/)).toBeVisible();
+  await expect(permissionSummary.getByText(/Browser backend is available, but this Sandbox policy blocks browser actions/)).toBeVisible();
 
   permissions = ["read_file", "browser_navigate"];
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(permissionSummary.getByText("browser_navigate", { exact: true })).toBeVisible();
-  await expect(permissionSummary.getByText(/This Sandbox policy does not allow browser actions/)).toHaveCount(0);
+  await expect(permissionSummary.getByText(/Browser backend is available, but this Sandbox policy blocks browser actions/)).toHaveCount(0);
 
   permissions = undefined;
   await page.getByRole("button", { name: "Refresh" }).click();
