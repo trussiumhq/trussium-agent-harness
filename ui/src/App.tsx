@@ -1096,11 +1096,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     updateGoal(next.text);
   }, [composerScope, goal, isRunActive, isSubmitting, queuedMessages]);
 
-  const [authStatus, setAuthStatus] = useState<{ signed_in: boolean; email: string | null; plan: string | null; cloud_url: string; auth_error?: string }>({
+  const [authStatus, setAuthStatus] = useState<{ signed_in: boolean; email: string | null; plan: string | null; cloud_url: string; auth_error?: string; credential_storage?: string }>({
     signed_in: false,
     email: null,
     plan: null,
-    cloud_url: "https://trussium.cloud",
+    cloud_url: "https://trussiumhq.com",
   });
   const [cloudTokenInput, setCloudTokenInput] = useState("");
   const [cloudEmailInput, setCloudEmailInput] = useState("");
@@ -1756,7 +1756,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           goal: submittedGoal,
           project_id: activeProjectId || null,
           target: selectedTarget,
-          node_id: selectedFleetNodeId || null,
+          // Cloud mode is a matched hosted Runtime + hosted MCP pair. A
+          // selected LAN worker is only an execution target for Local mode.
+          node_id: selectedTarget === "local" ? (selectedFleetNodeId || null) : null,
           session_id: activeSessionId || null,
           coding_model: workspaceModel || null,
           vision_model: workspaceModel || null,
@@ -3970,8 +3972,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   </section>
                   <section className="settings-account-card" aria-label="Token security">
                     <h4>Token security <span className="settings-status-good">✓ Secure</span></h4>
-                    <div><strong>Access token</strong><span>Active · encrypted locally</span></div>
-                    <div><strong>Token storage</strong><span>Device-only credentials</span></div>
+                    <div><strong>Access token</strong><span>Active · stored on this device</span></div>
+                    <div><strong>Token storage</strong><span>{authStatus.credential_storage === "os_credential_store" ? "Operating system credential store" : "Protected local file fallback"}</span></div>
                   </section>
                 </>
               )}
@@ -4053,6 +4055,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             <div role="status" aria-label="Cloud sign-in required" style={{ display: "flex", alignItems: "center", gap: 7, margin: "6px 2px 0", color: isLight ? "#92400e" : "#fcd34d", fontSize: 11, lineHeight: 1.4 }}>
               <span aria-hidden="true">●</span>
               <span><strong>Trussium Cloud selected</strong> · Sign in to run hosted agents. No local fallback will be used.</span>
+            </div>
+          )}
+          {selectedTarget === "cloud" && authStatus.signed_in && (
+            <div role="status" aria-label="Cloud services selected" style={{ display: "flex", alignItems: "center", gap: 7, margin: "6px 2px 0", color: isLight ? "#475569" : "#cbd5e1", fontSize: 11, lineHeight: 1.4 }}>
+              <span aria-hidden="true" style={{ color: "#16a34a" }}>●</span>
+              <span><strong>Using Trussium Cloud</strong> · Hosted Runtime and MCP Sandbox. Local services and LAN workers are not used for this run.</span>
             </div>
           )}
           <label className="composer-approval-control" title="Approval mode for agent runs">

@@ -51,6 +51,7 @@ from trussium_agent_harness.checkpoints import (
     undo_run_checkpoints,
 )
 from trussium_agent_harness.cloud_runtime import CloudRuntimeBridge, CloudRuntimeError
+from trussium_agent_harness.credentials import CloudCredentialStore
 from trussium_agent_harness.code_review import (
     ReviewError,
     github_file,
@@ -181,7 +182,7 @@ class CloudAuthLoginRequest(BaseModel):
     token: str = Field(min_length=1)
     email: str | None = None
     plan: str = "free"
-    cloud_url: str = "https://trussium.cloud"
+    cloud_url: str = DEFAULT_CLOUD_TRUSSIUM_URL
 
 
 class SetupVerifyRequest(BaseModel):
@@ -489,14 +490,15 @@ def create_app(
         discovery_cache.invalidate()
         return _public_settings(updated)
 
-    def _credentials_path() -> Path:
-        override = os.environ.get("TRUSSIUM_CREDENTIALS_PATH", "").strip()
-        return Path(override) if override else Path.home() / ".trussium" / "credentials.json"
+    cloud_credentials = CloudCredentialStore()
+
+    def _read_cloud_credentials() -> dict[str, Any] | None:
+        return cloud_credentials.read()
 
     def _stored_cloud_token() -> str:
         """Return a non-expired Firebase ID token, without logging or exposing it."""
         try:
-            data = json.loads(_credentials_path().read_text(encoding="utf-8"))
+            data = _read_cloud_credentials()
             token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
             parts = token.split(".")
             if len(parts) == 3:
@@ -512,7 +514,7 @@ def create_app(
     def _stored_cloud_token_expired() -> bool:
         """Report whether credentials contain a Firebase token whose expiry has passed."""
         try:
-            data = json.loads(_credentials_path().read_text(encoding="utf-8"))
+            data = _read_cloud_credentials()
             token = str(data.get("token") or "").strip() if isinstance(data, dict) else ""
             parts = token.split(".")
             if len(parts) != 3:
@@ -527,24 +529,21 @@ def create_app(
     @app.get("/api/auth/status")
     async def get_auth_status() -> dict[str, Any]:
         """Return Trussium Cloud sign-in status without exposing the raw token."""
-        cred_path = _credentials_path()
-        if cred_path.exists():
-            try:
-                data = json.loads(cred_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and _stored_cloud_token():
-                    return {
-                        "signed_in": True,
-                        "email": data.get("email") or "Connected",
-                        "plan": data.get("plan") or "free",
-                        "cloud_url": data.get("cloud_url") or "https://trussium.cloud",
-                    }
-            except (OSError, ValueError):
-                pass
+        data = _read_cloud_credentials()
+        if isinstance(data, dict) and _stored_cloud_token():
+            return {
+                "signed_in": True,
+                "email": data.get("email") or "Connected",
+                "plan": data.get("plan") or "free",
+                "cloud_url": data.get("cloud_url") or DEFAULT_CLOUD_TRUSSIUM_URL,
+                "credential_storage": cloud_credentials.mode,
+            }
         result = {
             "signed_in": False,
             "email": None,
             "plan": None,
-            "cloud_url": "https://trussium.cloud",
+            "cloud_url": DEFAULT_CLOUD_TRUSSIUM_URL,
+            "credential_storage": cloud_credentials.mode,
         }
         if _stored_cloud_token_expired():
             result["auth_error"] = "expired"
@@ -562,38 +561,32 @@ def create_app(
 
     @app.post("/api/auth/login")
     async def post_auth_login(req: CloudAuthLoginRequest) -> dict[str, Any]:
-        """Store Trussium Cloud credentials locally with 0600 permissions."""
-        cred_path = _credentials_path()
-        cred_path.parent.mkdir(parents=True, exist_ok=True)
+        """Store Trussium Cloud credentials in the OS key store when available."""
         payload = {
             "token": req.token.strip(),
             "email": (req.email or "").strip() or "Connected",
             "plan": req.plan.strip() or "free",
-            "cloud_url": req.cloud_url.strip() or "https://trussium.cloud",
+            "cloud_url": req.cloud_url.strip() or DEFAULT_CLOUD_TRUSSIUM_URL,
         }
-        cred_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        try:
-            cred_path.chmod(0o600)
-        except OSError:
-            pass
+        storage = cloud_credentials.write(payload)
         return {
             "signed_in": True,
             "email": payload["email"],
             "plan": payload["plan"],
             "cloud_url": payload["cloud_url"],
+            "credential_storage": storage,
         }
 
     @app.post("/api/auth/logout")
     async def post_auth_logout() -> dict[str, Any]:
         """Remove stored Trussium Cloud credentials."""
-        cred_path = _credentials_path()
-        if cred_path.exists():
-            cred_path.unlink()
+        cloud_credentials.delete()
         return {
             "signed_in": False,
             "email": None,
             "plan": None,
-            "cloud_url": "https://trussium.cloud",
+            "cloud_url": DEFAULT_CLOUD_TRUSSIUM_URL,
+            "credential_storage": cloud_credentials.mode,
         }
 
     @app.get("/api/telemetry/providers")
@@ -1218,16 +1211,24 @@ def create_app(
             sandbox_url = str(selected_node["mcp_url"])
             sandbox_token = str(selected_node["mcp_token"])
         execution_target = payload.target or (project.target if project is not None else "local")
+        if execution_target == "cloud" and not cloud_token:
+            raise HTTPException(status_code=401, detail="Sign in to Trussium Cloud before starting a cloud run.")
         if execution_target == "kubernetes":
             if trussium_url == "http://127.0.0.1:9000":
                 trussium_url = DEFAULT_K8S_TRUSSIUM_URL
             if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
                 sandbox_url = DEFAULT_K8S_SANDBOX_URL
         elif execution_target == "cloud":
-            if trussium_url == "http://127.0.0.1:9000":
+            # Local service settings are intentionally independent from Cloud.
+            # A user may have changed either local endpoint, but selecting
+            # Cloud must still route both model inference and MCP through the
+            # hosted services. The same Cloud identity authorizes both APIs.
+            # Explicit fleet nodes remain an explicit run target and are only
+            # selected by node_id; never silently fall back to them here.
+            if selected_node is None:
                 trussium_url = DEFAULT_CLOUD_TRUSSIUM_URL
-            if sandbox_url == "http://127.0.0.1:8080/v1/mcp":
                 sandbox_url = DEFAULT_CLOUD_SANDBOX_URL
+                sandbox_token = cloud_token
 
         coding_model = (
             payload.coding_model
@@ -3096,9 +3097,7 @@ def create_app(
         payload: dict[str, Any] | None = None,
         params: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
-        if not cloud_api:
-            raise HTTPException(status_code=503, detail="Connect a hosted Sandbox service to review its workspace.")
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/") or DEFAULT_CLOUD_TRUSSIUM_URL
         token = _stored_cloud_token() or os.getenv("TRUSSIUM_API_KEY", "").strip()
         if not token:
             raise HTTPException(status_code=401, detail="Sign in to Trussium Cloud to access hosted sandboxes.")
@@ -3149,7 +3148,7 @@ def create_app(
 
     @app.get("/api/sandboxes")
     async def list_cloud_sandboxes() -> dict[str, Any]:
-        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip():
+        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip() or _stored_cloud_token():
             return await _hosted_sandbox_request("GET", "")
         return {"sandboxes": list(cloud_sandboxes.values())}
 
@@ -3157,7 +3156,7 @@ def create_app(
     async def create_cloud_sandbox(payload: dict[str, Any]) -> dict[str, Any]:
         import uuid
 
-        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip():
+        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip() or _stored_cloud_token():
             return await _hosted_sandbox_request("POST", "", payload=payload)
 
         project_id = str(payload.get("project_id") or "default").strip()
@@ -3314,7 +3313,7 @@ def create_app(
 
     @app.delete("/api/sandboxes/{sandbox_id}")
     async def delete_cloud_sandbox(sandbox_id: str) -> dict[str, Any]:
-        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip():
+        if os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip() or _stored_cloud_token():
             return await _hosted_sandbox_request("DELETE", f"/{quote(sandbox_id, safe='')}")
 
         if sandbox_id not in cloud_sandboxes:
@@ -3324,13 +3323,11 @@ def create_app(
         return {"terminated": True, "sandbox_id": sandbox_id}
 
     def _require_cloud_runtime_bridge() -> CloudRuntimeBridge:
-        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
-        if not cloud_api:
-            raise HTTPException(
-                status_code=503,
-                detail="TRUSSIUM_CLOUD_API_URL is not configured",
-            )
-        return CloudRuntimeBridge(cloud_api)
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/") or DEFAULT_CLOUD_TRUSSIUM_URL
+        cloud_token = _stored_cloud_token() or os.getenv("TRUSSIUM_CLOUD_API_TOKEN", "").strip() or None
+        if not cloud_token:
+            raise HTTPException(status_code=401, detail="Sign in to Trussium Cloud to use cloud runtime services.")
+        return CloudRuntimeBridge(cloud_api, api_token=cloud_token)
 
     async def _forward_cloud_runtime(coro: Any) -> dict[str, Any]:
         try:
@@ -3419,13 +3416,11 @@ def create_app(
         return await _forward_cloud_runtime(bridge.revoke(runtime_id))
 
     def _require_cloud_session_sync_client() -> CloudSessionSyncClient:
-        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/")
-        if not cloud_api:
-            raise HTTPException(
-                status_code=503,
-                detail="TRUSSIUM_CLOUD_API_URL is not configured",
-            )
-        return CloudSessionSyncClient(cloud_api)
+        cloud_api = os.getenv("TRUSSIUM_CLOUD_API_URL", "").strip().rstrip("/") or DEFAULT_CLOUD_TRUSSIUM_URL
+        cloud_token = _stored_cloud_token() or os.getenv("TRUSSIUM_CLOUD_API_TOKEN", "").strip() or None
+        if not cloud_token:
+            raise HTTPException(status_code=401, detail="Sign in to Trussium Cloud to use session sync.")
+        return CloudSessionSyncClient(cloud_api, api_token=cloud_token)
 
     async def _forward_cloud_session_sync(coro: Any) -> dict[str, Any]:
         try:

@@ -182,6 +182,7 @@ def test_server_cloud_session_sync_endpoints(
     from trussium_agent_harness.server import create_app
     from trussium_agent_harness.store import HarnessStore
 
+    monkeypatch.setenv("TRUSSIUM_CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
     store = HarnessStore(db_path=tmp_path / "harness.db")
     session = store.create_session(title="Synced Session")
     store.append_session_message(session.id, role="user", content="hello cloud")
@@ -189,18 +190,19 @@ def test_server_cloud_session_sync_endpoints(
     app = create_app(store=store)
     client = TestClient(app)
 
-    # 503 when TRUSSIUM_CLOUD_API_URL is unset
+    # Cloud APIs now have a bundled endpoint but still require sign-in.
     monkeypatch.setenv("TRUSSIUM_CLOUD_API_URL", "")
-    assert client.get("/api/cloud/sessions").status_code == 503
-    assert client.get(f"/api/cloud/sessions/{session.id}").status_code == 503
+    assert client.get("/api/cloud/sessions").status_code == 401
+    assert client.get(f"/api/cloud/sessions/{session.id}").status_code == 401
     assert client.post(
         f"/api/cloud/sessions/{session.id}/sync",
         json={"opt_in": True, "version": 0},
-    ).status_code == 503
-    assert client.delete(f"/api/cloud/sessions/{session.id}").status_code == 503
+    ).status_code == 401
+    assert client.delete(f"/api/cloud/sessions/{session.id}").status_code == 401
 
     # Wire mock transport for CloudSessionSyncClient
     monkeypatch.setenv("TRUSSIUM_CLOUD_API_URL", "https://cloud.trussium.test")
+    client.post("/api/auth/login", json={"token": "firebase-user-token", "email": "user@example.test"})
     recorded: list[tuple[str, str, dict[str, Any] | None, dict[str, str]]] = []
     transport = _make_session_sync_transport(recorded)
 

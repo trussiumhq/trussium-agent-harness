@@ -119,9 +119,9 @@ directly. For private repositories, configure the GitHub connector under
 
 In **Settings → Fleet**, choose **Review changes** next to a cloud sandbox.
 **Uncommitted changes** shows staged, unstaged, and untracked files in that
-sandbox's checkout. It requires a signed-in Harness with
-`TRUSSIUM_CLOUD_API_URL` pointed to a Cloud API deployment that supports
-workspace review, and a review-enabled sandbox. A sandbox started on an older
+sandbox's checkout. It requires a signed-in Harness and a review-enabled
+sandbox. The public Cloud API endpoint is preconfigured; set
+`TRUSSIUM_CLOUD_API_URL` only to override it for a self-hosted deployment. A sandbox started on an older
 deployment can still use **Published branch** and **Open pull requests**.
 
 **Published branch** compares changes already pushed to GitHub against the
@@ -144,6 +144,16 @@ users run through Trussium Cloud, and signed-out users run locally. Choose
 **Local** or **Trussium Cloud** to pin a default instead. A project target or a
 target selected for an individual run takes precedence. Selecting Cloud while
 signed out shows a sign-in notice and does not silently run locally.
+Cloud runs use the hosted Trussium Runtime at `https://trussiumhq.com` and the
+hosted MCP service at `https://trussiumhq.com/v1/mcp`; both are selected
+together for the run, with the Cloud sign-in token authorizing both services.
+Local Runtime and MCP Sandbox settings are kept separate and do not override
+the hosted pair. A LAN worker is used only when explicitly selected for a
+Local run. Cloud session sync and hosted-sandbox features use the same Cloud
+API by default. The Harness stores the Cloud sign-in token in the
+operating system credential store where available. If the OS store is
+unavailable or locked, it reports and uses a per-user protected local file.
+Signing out removes the saved Cloud token and Automatic mode returns to Local.
 
 ### Tool-enabled setup
 

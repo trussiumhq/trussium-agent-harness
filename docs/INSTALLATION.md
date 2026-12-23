@@ -17,6 +17,13 @@ checksums and build provenance verify artifact integrity and origin, not
 publisher identity. macOS worker binaries target macOS 11 and newer, but the
 native desktop installer still needs validation on an actual macOS 11.7.4 host.
 
+After Trussium Cloud sign-in, the Harness stores the Cloud token in the
+operating system credential store when supported (macOS Keychain, Windows
+Credential Manager, or Linux Secret Service). If that store is unavailable or
+locked, the app reports that it is using a per-user protected local file. The
+Cloud Runtime and hosted MCP endpoints are included as public configuration;
+installers do not contain account tokens, worker credentials, or signing keys.
+
 ## Local computer
 
 For source-based setup, the Harness Python package installs its Python
