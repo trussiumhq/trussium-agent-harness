@@ -1254,7 +1254,14 @@ def create_app(
             mcp_sandbox_url=sandbox_url,
             mcp_sandbox_token=sandbox_token,
             worker_ca_bundle=os.environ.get("TRUSSIUM_WORKER_CA_BUNDLE") or None,
-            trussium_api_key=cloud_token or None,
+            # Only the hosted Cloud Runtime should receive the Cloud identity
+            # token. A signed-in user may still choose Local; credentials must
+            # not cross into a local or explicitly selected worker runtime.
+            trussium_api_key=(
+                cloud_token or None
+                if execution_target == "cloud" and selected_node is None
+                else None
+            ),
             fallback_model=settings.fallback_model,
             reasoning_effort=payload.reasoning_effort,
             available_models=tuple(discovered),

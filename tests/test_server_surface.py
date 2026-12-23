@@ -215,6 +215,7 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path, mon
     runtime_urls: list[str] = []
     sandbox_urls: list[str] = []
     sandbox_tokens: list[str] = []
+    runtime_api_keys: list[str | None] = []
 
     # Local service configuration must not leak into a Cloud run. The local
     # Runtime and Sandbox may be configured to use another host entirely.
@@ -244,6 +245,7 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path, mon
         runtime_urls.append(config.trussium_url)  # type: ignore[attr-defined]
         sandbox_urls.append(config.mcp_sandbox_url)  # type: ignore[attr-defined]
         sandbox_tokens.append(config.mcp_sandbox_token)  # type: ignore[attr-defined]
+        runtime_api_keys.append(config.trussium_api_key)  # type: ignore[attr-defined]
         observed.set()
         return FakeHarness()
 
@@ -261,6 +263,7 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path, mon
     assert runtime_urls == [DEFAULT_CLOUD_TRUSSIUM_URL]
     assert sandbox_urls == [DEFAULT_CLOUD_SANDBOX_URL]
     assert sandbox_tokens == ["test-cloud-auth"]
+    assert runtime_api_keys == ["test-cloud-auth"]
 
     local_response = client.post(
         "/api/runs",
@@ -270,6 +273,7 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path, mon
     assert runtime_urls == [DEFAULT_CLOUD_TRUSSIUM_URL, "http://local-runtime.test:9000"]
     assert sandbox_urls == [DEFAULT_CLOUD_SANDBOX_URL, "http://local-sandbox.test:8080/v1/mcp"]
     assert sandbox_tokens == ["test-cloud-auth", "local-sandbox-token"]
+    assert runtime_api_keys == ["test-cloud-auth", None]
     assert store.get_project(project_id).target == "local"  # type: ignore[union-attr]
     assert client.post("/api/runs", json={"goal": "Check route", "target": "invalid"}).status_code == 422
     assert client.post("/api/auth/logout").json()["signed_in"] is False
