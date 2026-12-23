@@ -18,15 +18,21 @@ jobs:
           - os: macos-15-intel
             platform: macos
             args: --target universal-apple-darwin
-          # Windows is intentionally omitted from stable releases until the
-          # repository has SignPath credentials configured. Unsigned Windows
-          # builds remain available through desktop-preview.yml only.
+          # Windows is published with an explicit unsigned asset name until
+          # Authenticode signing credentials are configured.
+          - os: windows-latest
+            platform: windows
+            args: ""
           - os: ubuntu-22.04
             platform: linux
             args: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Set desktop version from release tag
         env:
@@ -52,6 +58,11 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      - name: Build bundled Harness backend and worker
+        run: |
+          python -m pip install --disable-pip-version-check . pyinstaller
+          python scripts/prepare_native_bundle.py
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
@@ -72,7 +83,7 @@ jobs:
           projectPath: ui
           tagName: ${{ github.ref_name }}
           releaseName: "Trussium Agent Harness ${{ github.ref_name }}"
-          releaseBody: "Native installers for macOS, Windows, and Linux. These builds are currently unsigned; verify the SHA256 manifests and GitHub build provenance before installing."
+          releaseBody: "Native installers bundle the Harness backend and local computer worker. The macOS PKG is not Apple signed or notarized. The Windows MSI is unsigned until Authenticode signing is configured. Linux assets include Tauri updater signatures, which are separate from OS publisher signing. Verify SHA256 manifests and GitHub build provenance."
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
@@ -87,59 +98,25 @@ jobs:
           if [[ "${{ matrix.platform }}" == "macos" ]]; then
             source_file="$(find ui/src-tauri/target -type f -name '*.dmg' -print -quit)"
             cp "$source_file" release-assets/Trussium-Agent-Harness-macos-universal.dmg
+            app="$(find ui/src-tauri/target -type d -name '*.app' -print -quit)"
+            test -n "$app"
+            pkgbuild --component "$app" --install-location /Applications release-assets/Trussium-Agent-Harness-macos-universal.pkg
           elif [[ "${{ matrix.platform }}" == "windows" ]]; then
             source_file="$(find ui/src-tauri/target -type f -name '*.msi' -print -quit)"
-            cp "$source_file" release-assets/Trussium-Agent-Harness-windows-x64.msi
+            cp "$source_file" release-assets/Trussium-Agent-Harness-windows-x64-unsigned.msi
           else
             appimage="$(find ui/src-tauri/target -type f -name '*.AppImage' -print -quit)"
             deb="$(find ui/src-tauri/target -type f -name '*.deb' -print -quit)"
             cp "$appimage" release-assets/Trussium-Agent-Harness-linux-x64.AppImage
             cp "$deb" release-assets/Trussium-Agent-Harness-linux-x64.deb
           fi
-          # Windows is signed by SignPath before it is published. macOS remains
-          # a preview until Apple Developer ID signing and notarization are added.
-          if [[ "${{ matrix.platform }}" != "windows" ]]; then
-            gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
-          fi
-
-      - name: Upload Windows installer for SignPath
-        if: matrix.platform == 'windows'
-        id: upload-unsigned-windows
-        uses: actions/upload-artifact@v4
-        with:
-          name: trussium-agent-harness-windows-unsigned
-          path: release-assets/Trussium-Agent-Harness-windows-x64.msi
-          if-no-files-found: error
-
-      - name: Sign Windows installer with SignPath
-        if: matrix.platform == 'windows'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed-windows
-
-      - name: Publish signed Windows installer
-        if: matrix.platform == 'windows'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          signed_file="$(find signed-windows -type f -name '*.msi' -print -quit)"
-          test -n "$signed_file"
-          cp "$signed_file" release-assets/Trussium-Agent-Harness-windows-x64.msi
-          gh release upload "${GITHUB_REF_NAME}" release-assets/Trussium-Agent-Harness-windows-x64.msi --clobber
+          gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
 
       - name: Generate checksums
         shell: bash
         run: |
           set -euo pipefail
-          find ui/src-tauri/target -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -print0 | xargs -0 sha256sum > SHA256SUMS-${{ matrix.platform }}.txt
+          python -c 'import hashlib,pathlib; root=pathlib.Path("release-assets"); files=sorted(p for p in root.iterdir() if p.is_file()); pathlib.Path("SHA256SUMS-${{ matrix.platform }}.txt").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files), encoding="utf-8")'
 
       - name: Sign checksum manifest
         env:

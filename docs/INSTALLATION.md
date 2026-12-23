@@ -1,10 +1,27 @@
 # Install and start Trussium Agent Harness
 
+## Native desktop app
+
+For a no-command installation, download the installer for the current platform
+from [trussiumhq.com/download](https://trussiumhq.com/download). The macOS PKG
+and Windows MSI include the Harness backend and local Rust worker. On first
+launch, the app creates a `Trussium Workspace`, installs the worker as a
+per-user background service, starts the Harness, verifies the worker, and
+connects it locally. No Python installation, environment exports, copied
+tokens, or separate worker download are required. Ollama and model-provider
+services are still separate.
+
+The macOS PKG is not Apple signed or notarized, and the Windows MSI is not
+Authenticode signed. macOS and Windows may show an operating-system warning;
+checksums and build provenance verify artifact integrity and origin, not
+publisher identity. macOS worker binaries target macOS 11 and newer, but the
+native desktop installer still needs validation on an actual macOS 11.7.4 host.
+
 ## Local computer
 
-The Harness Python package installs its Python dependencies automatically. On
-a computer with Python 3.11 or newer, install the Harness and run its guided
-setup:
+For source-based setup, the Harness Python package installs its Python
+dependencies automatically. On a computer with Python 3.12 or newer, install
+the Harness and run its guided setup:
 
 ```sh
 python -m pip install --upgrade trussium-agent-harness

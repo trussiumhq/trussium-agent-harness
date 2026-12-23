@@ -143,7 +143,10 @@ def _ensure_harness() -> None:
     log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     log_path = log_dir / "harness.log"
     log = log_path.open("ab")
-    command = [sys.executable, "-m", "trussium_agent_harness.cli", "serve"]
+    if getattr(sys, "frozen", False):
+        command = [sys.executable, "serve"]
+    else:
+        command = [sys.executable, "-m", "trussium_agent_harness.cli", "serve"]
     options: dict[str, object] = {"stdout": log, "stderr": subprocess.STDOUT, "cwd": str(Path.home())}
     if os.name == "nt":
         options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
@@ -202,14 +205,58 @@ def _verify_local_worker(token: str) -> dict[str, object]:
 
 def setup_local_worker() -> int:
     """Install a loopback-only local worker and save its token in Harness settings."""
-    with tempfile.TemporaryDirectory(prefix="trussium-worker-setup-") as temporary:
-        work = Path(temporary)
-        archive = work / ("worker.zip" if platform.system() == "Windows" else "worker.tar.gz")
-        version, name = _release_archive(archive)
-        installer = _extract(archive, work / "release")
+    bundled_dir = os.environ.get("TRUSSIUM_BUNDLED_WORKER_DIR")
+    installer: Path | None = None
+    if bundled_dir:
+        try:
+            existing_token, _ = _read_local_config()
+            _verify_local_worker(existing_token)
+        except (OSError, RuntimeError, httpx.HTTPError):
+            existing_token = ""
+        if existing_token:
+            version, name = "installed", "local worker"
+        else:
+            worker_dir = Path(bundled_dir).expanduser().resolve()
+            script_name = "install-worker.ps1" if platform.system() == "Windows" else "install-worker.sh"
+            candidate = worker_dir / script_name
+            if not candidate.is_file():
+                raise RuntimeError(f"The native app bundle is missing its local worker installer: {candidate}")
+            installer = candidate
+            version, name = "bundled", worker_dir.name
+    else:
+        # An already installed local worker is reused. This makes native app
+        # startup idempotent and avoids restarting its service on every launch.
+        try:
+            existing_token, _ = _read_local_config()
+            _verify_local_worker(existing_token)
+        except (OSError, RuntimeError, httpx.HTTPError):
+            existing_token = ""
+        if existing_token:
+            installer = None
+            version, name = "installed", "local worker"
+        else:
+            with tempfile.TemporaryDirectory(prefix="trussium-worker-setup-") as temporary:
+                work = Path(temporary)
+                archive = work / ("worker.zip" if platform.system() == "Windows" else "worker.tar.gz")
+                version, name = _release_archive(archive)
+                installer = _extract(archive, work / "release")
+                _verify_worker_binary(installer)
+                print(f"Installing local computer tools from Sandbox {version} ({name}).")
+                environment = os.environ.copy()
+                environment["TRUSSIUM_INSTALL_LOCAL_ONLY"] = "1"
+                if platform.system() == "Windows":
+                    command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer)]
+                else:
+                    command = ["bash", str(installer)]
+                subprocess.run(command, cwd=installer.parent, env=environment, check=True)
+                # The downloaded temporary release has been installed; do not
+                # invoke its installer again after its temporary directory exits.
+                installer = None
+    if installer is not None:
         _verify_worker_binary(installer)
         print(f"Installing local computer tools from Sandbox {version} ({name}).")
-        print("The guided installer will ask which workspace the Harness may access.")
+        if not os.environ.get("TRUSSIUM_INSTALL_WORKSPACE"):
+            print("The guided installer will ask which workspace the Harness may access.")
         environment = os.environ.copy()
         environment["TRUSSIUM_INSTALL_LOCAL_ONLY"] = "1"
         if platform.system() == "Windows":
@@ -232,5 +279,6 @@ def setup_local_worker() -> int:
         print("Desktop control is unavailable on this worker build or host.")
     print("You can now choose this computer from Run on in a new task.")
     print(f"Protected worker settings: {config_path}")
-    webbrowser.open(HARNESS_URL)
+    if os.environ.get("TRUSSIUM_SETUP_NO_OPEN") != "1":
+        webbrowser.open(HARNESS_URL)
     return 0

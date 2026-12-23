@@ -16,7 +16,7 @@ Trussium Agent Harness is the chat and agent workspace for Trussium. It provides
 - Live run status, step and usage reporting, approval prompts, cancellation, and run detail history.
 - A local MCP sandbox connection for filesystem and command tools, with approval behavior controlled by the harness and sandbox.
 - Optional private-network fleet control: automatically discover MCP Sandbox workstations on the local link using mDNS/DNS-SD, explicitly pair over verified HTTPS with a short-lived worker code (or register manually), choose a run target, review remote approvals, and inspect node-bound Browser, Desktop, and Files capabilities. Discovery does not require internet or IP address exchange and does not establish trust. Fleet setup and the current observability contract are documented in [Fleet computer use](docs/FLEET_AND_OBSERVABILITY.md).
-- Browser based and Tauri desktop UI builds. The desktop wrapper connects to the harness service; it does not bundle the Python backend or model services.
+- Browser based and Tauri desktop UI builds. Native desktop installers bundle the Python Harness backend and the Rust local computer-tools worker; model services such as Ollama remain user-operated and separate.
 
 The harness is the interaction and orchestration layer. The Trussium runtime performs model inference and policy controlled execution; MCP sandbox and Ollama are separate optional services.
 
@@ -77,16 +77,20 @@ The terminal UI reuses the web harness API, keeps a session, shows run
 progress, includes Git branch/status context, and asks before approved tools
 execute. See [the terminal UI guide](docs/CLI.md) for commands and setup.
 
-The native desktop app is intentionally not bundled into the Python wheel.
-DMG, MSI, AppImage, and DEB packages contain the desktop shell and are
-platform-specific; install those from the [downloads page](https://trussiumhq.com/download).
+The native desktop app is not bundled into the Python wheel. Platform installers
+contain the desktop shell, Harness backend, and local Rust worker; install them
+from the [downloads page](https://trussiumhq.com/download). The macOS installer
+is a PKG and the Windows installer is an MSI. macOS and Windows packages remain
+unsigned until Apple Developer ID notarization and Windows Authenticode signing
+are configured, so the operating system may warn or block installation.
 Running `trussium desktop` opens that page. `trussium desktop install` can
 download the latest stable installer for the current operating system, verify
 it against the published SHA-256 manifest when available, and launch the
 native installer. It never installs prerelease or unsigned preview artifacts.
-Keeping the Python service and
-desktop shell separate keeps `pip install` small and preserves the existing
-self-hosted and local-runtime workflows.
+The first desktop launch installs and starts the local worker, creates the
+default `Trussium Workspace`, starts the Harness service, and saves the local
+connection without requiring Python, shell exports, or token copying. The
+Python CLI remains available for source-based and self-hosted workflows.
 
 For UI development, keep the Python service running and start Vite in another terminal:
 
@@ -151,9 +155,9 @@ See the [self hosted deployment guide](docs/SELF_HOSTED_DEPLOYMENT.md) for a ser
 
 ## Desktop and releases
 
-The desktop project is a Tauri shell around the UI. It does not bundle the Python Harness service, Rust MCP Sandbox, or Ollama. Connect it to a running local or cloud service before using those capabilities.
+The desktop project is a Tauri app around the UI and bundles the Python Harness service and Rust MCP Sandbox worker for local use. Ollama and hosted model services remain separate.
 
-The [latest stable release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest) contains source and hosted UI bundles and may include unsigned native installers. Checksums and GitHub provenance help verify artifact integrity and build origin; they are not platform code signatures. macOS installers are not notarized, and Windows is excluded from stable releases until SignPath signing is configured. [Unsigned desktop previews](https://github.com/trussiumhq/trussium-agent-harness/releases/tag/desktop-preview) remain separate from stable downloads.
+The [latest stable release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest) contains the native platform installers. Checksums and GitHub provenance help verify artifact integrity and build origin; they are not platform code signatures. The macOS PKG is not notarized, and the Windows MSI is published with an unsigned filename until platform signing is configured. [Unsigned desktop previews](https://github.com/trussiumhq/trussium-agent-harness/releases/tag/desktop-preview) remain separate from stable downloads.
 
 ## Checks
 

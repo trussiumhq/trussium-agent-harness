@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Build the packaged Harness backend and stage a signed Sandbox worker release."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+RESOURCE_ROOT = ROOT / "ui" / "src-tauri" / "resources" / "native"
+RELEASE_API = "https://api.github.com/repos/trussiumhq/trussium-mcp-sandbox/releases/latest"
+
+
+def _request(url: str, accept: str) -> urllib.request.Request:
+    return urllib.request.Request(
+        url,
+        headers={"Accept": accept, "User-Agent": "Trussium-Agent-Harness-Build"},
+    )
+
+
+def _download(url: str, path: Path) -> None:
+    with urllib.request.urlopen(_request(url, "application/octet-stream"), timeout=90) as response:
+        path.write_bytes(response.read())
+
+
+def _verify_checksum(archive: Path, checksum: Path) -> None:
+    text = checksum.read_text(encoding="utf-8", errors="replace")
+    expected = text.split()[0].lower()
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if len(expected) != 64 or actual != expected:
+        raise RuntimeError(f"Worker archive checksum verification failed: {archive.name}")
+
+
+def _worker_assets() -> list[tuple[str, str]]:
+    system = platform.system()
+    machine = platform.machine().lower()
+    if system == "Darwin":
+        return [
+            ("macos-11plus-arm64.tar.gz", "arm64"),
+            ("macos-11plus-x86_64.tar.gz", "x86_64"),
+        ]
+    if system == "Linux" and machine in {"x86_64", "amd64"}:
+        return [("linux-x86_64.tar.gz", "linux-x86_64")]
+    if system == "Windows" and machine in {"amd64", "x86_64"}:
+        return [("windows-x86_64.zip", "windows-x86_64")]
+    raise RuntimeError(f"Native packaging is not configured for {system} ({machine}).")
+
+
+def _stage_worker() -> None:
+    with urllib.request.urlopen(_request(RELEASE_API, "application/vnd.github+json"), timeout=30) as response:
+        release = json.load(response)
+    if release.get("draft") or release.get("prerelease"):
+        raise RuntimeError("The latest worker release is not stable.")
+    assets = {asset["name"]: asset for asset in release.get("assets", []) if isinstance(asset, dict)}
+    destination_root = RESOURCE_ROOT / "mcp-sandbox"
+    shutil.rmtree(destination_root, ignore_errors=True)
+    destination_root.mkdir(parents=True, exist_ok=True)
+
+    # Import only the archive extractor. The installed worker verifies the
+    # signed update manifest again on first launch, on the target architecture.
+    from trussium_agent_harness.local_setup import _extract
+
+    for suffix, label in _worker_assets():
+        archive_asset = next((asset for name, asset in assets.items() if name.endswith(suffix)), None)
+        if archive_asset is None:
+            raise RuntimeError(f"The worker release has no archive ending in {suffix}.")
+        checksum_asset = assets.get(f"{archive_asset['name']}.sha256")
+        if checksum_asset is None:
+            raise RuntimeError(f"The worker release has no checksum for {archive_asset['name']}.")
+        with tempfile.TemporaryDirectory(prefix="trussium-native-worker-") as temporary:
+            work = Path(temporary)
+            archive = work / archive_asset["name"]
+            checksum = work / f"{archive_asset['name']}.sha256"
+            _download(archive_asset["browser_download_url"], archive)
+            _download(checksum_asset["browser_download_url"], checksum)
+            _verify_checksum(archive, checksum)
+            installer = _extract(archive, work / "extracted")
+            expected_binary = "trussium-mcp-sandbox-rs.exe" if system == "Windows" else "trussium-mcp-sandbox-rs"
+            for required in (installer, installer.parent / expected_binary, installer.parent / "update-manifest.json", installer.parent / "update-public-key.txt"):
+                if not required.is_file():
+                    raise RuntimeError(f"The worker release is missing a required native bundle file: {required.name}")
+            shutil.copytree(installer.parent, destination_root / label)
+
+
+def _build_backend() -> None:
+    binary_name = "trussium-agent-harness.exe" if os.name == "nt" else "trussium-agent-harness"
+    output = RESOURCE_ROOT / binary_name
+    RESOURCE_ROOT.mkdir(parents=True, exist_ok=True)
+    command = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--clean",
+        "--noconfirm",
+        "--onefile",
+        "--name",
+        "trussium-agent-harness",
+        "--paths",
+        str(ROOT / "src"),
+        "--collect-all",
+        "trussium_agent_harness",
+        str(ROOT / "src" / "trussium_agent_harness" / "cli.py"),
+    ]
+    if platform.system() == "Darwin":
+        command[3:3] = ["--target-arch", "universal2"]
+    subprocess.run(command, cwd=ROOT, check=True)
+    built = ROOT / "dist" / binary_name
+    if not built.is_file():
+        raise RuntimeError(f"PyInstaller did not create the backend executable: {built}")
+    subprocess.run([str(built), "--version"], cwd=ROOT, check=True)
+    shutil.copy2(built, output)
+
+
+def main() -> None:
+    _build_backend()
+    _stage_worker()
+    print(f"Prepared native backend and worker resources in {RESOURCE_ROOT}")
+
+
+if __name__ == "__main__":
+    main()
