@@ -2685,6 +2685,20 @@ def create_app(
             raise HTTPException(status_code=400, detail="A node bearer token is required")
         if len(approval_secret.encode()) < 32:
             raise HTTPException(status_code=400, detail="Fleet approval secret must be at least 32 bytes")
+        existing_node = fleet_nodes.get(node_id)
+        existing_info = existing_node.get("info") if existing_node is not None else None
+        existing_hostname = str(
+            (existing_node or {}).get("hostname")
+            or (existing_info.get("hostname") if isinstance(existing_info, Mapping) else "")
+            or ""
+        )
+        if existing_hostname and _normalize_hostname(existing_hostname) != _normalize_hostname(
+            expected_hostname
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This stable node ID is already registered under a different hostname. The saved node and credentials were not changed.",
+            )
         node = {
             "node_id": node_id,
             "hostname": expected_hostname,

@@ -44,7 +44,24 @@ test("fleet setup is explicit, responsive, and never echoes the node credential"
     expect(bounds.left).toBeGreaterThanOrEqual(navBounds.left);
     expect(bounds.right).toBeLessThanOrEqual(navBounds.right);
   }
-  await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
+  const addComputer = page.getByRole("region", { name: "Add a computer" });
+  await expect(addComputer).toBeVisible();
+  const addComputerBounds = await addComputer.boundingBox();
+  expect(addComputerBounds).not.toBeNull();
+  expect(addComputerBounds!.x + addComputerBounds!.width).toBeLessThanOrEqual(390);
+  const addComputerFields = addComputer.locator(".fleet-add-computer-fields");
+  const addComputerFieldMetrics = await addComputerFields.evaluate((fields) => ({
+    width: fields.clientWidth,
+    scrollWidth: fields.scrollWidth,
+    columns: getComputedStyle(fields).gridTemplateColumns,
+  }));
+  expect(addComputerFieldMetrics.scrollWidth).toBeLessThanOrEqual(addComputerFieldMetrics.width);
+  expect(addComputerFieldMetrics.columns.split(" ")).toHaveLength(1);
+  const settingsContentMetrics = await page.locator(".settings-content").evaluate((content) => ({
+    width: content.clientWidth,
+    scrollWidth: content.scrollWidth,
+  }));
+  expect(settingsContentMetrics.scrollWidth).toBeLessThanOrEqual(settingsContentMetrics.width);
   await expect(page.getByLabel("Fleet approval secret")).toBeVisible();
   await expect(page.getByText(/Mutating actions require Harness approval/)).toBeVisible();
   await expect(page.getByText("Ask before actions", { exact: true })).toHaveCount(0);
@@ -226,7 +243,7 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText(/no IP address needs to be entered or shared/)).toBeVisible();
   await expect(page.getByText(/LAN IP:/)).toHaveCount(0);
-  await expect(page.getByText("Not authenticated · Not connected")).toBeVisible();
+  await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
   await expect(page.getByText(/does not connect a computer or grant access/)).toBeVisible();
 
   await page.getByRole("button", { name: "Pair securely", exact: true }).click();
@@ -249,6 +266,56 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   const runTarget = page.getByRole("combobox", { name: "Run on computer" });
   await expect(runTarget).toHaveValue("");
   await expect(runTarget.locator("option").nth(1)).toContainText("studio-mac");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("LAN discovery distinguishes advertisement trust from saved node connection state", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let registered: Array<{ node_id: string; mcp_url: string; online: boolean; connection_state: string }> = [{
+    node_id: "studio-mac",
+    mcp_url: "https://studio-mac-service.local:8443/v1/mcp",
+    online: true,
+    connection_state: "connected",
+  }];
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: registered }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "studio-mac",
+      hostname: "studio-mac.local",
+      endpoint_hostname: "studio-mac-service.local",
+      port: 8443,
+      endpoint: "https://studio-mac-service.local:8443/v1/mcp",
+      addresses: ["192.168.1.42"],
+      capabilities: ["files"],
+      status: "discovered",
+      authenticated: false,
+    }] }),
+  }));
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByText("Found 1 unverified Sandbox advertisement. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.")).toBeVisible();
+  await expect(page.getByText("Advertisement unverified · registered node connected")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeDisabled();
+
+  registered = [{ ...registered[0], online: false, connection_state: "offline" }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Found 1 unverified Sandbox advertisement. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.")).toBeVisible();
+  await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pair securely", exact: true })).toBeEnabled();
+
+  registered = [{ ...registered[0], connection_state: "authentication_failed" }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Authentication failed · not connected")).toBeVisible();
+
+  registered = [{ ...registered[0], connection_state: "identity_mismatch" }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("Identity mismatch · not connected")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
@@ -318,7 +385,7 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
   }));
   await page.goto("/settings/fleet");
   await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "Connect manually", exact: true }).click();
   const warning = page.getByRole("alert");
   await expect(warning).toContainText("A spoofed local advertisement could capture the bearer token");
   await page.getByLabel("Node bearer token").fill("private-node-token");
@@ -352,4 +419,58 @@ test("unavailable LAN discovery explains multicast blockers and keeps manual set
   await page.getByLabel("MCP endpoint").fill("http://worker.local:8080/v1/mcp");
   await expect(page.getByLabel("MCP endpoint")).toHaveValue("http://worker.local:8080/v1/mcp");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("desktop Fleet layout stays within the viewport and a run targets only the explicitly selected node", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "desktop-fleet-node",
+      mcp_url: "http://desktop-fleet-node.local:8080/v1/mcp",
+      online: true,
+      last_seen: "2026-12-22T18:00:00Z",
+      capabilities: ["files"],
+      info: { os: "linux", arch: "x86_64", cpu_count: 8, capabilities: ["files"] },
+    }] }),
+  }));
+  await page.route("**/api/nodes/discovered?**", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [] }),
+  }));
+
+  let submittedRun: Record<string, unknown> | null = null;
+  await page.route("**/api/runs", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    submittedRun = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "fleet_node_offline" }),
+    });
+  });
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add a computer" })).toBeVisible();
+  await expect(page.getByRole("article").getByText("desktop-fleet-node", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+  await page.getByRole("button", { name: "Close settings" }).click();
+
+  const target = page.getByRole("combobox", { name: "Run on computer" });
+  await expect(target).toHaveValue("");
+  await expect(target.locator("option").nth(1)).toContainText("desktop-fleet-node");
+  await expect(target.locator("option").nth(1)).toBeEnabled();
+  await target.selectOption("desktop-fleet-node");
+  await expect(target).toHaveValue("desktop-fleet-node");
+
+  const goalInput = page.getByPlaceholder(/Describe the outcome you want/);
+  await goalInput.fill("Summarize the repository");
+  await page.getByRole("button", { name: "Run agent" }).click();
+  await expect.poll(() => submittedRun).not.toBeNull();
+  expect(submittedRun).toMatchObject({ goal: "Summarize the repository", node_id: "desktop-fleet-node" });
+  await expect(page.getByText(/run request was rejected \(HTTP 409\)/i)).toBeVisible();
+  await expect(goalInput).toHaveValue("Summarize the repository");
 });
