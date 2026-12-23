@@ -179,6 +179,27 @@ def _read_local_config() -> tuple[str, str]:
     return token, str(path)
 
 
+def _verify_local_worker(token: str) -> dict[str, object]:
+    """Wait for the installed service and verify its token before pairing it."""
+    deadline = time.monotonic() + 30
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            with httpx.Client(base_url="http://127.0.0.1:8080", timeout=2) as client:
+                response = client.get("/node/info", headers={"Authorization": f"Bearer {token}"})
+                if response.status_code == 401:
+                    raise RuntimeError("The installed worker rejected its generated credential.")
+                response.raise_for_status()
+                details = response.json()
+                if not isinstance(details, dict) or not isinstance(details.get("capabilities"), list):
+                    raise RuntimeError("The installed worker returned an invalid identity response.")
+                return details
+        except httpx.HTTPError as exc:
+            last_error = exc
+            time.sleep(0.5)
+    raise RuntimeError(f"The worker service did not become ready on 127.0.0.1:8080: {last_error}")
+
+
 def setup_local_worker() -> int:
     """Install a loopback-only local worker and save its token in Harness settings."""
     with tempfile.TemporaryDirectory(prefix="trussium-worker-setup-") as temporary:
@@ -198,10 +219,17 @@ def setup_local_worker() -> int:
         subprocess.run(command, cwd=installer.parent, env=environment, check=True)
     token, config_path = _read_local_config()
     _ensure_harness()
+    worker = _verify_local_worker(token)
     with httpx.Client(base_url=HARNESS_URL, timeout=10) as client:
         response = client.put("/api/settings", json={"mcp_sandbox_url": "http://127.0.0.1:8080/v1/mcp", "mcp_sandbox_token": token})
         response.raise_for_status()
     print("Local computer tools are installed, running, and connected to this Harness.")
+    capabilities = ", ".join(str(item) for item in worker["capabilities"])
+    print(f"Verified worker capabilities: {capabilities or 'none'}.")
+    if "browser" not in worker["capabilities"]:
+        print("Browser control is unavailable. Install Chrome or Chromium, then rerun trussium setup.")
+    if "desktop" not in worker["capabilities"]:
+        print("Desktop control is unavailable on this worker build or host.")
     print("You can now choose this computer from Run on in a new task.")
     print(f"Protected worker settings: {config_path}")
     webbrowser.open(HARNESS_URL)

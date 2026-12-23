@@ -69,8 +69,13 @@ def test_setup_installs_worker_and_saves_generated_local_token(monkeypatch, tmp_
     monkeypatch.setattr(local_setup.subprocess, "run", run)
 
     class Response:
+        status_code = 200
+
         def raise_for_status(self):
             return None
+
+        def json(self):
+            return {"capabilities": ["files", "browser", "desktop"]}
 
     class Client:
         def __init__(self, **kwargs):
@@ -86,6 +91,10 @@ def test_setup_installs_worker_and_saves_generated_local_token(monkeypatch, tmp_
             calls.append(("settings", path, json))
             return Response()
 
+        def get(self, path, headers):
+            calls.append(("verify-worker", path, headers))
+            return Response()
+
     monkeypatch.setattr(local_setup.httpx, "Client", Client)
     assert local_setup.setup_local_worker() == 0
     assert ("verify",) == calls[0][:1]
@@ -93,4 +102,5 @@ def test_setup_installs_worker_and_saves_generated_local_token(monkeypatch, tmp_
     saved = next(call[2] for call in calls if call[0] == "settings")
     assert saved["mcp_sandbox_url"] == "http://127.0.0.1:8080/v1/mcp"
     assert saved["mcp_sandbox_token"] == "a" * 64
+    assert ("verify-worker", "/node/info", {"Authorization": f"Bearer {'a' * 64}"}) in calls
     assert "computer tools are installed" in capsys.readouterr().out.lower()
