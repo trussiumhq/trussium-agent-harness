@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           npm ci
-          npm run tauri:build -- --bundles ${{ matrix.platform == 'windows' && 'msi' || 'appimage,deb' }} ${{ matrix.args }}
+          APPIMAGE_EXTRACT_AND_RUN=1 npm run tauri:build -- --bundles ${{ matrix.platform == 'windows' && 'msi' || 'appimage,deb' }} ${{ matrix.args }}
           if [[ "${{ matrix.platform }}" == "linux" ]]; then
             deb="$(find src-tauri/target -name '*.deb' -print -quit)"
             dpkg-deb --contents "$deb" | grep -F 'resources/native/trussium-agent-harness'
