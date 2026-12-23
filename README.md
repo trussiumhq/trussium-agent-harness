@@ -20,6 +20,10 @@ Trussium Agent Harness is the chat and agent workspace for Trussium. It provides
 
 The harness is the interaction and orchestration layer. The Trussium runtime performs model inference and policy controlled execution; MCP sandbox and Ollama are separate optional services.
 
+The Harness engineering notes describe its agent loop, context, tools, memory,
+permissions, verification, and current multi-subagent behavior in
+[Agent engineering](docs/AGENT_ENGINEERING.md).
+
 ## Run from source
 
 You need Python 3.12+ and Node.js 20+. From the repository root:
