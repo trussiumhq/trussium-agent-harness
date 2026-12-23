@@ -186,6 +186,10 @@ def _build_backend(backend_arch: str | None = None) -> None:
         str(ROOT / "src"),
         "--collect-all",
         "trussium_agent_harness",
+        # Keyring selects platform backends via entry points at runtime, so
+        # PyInstaller cannot infer them from the lazy credential-store import.
+        "--collect-all",
+        "keyring",
         str(ROOT / "src" / "trussium_agent_harness" / "cli.py"),
     ]
     subprocess.run(command, cwd=ROOT, check=True)
