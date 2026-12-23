@@ -12,12 +12,14 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from urllib.parse import quote
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 RESOURCE_ROOT = ROOT / "ui" / "src-tauri" / "resources" / "native"
 RELEASE_API = "https://api.github.com/repos/trussiumhq/trussium-mcp-sandbox/releases/latest"
+RELEASE_RAW = "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox"
 
 
 def _request(url: str, accept: str) -> urllib.request.Request:
@@ -46,6 +48,23 @@ def _checksum_asset_name(archive_name: str) -> str:
         if archive_name.endswith(suffix):
             return f"{archive_name[:-len(suffix)]}.sha256"
     raise RuntimeError(f"Unsupported worker archive format: {archive_name}")
+
+
+def _archive_root(directory: Path) -> Path:
+    roots = [path for path in directory.iterdir() if path.is_dir()]
+    return roots[0] if len(roots) == 1 else directory
+
+
+def _ensure_installer(root: Path, release_tag: str, system: str) -> Path:
+    name = "install-worker.ps1" if system == "Windows" else "install-worker.sh"
+    installer = root / name
+    if installer.is_file():
+        return installer
+    url = f"{RELEASE_RAW}/{quote(release_tag, safe='')}/scripts/{name}"
+    _download(url, installer)
+    if not installer.is_file() or installer.stat().st_size == 0:
+        raise RuntimeError(f"The worker release does not include its guided installer: {name}.")
+    return installer
 
 
 def _worker_assets() -> list[tuple[str, str]]:
@@ -92,7 +111,19 @@ def _stage_worker() -> None:
             _download(archive_asset["browser_download_url"], archive)
             _download(checksum_asset["browser_download_url"], checksum)
             _verify_checksum(archive, checksum)
-            installer = _extract(archive, work / "extracted")
+            extracted = work / "extracted"
+            try:
+                installer = _extract(archive, extracted)
+            except RuntimeError as exc:
+                if "missing its guided installer" not in str(exc):
+                    raise
+                # Older worker archives may contain the daemon and signed
+                # update metadata but omit the service installer. Retrieve
+                # that script from the exact source tag corresponding to this
+                # release, never from a floating branch.
+                installer = _ensure_installer(
+                    _archive_root(extracted), str(release.get("tag_name", "")), system
+                )
             expected_binary = "trussium-mcp-sandbox-rs.exe" if system == "Windows" else "trussium-mcp-sandbox-rs"
             for required in (installer, installer.parent / expected_binary, installer.parent / "update-manifest.json", installer.parent / "update-public-key.txt"):
                 if not required.is_file():
