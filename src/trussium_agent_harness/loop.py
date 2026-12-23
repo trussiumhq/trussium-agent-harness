@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import uuid
@@ -18,6 +19,7 @@ from trussium_sdk import TrussiumClient
 
 from trussium_agent_harness.checkpoints import FILE_MUTATION_TOOLS, FileCheckpointRecorder
 from trussium_agent_harness.config import HarnessConfig
+from trussium_agent_harness.worker_tls import worker_tls_verify
 
 SIDE_EFFECT_TOOLS = frozenset(
     {
@@ -461,13 +463,14 @@ class MCPSandboxClient:
         bearer_token: str,
         *,
         http_client: httpx.Client | None = None,
+        verify: ssl.SSLContext | bool = True,
     ) -> None:
         self._endpoint = endpoint
         self._headers = {
             "Authorization": f"Bearer {bearer_token}",
             "Content-Type": "application/json",
         }
-        self._client = http_client or httpx.Client(timeout=30.0)
+        self._client = http_client or httpx.Client(timeout=30.0, verify=verify)
         self._owns_client = http_client is None
         self._seq = 0
 
@@ -587,6 +590,7 @@ class AgentHarness:
         self._sandbox = sandbox_client or MCPSandboxClient(
             config.mcp_sandbox_url,
             config.mcp_sandbox_token,
+            verify=worker_tls_verify(config.worker_ca_bundle),
         )
         self._owns_sandbox = sandbox_client is None
         self._approval_prompt = approval_prompt or self._default_prompt

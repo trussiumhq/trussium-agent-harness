@@ -1,3 +1,4 @@
+import { CodeReview, type ReviewSource } from "./CodeReview";
 import { TaskProgress } from "./TaskProgress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -26,7 +27,7 @@ interface Project {
 interface Settings {
   trussium_url: string;
   mcp_sandbox_url: string;
-  mcp_sandbox_token: string;
+  mcp_sandbox_token?: string;
   coding_model: string;
   vision_model: string;
   fallback_model: string;
@@ -35,6 +36,12 @@ interface Settings {
   cf_api_token?: string;
   openai_api_key?: string;
   anthropic_api_key?: string;
+  mcp_sandbox_token_configured?: boolean;
+  gemini_api_key_configured?: boolean;
+  openai_api_key_configured?: boolean;
+  anthropic_api_key_configured?: boolean;
+  cf_api_token_configured?: boolean;
+  clear_secret_fields?: string[];
   desktop_backend: string;
   screenshot_max_dim: number;
   approval_mode: string;
@@ -65,6 +72,7 @@ interface FleetNode {
   approval_configured?: boolean;
   info?: {
     hostname?: string;
+    version?: string;
     os?: string;
     arch?: string;
     cpu_count?: number;
@@ -72,6 +80,16 @@ interface FleetNode {
     gpu_name?: string | null;
     allowed_tools?: string[];
   } | null;
+}
+
+interface FleetUpdateStatus {
+  node_id: string;
+  version: string;
+  target: string;
+  policy: string;
+  state: string;
+  update: { id?: string; version?: string; state?: string; progress?: number } | null;
+  remote_activation: "available" | "unavailable" | "maintenance_required";
 }
 
 interface DiscoveredFleetNode {
@@ -460,6 +478,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [pendingSecretClears, setPendingSecretClears] = useState<string[]>([]);
   const [goal, setGoal] = useState("");
   const latestGoal = useRef("");
   const [submissionMessage, setSubmissionMessage] = useState<string | null>(null);
@@ -545,13 +564,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [subagents, setSubagents] = useState<Record<string, SubagentCard>>({});
   const [workspaceModel, setWorkspaceModel] = useState<string>("");
   const [cloudSandboxes, setCloudSandboxes] = useState<Array<{ sandbox_id: string; project_id: string; repo_url?: string; branch?: string; status: string }>>([]);
-  const [sandboxDiffModal, setSandboxDiffModal] = useState<{ sandbox_id: string; branch: string; diff: string } | null>(null);
+  const [reviewSource, setReviewSource] = useState<ReviewSource | null>(null);
   const [githubConnector, setGithubConnector] = useState<{ connected: boolean; username: string | null; repos: Array<{ full_name: string; html_url: string; default_branch: string; private: boolean }> }>({ connected: false, username: null, repos: [] });
   const [githubTokenInput, setGithubTokenInput] = useState("");
   const [githubError, setGithubError] = useState("");
   const [githubRepoFilter, setGithubRepoFilter] = useState("");
-  const [prTitleInput, setPrTitleInput] = useState("");
-  const [prStatusMsg, setPrStatusMsg] = useState("");
   const refreshGithubConnector = async () => {
     try {
       const res = await fetch("/api/connectors/github");
@@ -564,16 +581,26 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   };
   const [sandboxRepoInput, setSandboxRepoInput] = useState("");
+  const [cloudSandboxError, setCloudSandboxError] = useState("");
+  const [cloudSandboxLoading, setCloudSandboxLoading] = useState(false);
   const [sandboxBranchInput, setSandboxBranchInput] = useState("main");
+  const requestCloudSandboxes = async (path: string, init?: RequestInit) => {
+    const res = await fetch(`${API_BASE}/api/sandboxes${path}`, init);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not access the hosted sandbox service.");
+    return data;
+  };
   const refreshCloudSandboxes = async () => {
+    setCloudSandboxLoading(true);
+    setCloudSandboxError("");
     try {
-      const res = await fetch("/api/sandboxes");
-      if (res.ok) {
-        const data = (await res.json()) as { sandboxes?: typeof cloudSandboxes };
-        setCloudSandboxes(data.sandboxes ?? []);
-      }
-    } catch {
-      // ignore
+      const data = await requestCloudSandboxes("");
+      setCloudSandboxes(data.sandboxes ?? []);
+    } catch (error) {
+      setCloudSandboxes([]);
+      setCloudSandboxError(error instanceof Error ? error.message : "Could not load hosted sandboxes.");
+    } finally {
+      setCloudSandboxLoading(false);
     }
   };
   const [executionTargets, setExecutionTargets] = useState<Record<string, Target>>(() => {
@@ -622,6 +649,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     currentVersion?: number;
   } | null>(null);
   const [fleetNodes, setFleetNodes] = useState<FleetNode[]>([]);
+  const [fleetUpdateStatuses, setFleetUpdateStatuses] = useState<Record<string, FleetUpdateStatus>>({});
+  const [fleetUpdateBusy, setFleetUpdateBusy] = useState<Record<string, boolean>>({});
   const [selectedFleetNodeId, setSelectedFleetNodeId] = useState("");
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
   const [fleetMcpUrlInput, setFleetMcpUrlInput] = useState("");
@@ -635,6 +664,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetDiscoveryMessage, setFleetDiscoveryMessage] = useState("");
   const [fleetConnectCandidate, setFleetConnectCandidate] = useState<string | null>(null);
   const [fleetConnectHostname, setFleetConnectHostname] = useState<string | null>(null);
+  const [fleetPairingCode, setFleetPairingCode] = useState("");
+  const [fleetPairingBusy, setFleetPairingBusy] = useState(false);
   const [fleetAllowInsecureHttp, setFleetAllowInsecureHttp] = useState(false);
   const refreshFleetNodes = async () => {
     try {
@@ -657,7 +688,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
       setDiscoveredFleetNodes(data.nodes ?? []);
-      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} Sandbox ${data.nodes.length === 1 ? "computer" : "computers"}. Discovery does not authenticate or connect nodes; connection status is shown on each card.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
+      setFleetDiscoveryMessage(data.nodes?.length ? `Found ${data.nodes.length} unverified Sandbox ${data.nodes.length === 1 ? "advertisement" : "advertisements"}. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.` : "No Sandbox computers found. Check that both devices share this Wi-Fi, the Rust Sandbox has SANDBOX_NODE_ID and a node bearer token configured, and UDP 5353 is allowed. Wi-Fi client isolation or multicast filtering can block discovery; a local hostname can be entered below if needed.");
     } catch (error) {
       setFleetDiscoveryMessage(error instanceof Error ? `${error.message} Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.` : "Local network discovery is unavailable. Check local multicast access, UDP 5353, and Wi-Fi client isolation. A local hostname can be entered below if needed.");
       setDiscoveredFleetNodes([]);
@@ -1229,6 +1260,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
     setProjects(projData);
     setSettings(setData);
+    setPendingSecretClears([]);
     if (projData.length > 0 && !activeProjectId) {
       setActiveProjectId(projData[0].id);
     }
@@ -1514,16 +1546,37 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
 
   async function saveSettings() {
     if (!settings) return;
+    const payload = { ...settings, clear_secret_fields: pendingSecretClears };
+    // Secret values are write-only. Empty inputs mean “keep the saved value”; a
+    // deliberate clear is sent separately so a blank field cannot erase a key.
+    for (const key of ["mcp_sandbox_token", "gemini_api_key", "openai_api_key", "anthropic_api_key", "cf_api_token"] as const) {
+      if (!payload[key]) delete payload[key];
+    }
     const res = await fetch(`${API_BASE}/api/settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings),
+      body: JSON.stringify(payload),
     });
     if (res.ok) {
       setSettings((await res.json()) as Settings);
+      setPendingSecretClears([]);
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 1800);
     }
+  }
+
+  function clearSecretSetting(key: string) {
+    if (!settings) return;
+    const clear = new Set(pendingSecretClears);
+    clear.add(key);
+    setSettings({ ...settings, [key]: "" });
+    setPendingSecretClears([...clear]);
+  }
+
+  function setSecretSetting(key: string, value: string) {
+    if (!settings) return;
+    setSettings({ ...settings, [key]: value });
+    setPendingSecretClears((current) => current.filter((field) => field !== key));
   }
 
   async function verifyModelSetup() {
@@ -1646,7 +1699,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const res = await fetch(`${API_BASE}/api/settings`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updated),
+        body: JSON.stringify({ approval_mode: nextMode }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSettings((await res.json()) as Settings);
@@ -2778,6 +2831,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .settings-provider-config { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; margin-top: 8px; font-size: 11px; box-sizing: border-box; }
         .settings-provider-config label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
         .settings-provider-config input { display: block; width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 9px; box-sizing: border-box; }
+        .settings-secret-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 5px; color: ${isLight ? "#475569" : "#94a3b8"}; font-size: 11px; }
+        .settings-secret-status button, .settings-provider-config > button { justify-self: start; padding: 5px 8px; border: 1px solid ${isLight ? "#cbd5e1" : "#475569"}; border-radius: 6px; background: transparent; color: ${isLight ? "#334155" : "#cbd5e1"}; cursor: pointer; font-size: 11px; }
         .settings-account-page { display: grid; gap: 16px; max-width: 960px; }
         .settings-account-hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px; border: 1px solid #bfdbfe; border-radius: 14px; background: linear-gradient(135deg, #eff6ff, #ffffff); }
         .settings-account-hero h3 { margin: 0 0 4px; color: #0f172a; font-size: 18px; }
@@ -2950,7 +3005,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           border: 2px solid transparent;
           background-clip: content-box;
         }
-        [data-theme="dark"] button:not(.account-signin-btn):hover:not(:disabled) {
+        [data-theme="dark"] button:not(.account-signin-btn, .code-review button):hover:not(:disabled) {
           background-color: rgba(255, 255, 255, 0.14) !important;
         }
         .account-signin-btn {
@@ -2960,14 +3015,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .account-signin-btn:hover:not(:disabled) {
           background-color: #1d4ed8 !important;
         }
-        [data-theme="light"] button {
+        [data-theme="light"] button:not(.code-review button) {
           background-color: rgba(15, 23, 42, 0.06) !important;
           color: #0f172a !important;
           border-color: rgba(15, 23, 42, 0.14) !important;
           backdrop-filter: blur(8px);
           transition: background-color 0.15s ease, border-color 0.15s ease;
         }
-        [data-theme="light"] button:hover:not(:disabled) {
+        [data-theme="light"] button:hover:not(:disabled, .code-review button) {
           background-color: rgba(15, 23, 42, 0.12) !important;
         }
         [data-theme="light"] aside {
@@ -3438,6 +3493,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </div>
             </div>
             <div className="workbench-header-agents">
+              {activeProject?.folder_path && <button type="button" className="primary-nav-button"
+                onClick={() => setReviewSource({ kind: "projects", id: activeProject.id, label: activeProject.name })}
+                style={{ border: "1px solid #567095", borderRadius: 7, color: "inherit", cursor: "pointer" }}>
+                Changes
+              </button>}
               {activeSessionId && (
                 <div className="session-sync-controls" style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                   <button
@@ -4451,6 +4511,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         </div>
       )}
 
+      {reviewSource && <CodeReview key={`${reviewSource.kind}:${reviewSource.id}`} source={reviewSource}
+        api={API_BASE} close={() => setReviewSource(null)} />}
+
       {settingsOpen && (
         <div className="settings-overlay settings-inline" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
           <aside className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-heading" onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setSettingsOpen(false); settingsTrigger.current?.focus(); } }} style={{ "--settings-width": `${settingsWidth}px` } as React.CSSProperties}>
@@ -4478,7 +4541,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 <section aria-label="Cloud Sandboxes" style={{ display: "grid", gap: 10, padding: 14, border: "1px solid rgba(148,163,184,0.28)", borderRadius: 12 }}>
                   <strong style={{ fontSize: 13 }}>Cloud Sandboxes (Hosted Environments)</strong>
                   {githubConnector.repos.length > 0 && (
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 8 }}>
+                    <div className="fleet-cloud-repo-picker">
                       <input type="text" aria-label="Filter GitHub repositories" placeholder="Filter repos…" value={githubRepoFilter} onChange={(e) => setGithubRepoFilter(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                       <select
                         aria-label="Select GitHub repository"
@@ -4501,62 +4564,45 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       </select>
                     </div>
                   )}
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+                  <div className="fleet-cloud-provision-row">
                     <input type="text" placeholder="Git repo URL (e.g. https://github.com/org/repo)" value={sandboxRepoInput} onChange={(e) => setSandboxRepoInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <input type="text" placeholder="Branch" value={sandboxBranchInput} onChange={(e) => setSandboxBranchInput(e.target.value)} style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
                     <button type="button" onClick={async () => {
-                      const res = await fetch("/api/sandboxes", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ project_id: activeProjectId || "default", repo_url: sandboxRepoInput.trim(), branch: sandboxBranchInput.trim() || "main" }),
-                      });
-                      if (res.ok) {
+                      setCloudSandboxError("");
+                      try {
+                        await requestCloudSandboxes("", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ project_id: activeProjectId || "default", repo_url: sandboxRepoInput.trim(), branch: sandboxBranchInput.trim() || "main" }),
+                        });
                         setSandboxRepoInput("");
                         await refreshCloudSandboxes();
+                      } catch (error) {
+                        setCloudSandboxError(error instanceof Error ? error.message : "Could not provision the sandbox.");
                       }
                     }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Provision sandbox</button>
                   </div>
+                  {cloudSandboxLoading && <div role="status">Loading hosted sandboxes…</div>}
+                  {cloudSandboxError && <div role="alert">{cloudSandboxError} <button type="button" onClick={() => void refreshCloudSandboxes()}>Retry</button></div>}
                   {cloudSandboxes.map((s) => (
-                    <div key={s.sandbox_id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, paddingTop: 4, gap: 8, flexWrap: "wrap" }}>
+                    <div key={s.sandbox_id} className="fleet-cloud-sandbox-row" style={{ fontSize: 12, paddingTop: 4 }}>
                       <span><strong>{s.sandbox_id}</strong> · {s.status}{s.repo_url ? ` · ${s.repo_url} (${s.branch ?? "main"})` : ""}</span>
-                      <div style={{ display: "flex", gap: 6 }}>
+                      <div className="fleet-cloud-sandbox-actions">
+                        <button type="button" onClick={() => setReviewSource({
+                          kind: "sandboxes", id: s.sandbox_id, label: s.sandbox_id, branch: s.branch,
+                        })} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.4)", background: "transparent", color: "inherit", cursor: "pointer" }}>Review changes</button>
                         <button type="button" onClick={async () => {
-                          const res = await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}/diff`);
-                          if (res.ok) {
-                            const data = (await res.json()) as { sandbox_id: string; branch: string; diff: string };
-                            setSandboxDiffModal(data);
+                          setCloudSandboxError("");
+                          try {
+                            await requestCloudSandboxes(`/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
+                            await refreshCloudSandboxes();
+                          } catch (error) {
+                            setCloudSandboxError(error instanceof Error ? error.message : "Could not terminate the sandbox.");
                           }
-                        }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.4)", background: "transparent", color: "inherit", cursor: "pointer" }}>View diff</button>
-                        <button type="button" onClick={async () => {
-                          await fetch(`/api/sandboxes/${encodeURIComponent(s.sandbox_id)}`, { method: "DELETE" });
-                          await refreshCloudSandboxes();
                         }} style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", cursor: "pointer" }}>Terminate</button>
                       </div>
                     </div>
                   ))}
-                  {sandboxDiffModal && (
-                    <div role="dialog" aria-label="Sandbox Diff & PR Handoff" style={{ marginTop: 8, padding: 12, borderRadius: 10, border: "1px solid rgba(59,130,246,0.4)", background: isLight ? "#f8fafc" : "#09090b", display: "grid", gap: 8 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <strong style={{ fontSize: 12 }}>Sandbox Diff &amp; PR Handoff · {sandboxDiffModal.sandbox_id} ({sandboxDiffModal.branch})</strong>
-                        <button type="button" onClick={() => { setSandboxDiffModal(null); setPrStatusMsg(""); }} style={{ padding: "3px 8px", borderRadius: 6, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 11, cursor: "pointer" }}>Close</button>
-                      </div>
-                      <pre style={{ margin: 0, fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", opacity: 0.88 }}>{sandboxDiffModal.diff}</pre>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                        <input type="text" placeholder="PR title" value={prTitleInput} onChange={(e) => setPrTitleInput(e.target.value)} style={{ flex: "1 1 180px", padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} />
-                        <button type="button" onClick={async () => {
-                          setPrStatusMsg("");
-                          const res = await fetch(`/api/sandboxes/${encodeURIComponent(sandboxDiffModal.sandbox_id)}/pr`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ title: prTitleInput.trim() || `Changes from ${sandboxDiffModal.sandbox_id}` }),
-                          });
-                          const data = (await res.json().catch(() => ({}))) as { pr_url?: string; detail?: string };
-                          setPrStatusMsg(res.ok ? `PR opened: ${data.pr_url ?? "created"}` : (data.detail || "Could not create PR."));
-                        }} style={{ padding: "6px 12px", borderRadius: 7, border: 0, background: "#16a34a", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Open PR</button>
-                      </div>
-                      {prStatusMsg && <div style={{ fontSize: 11, opacity: 0.9 }}>{prStatusMsg}</div>}
-                    </div>
-                  )}
                 </section>
                 <section aria-label="Local network discovery" style={{ display: "grid", gap: 12, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
@@ -4570,7 +4616,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 7, paddingTop: 10, borderTop: "1px solid rgba(148,163,184,0.22)", color: "#94a3b8", fontSize: 11 }}><span aria-hidden="true">ⓘ</span><span>Computers are found by their local mDNS names; no IP address needs to be entered or shared. Discovery does not connect a computer or grant access. Verify each node before use. Internet access is not required.</span></div>
-                  {fleetDiscoveryMessage && <div role="status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
+                  {fleetDiscoveryMessage && <div role="status" aria-label="LAN discovery status" aria-live="polite" style={{ color: fleetDiscoveryMessage.startsWith("No Sandbox") ? "#fbbf24" : "#93c5fd", fontSize: 11 }}>{fleetDiscoveryMessage}</div>}
                   {discoveredFleetNodes.map((node) => {
                     const registeredNode = fleetNodes.find((registered) => registered.node_id === node.node_id);
                     const alreadyConnected = registeredNode?.online === true;
@@ -4595,17 +4641,43 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                           <span role="status" style={{ fontSize: 10, color: registrationStatus.color }}>{registrationStatus.label}</span>
                         </div>
                       </div>
-                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetMessage(`${registeredNode ? "Re-enter" : "Enter"} this node’s credentials to authenticate ${node.hostname}. It will not be selected for a run automatically.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : registeredNode ? "Reconnect" : "Connect"}</button>
+                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetPairingCode(""); setFleetMessage(node.endpoint.startsWith("https://") ? `Enter the short-lived code shown locally on ${node.hostname}. Pairing requires a system-trusted TLS certificate valid for the discovered endpoint and verifies the stable node identity.` : `${registeredNode ? "Re-enter" : "Enter"} this node’s credentials. Secure one-time pairing requires HTTPS; HTTP remains a manual trusted-LAN path.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : node.endpoint.startsWith("https://") ? "Pair securely" : registeredNode ? "Reconnect manually" : "Connect manually"}</button>
                     </article>;
                   })}
                 </section>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div className="fleet-refresh-row">
                   <p style={{ margin: 0, color: "#94a3b8", fontSize: 12 }}>Use unique <code>MCP_SANDBOX_TOKEN</code> and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> values for each node, and connect over a trusted private network. This hub stores both credentials locally and never returns them from its API.</p>
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
                 <section id="fleet-add-computer" aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
-                  <div><strong style={{ fontSize: 14 }}>Add a computer</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here.</p></div>
-                  <div className="fleet-add-computer-fields">
+                  <div><strong style={{ fontSize: 14 }}>{fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? "Pair a discovered computer" : "Add a computer"}</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>{fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? "Enter the one-time code printed locally by the Sandbox. It expires in 5 minutes and can be claimed once. Pairing requires a system-trusted TLS certificate with a name matching the discovered endpoint; untrusted or self-signed certificates cannot pair yet. The Harness checks the stable node ID before saving credentials." : <>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here. Manual HTTP connection is unencrypted and intended only for a trusted private LAN.</>}</p></div>
+                  {fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? <>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
+                      <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Selected node<input aria-label="Pairing node ID" value={`${fleetNodeIdInput} · ${fleetConnectHostname ?? ""}`} readOnly style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
+                      <label style={{ display: "grid", gap: 4, fontSize: 11 }}>One-time pairing code<input aria-label="One-time pairing code" type="text" autoComplete="one-time-code" placeholder="ABCD-EFGH-JKMN-PQRS" value={fleetPairingCode} maxLength={19} onChange={(event) => setFleetPairingCode(event.target.value.toUpperCase())} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, letterSpacing: "0.08em" }} /></label>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <button type="button" disabled={fleetPairingBusy || fleetPairingCode.replace(/[-\s]/g, "").length !== 16} onClick={async () => {
+                        setFleetPairingBusy(true);
+                        setFleetMessage("");
+                        try {
+                          const res = await fetch("/api/nodes/discovered/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), hostname: fleetConnectHostname, mcp_url: fleetMcpUrlInput.trim(), code: fleetPairingCode, tags: fleetTagsInput.split(",").map((tag) => tag.trim()).filter(Boolean) }) });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Secure pairing failed. Request a fresh code from the Sandbox."); return; }
+                          setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetPairingCode(""); setFleetTagsInput(""); setFleetConnectCandidate(null); setFleetConnectHostname(null);
+                          await refreshFleetNodes();
+                          setFleetMessage("Node paired and connected. It was not selected for a run.");
+                        } catch {
+                          setFleetMessage("Secure pairing could not reach the Sandbox. Check its trusted TLS certificate and request a fresh code if needed.");
+                        } finally {
+                          setFleetPairingBusy(false);
+                        }
+                      }} style={{ padding: "8px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 650, fontSize: 12, cursor: "pointer" }}>{fleetPairingBusy ? "Pairing…" : "Pair and connect"}</button>
+                      <button type="button" disabled={fleetPairingBusy} onClick={() => { setFleetConnectCandidate(null); setFleetConnectHostname(null); setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetPairingCode(""); setFleetMessage(""); }} style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }}>Cancel</button>
+                    </div>
+                    {fleetMessage && <div role="status" style={{ fontSize: 12, color: "#93c5fd" }}>{fleetMessage}</div>}
+                  </> : <>
+                  <div className="fleet-add-computer-fields" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node ID<input aria-label="Node ID" type="text" placeholder="Must match SANDBOX_NODE_ID" value={fleetNodeIdInput} onChange={(e) => { setFleetNodeIdInput(e.target.value); setFleetConnectCandidate(null); }} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>MCP endpoint<input aria-label="MCP endpoint" type="url" placeholder="http://sandbox-host.local:8080/v1/mcp" value={fleetMcpUrlInput} onChange={(e) => { setFleetMcpUrlInput(e.target.value); setFleetConnectCandidate(null); }} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
                     <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Node bearer token<input aria-label="Node bearer token" type="password" autoComplete="new-password" placeholder="Paste the node token" value={fleetMcpTokenInput} onChange={(e) => setFleetMcpTokenInput(e.target.value)} style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
@@ -4627,13 +4699,14 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     <span style={{ color: "#94a3b8", fontSize: 11 }}>Mutating actions require Harness approval and a matching Sandbox approval secret. Disconnecting removes this hub’s saved credentials; rotate both Sandbox credentials to revoke other holders.</span>
                   </div>
                   {fleetMessage && <div role="status" style={{ fontSize: 12, color: "#93c5fd" }}>{fleetMessage}</div>}
+                  </>}
                 </section>
                 <div style={{ display: "grid", gap: 8 }}>
                   {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target.</div> : fleetNodes.map((n) => (
                     <article key={n.node_id} className="fleet-node-card" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: `1px solid ${isLight ? "#cbd5e1" : "rgba(148,163,184,0.36)"}`, borderRadius: 10, background: isLight ? "#ffffff" : "rgba(15,23,42,0.45)", color: isLight ? "#0f172a" : "#f8fafc" }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.connection_state ?? (n.online ? "connected" : "offline")} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "rgba(239,68,68,0.14)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "#fca5a5" : "#94a3b8" }}>{n.online ? "Connected" : n.connection_state === "authentication_failed" ? "Authentication failed" : n.connection_state === "identity_mismatch" ? "Identity mismatch" : "Offline"}</span></div>
-                        <div style={{ fontSize: 11, color: fleetMutedText, marginTop: 4, overflowWrap: "anywhere" }}>{n.hostname && <span>{n.hostname} · </span>}{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
+                        <div style={{ fontSize: 11, color: fleetMutedText, marginTop: 4, overflowWrap: "anywhere" }}>{n.hostname && <span>{n.hostname} · </span>}{n.info ? `${n.info.os ?? ""} ${n.info.arch ?? ""} · ${n.info.cpu_count ?? "?"} CPU${n.info.version ? ` · Sandbox v${n.info.version}` : ""}${n.info.gpu_name ? ` · ${n.info.gpu_name}` : ""}` : n.mcp_url}</div>
                         <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7 }}>{(n.capabilities ?? []).map((cap) => <span key={cap} style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: isLight ? "#dbeafe" : "rgba(59,130,246,0.14)", color: isLight ? "#1d4ed8" : "#93c5fd" }}>{cap}</span>)}<span style={{ fontSize: 10, padding: "3px 7px", borderRadius: 999, background: n.approval_configured ? (isLight ? "#dcfce7" : "rgba(34,197,94,0.13)") : (isLight ? "#fef3c7" : "rgba(245,158,11,0.12)"), color: n.approval_configured ? (isLight ? "#166534" : "#4ade80") : (isLight ? "#92400e" : "#fbbf24") }}>{n.approval_configured ? "Approval secret configured" : "Mutations disabled: configure approval secret"}</span>{n.last_seen && <span style={{ fontSize: 10, color: fleetMutedText, padding: "3px 0" }}>Last seen {new Date(n.last_seen).toLocaleString()}</span>}</div>
                         <div role="group" aria-label={`Sandbox permissions for ${n.node_id}`} style={{ display: "grid", gap: 5, marginTop: 9 }}>
                           <span style={{ fontSize: 10, color: fleetMutedText, fontWeight: 650 }}>Allowed tools</span>
@@ -4646,9 +4719,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                           </div>
                           {n.online && (n.capabilities ?? []).includes("browser") && Array.isArray(n.info?.allowed_tools) && !n.info.allowed_tools.includes("all") && !n.info.allowed_tools.some((tool) => tool.startsWith("browser_")) && <span role="status" style={{ fontSize: 10, lineHeight: 1.45, color: isLight ? "#92400e" : "#fbbf24" }}>Browser backend is available, but this Sandbox policy blocks browser actions. Add the desired browser tools to SANDBOX_ALLOWED_TOOLS and restart the node.</span>}
                         </div>
+                        {fleetUpdateStatuses[n.node_id] && (() => { const update = fleetUpdateStatuses[n.node_id]; return <div role="status" aria-label={`Worker update status for ${n.node_id}`} style={{ marginTop: 9, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.25)", background: isLight ? "#f8fafc" : "rgba(2,6,23,0.35)", color: fleetMutedText, fontSize: 10 }}>Sandbox {update.version} · {update.target} · update policy: {update.policy} · {update.state}{update.update ? ` · ${update.update.version ?? "Update"}: ${update.update.state ?? "in progress"}${typeof update.update.progress === "number" ? ` (${update.update.progress}%)` : ""}` : " · no update in progress"}{update.remote_activation !== "available" && <div style={{ marginTop: 3, color: isLight ? "#92400e" : "#fbbf24" }}>Remote activation is not available on this worker yet; no update was started.</div>}{update.remote_activation === "available" && <button type="button" onClick={async () => { if (!window.confirm(`Download and install the latest signed Sandbox update on ${n.node_id}? The worker service will restart briefly.`)) return; setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) }); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Worker update could not be started."); return; } setFleetMessage(`Update ${data.version} queued for ${n.node_id}.`); } catch { setFleetMessage(`Could not start an update for ${n.node_id}.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} disabled={fleetUpdateBusy[n.node_id]} style={{ marginTop: 7, padding: "5px 9px", borderRadius: 6, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>Install latest signed update</button>}</div>; })()}
                       </div>
                       <div className="fleet-node-actions" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                         <button type="button" onClick={async () => { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/test`, { method: "POST" }); if (!res.ok) setFleetMessage("Connection test failed. Check the node URL, token, and network."); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", fontSize: 11, cursor: "pointer" }}>Test connection</button>
+                        <button type="button" disabled={fleetUpdateBusy[n.node_id] || !n.mcp_url.startsWith("https://")} title={n.mcp_url.startsWith("https://") ? "Read authenticated worker update status" : "Worker update status requires verified HTTPS"} onClick={async () => { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates/status`); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not read worker update status."); return; } setFleetUpdateStatuses((current) => ({ ...current, [n.node_id]: data as FleetUpdateStatus })); setFleetMessage(`Read update status from ${n.node_id}.`); } catch { setFleetMessage(`Could not reach ${n.node_id} to read update status.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: isLight ? "#334155" : "#cbd5e1", fontSize: 11, cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>{fleetUpdateBusy[n.node_id] ? "Checking updates…" : "Worker updates"}</button>
                         <button type="button" onClick={async () => { await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" }); if (selectedFleetNodeId === n.node_id) setSelectedFleetNodeId(""); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#fca5a5", fontSize: 11, cursor: "pointer" }}>Disconnect</button>
                       </div>
                     </article>
@@ -4693,7 +4768,8 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
             </>}
             {settingsSection === "providers" && <>
             <h3 id="settings-providers" className="settings-section-title">Provider credentials</h3>
-            <label className="settings-provider-field">MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token} onChange={(e) => setSettings({ ...settings, mcp_sandbox_token: e.target.value })} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <label className="settings-provider-field">MCP_SANDBOX_TOKEN<input type="password" value={settings.mcp_sandbox_token || ""} placeholder={settings.mcp_sandbox_token_configured ? "Saved token is configured" : "Paste node bearer token"} onChange={(e) => setSecretSetting("mcp_sandbox_token", e.target.value)} style={{ ...inputStyle, fontSize: 12 }} /></label>
+            <div className="settings-secret-status" role="status">{settings.mcp_sandbox_token_configured ? "A node token is saved. Leave blank to keep it." : "No node token saved."}{settings.mcp_sandbox_token_configured && <button type="button" onClick={() => clearSecretSetting("mcp_sandbox_token")}>Clear saved token</button>}</div>
             </>}
             {settingsSection === "models" && <>
             <label className="settings-model-field" style={{ fontSize: 11 }}>
@@ -5058,7 +5134,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </div>
               )}
             </article>
-            {[['Gemini', 'Google Gemini models for coding, chat, and vision.'], ['OpenAI', 'OpenAI GPT models for general and coding tasks.'], ['Anthropic', 'Claude models for analysis and long context.'], ['Cloudflare Workers AI', 'Cloudflare-hosted models for fast inference and image workflows.'], ['Ollama (Local)', 'Local models running on your machine via Ollama.']].map(([name, description]) => <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && (name === "Cloudflare Workers AI" ? <div className="settings-provider-config"><label>Account ID<input type="text" placeholder="32-char Account ID" value={settings?.cf_account_id || ""} onChange={(e) => settings && setSettings({ ...settings, cf_account_id: e.target.value })} /></label><label>API token<input type="password" placeholder="Cloudflare API token" value={settings?.cf_api_token || ""} onChange={(e) => settings && setSettings({ ...settings, cf_api_token: e.target.value })} /></label></div> : name === "Ollama (Local)" ? <label className="settings-provider-config">Ollama Base URL<input type="text" placeholder="http://127.0.0.1:11434/v1" defaultValue="http://127.0.0.1:11434/v1" /></label> : <label className="settings-provider-config">{name} API key<input type="password" placeholder={`${name} API key`} value={name === "Gemini" ? (settings?.gemini_api_key || "") : name === "OpenAI" ? (settings?.openai_api_key || "") : (settings?.anthropic_api_key || "")} onChange={(e) => { if (!settings) return; const key = name === "Gemini" ? "gemini_api_key" : name === "OpenAI" ? "openai_api_key" : "anthropic_api_key"; setSettings({ ...settings, [key]: e.target.value }); }} /></label>)}</section>)}
+            {[['Gemini', 'Google Gemini models for coding, chat, and vision.'], ['OpenAI', 'OpenAI GPT models for general and coding tasks.'], ['Anthropic', 'Claude models for analysis and long context.'], ['Cloudflare Workers AI', 'Cloudflare-hosted models for fast inference and image workflows.'], ['Ollama (Local)', 'Local models running on your machine via Ollama.']].map(([name, description]) => {
+              const secretKey = name === "Gemini" ? "gemini_api_key" : name === "OpenAI" ? "openai_api_key" : name === "Anthropic" ? "anthropic_api_key" : name === "Cloudflare Workers AI" ? "cf_api_token" : null;
+              const configuredKey = name === "Gemini" ? "gemini_api_key_configured" : name === "OpenAI" ? "openai_api_key_configured" : name === "Anthropic" ? "anthropic_api_key_configured" : name === "Cloudflare Workers AI" ? "cf_api_token_configured" : null;
+              const isSecretConfigured = configuredKey ? Boolean((settings as unknown as Record<string, unknown> | null)?.[configuredKey]) : false;
+              return <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && (name === "Cloudflare Workers AI" ? <div className="settings-provider-config"><label>Account ID<input type="text" placeholder="32-char Account ID" value={settings?.cf_account_id || ""} onChange={(e) => settings && setSettings({ ...settings, cf_account_id: e.target.value })} /></label><label>API token<input type="password" placeholder={settings?.cf_api_token_configured ? "Saved token is configured" : "Cloudflare API token"} value={settings?.cf_api_token || ""} onChange={(e) => setSecretSetting("cf_api_token", e.target.value)} /></label>{settings?.cf_api_token_configured && <button type="button" onClick={() => clearSecretSetting("cf_api_token")}>Clear saved token</button>}</div> : name === "Ollama (Local)" ? <label className="settings-provider-config">Ollama Base URL<input type="text" placeholder="http://127.0.0.1:11434/v1" defaultValue="http://127.0.0.1:11434/v1" /></label> : secretKey && configuredKey ? <div className="settings-provider-config"><label>{name} API key<input type="password" placeholder={isSecretConfigured ? "Saved key is configured" : `${name} API key`} value={(settings?.[secretKey] as string | undefined) || ""} onChange={(e) => setSecretSetting(secretKey, e.target.value)} /></label>{isSecretConfigured && <button type="button" onClick={() => clearSecretSetting(secretKey)}>Clear saved key</button>}</div> : null)}</section>;
+            })}
           </div>}
           {settingsSection === "runtime" && <div className="settings-runtime-cards" aria-label="Execution targets">
             {[['Local', 'Run the agent harness on this machine.', 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', 'Connected'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}

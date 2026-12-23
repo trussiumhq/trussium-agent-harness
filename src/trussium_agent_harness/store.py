@@ -73,6 +73,72 @@ class HarnessSettings(BaseModel):
     approval_mode: ApprovalMode = "prompt"
 
 
+SECRET_SETTING_FIELDS = (
+    "mcp_sandbox_token",
+    "gemini_api_key",
+    "openai_api_key",
+    "anthropic_api_key",
+    "cf_api_token",
+)
+
+
+class HarnessSettingsUpdate(BaseModel):
+    """Partial settings update; secret fields are write-only."""
+
+    trussium_url: str | None = None
+    mcp_sandbox_url: str | None = None
+    mcp_sandbox_token: str | None = None
+    coding_model: str | None = None
+    vision_model: str | None = None
+    fallback_model: str | None = None
+    gemini_api_key: str | None = None
+    openai_api_key: str | None = None
+    anthropic_api_key: str | None = None
+    cf_account_id: str | None = None
+    cf_api_token: str | None = None
+    desktop_backend: DesktopBackend | None = None
+    screenshot_max_dim: int | None = Field(default=None, ge=64, le=8192)
+    approval_mode: ApprovalMode | None = None
+    clear_secret_fields: list[
+        Literal[
+            "mcp_sandbox_token",
+            "gemini_api_key",
+            "openai_api_key",
+            "anthropic_api_key",
+            "cf_api_token",
+        ]
+    ] = Field(default_factory=list)
+
+
+class HarnessSettingsResponse(BaseModel):
+    """Settings suitable for UI/API reads; no secret material is returned."""
+
+    trussium_url: str
+    mcp_sandbox_url: str
+    coding_model: str
+    vision_model: str
+    fallback_model: str
+    cf_account_id: str
+    desktop_backend: DesktopBackend
+    screenshot_max_dim: int
+    approval_mode: ApprovalMode
+    mcp_sandbox_token_configured: bool
+    gemini_api_key_configured: bool
+    openai_api_key_configured: bool
+    anthropic_api_key_configured: bool
+    cf_api_token_configured: bool
+
+
+class FleetPairRequest(BaseModel):
+    """One-time Sandbox pairing request for a selected discovered node."""
+
+    node_id: str = Field(min_length=1, max_length=128)
+    hostname: str = Field(min_length=1, max_length=255)
+    mcp_url: str = Field(min_length=1, max_length=2048)
+    code: str = Field(min_length=16, max_length=32)
+    tags: list[str] = Field(default_factory=list, max_length=32)
+
+
 class RunRecord(BaseModel):
     id: str
     project_id: str | None = None

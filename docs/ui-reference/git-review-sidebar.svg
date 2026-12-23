@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1050" viewBox="0 0 2000 1050" role="img" aria-labelledby="title desc">
+  <title id="title">Trussium Git review UI reference</title>
+  <desc id="desc">A light-theme Trussium Agent Harness desktop chat with a right-side Git review drawer and a compact mobile review view. The colors, borders, surfaces, and focus treatment follow the current Harness light UI.</desc>
+  <defs>
+    <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#f1f5fb"/></linearGradient>
+    <linearGradient id="drawer" x2="0" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#f8fafc"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#334155" flood-opacity=".18"/></filter>
+    <style>
+      .t{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:#15253c}.m{fill:#536680}.dim{fill:#6b7d96}.blue{fill:#174eac}.green{fill:#14613a}.red{fill:#9b2538}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.line{stroke:#d3dfed}.panel{fill:#f1f5fb;stroke:#d3dfed;stroke-width:1.5}.soft{fill:#e1edff}.small{font-size:13px}.tiny{font-size:11px}.body{font-size:15px}.label{font-size:12px;font-weight:650;letter-spacing:.04em}
+    </style>
+  </defs>
+  <rect width="2000" height="1050" fill="#eaf1f8"/>
+  <text x="40" y="44" class="t" font-size="23" font-weight="700">Trussium Agent Harness</text>
+  <text x="40" y="70" class="m small">Git review · visual direction reference</text>
+  <rect x="1370" y="24" width="190" height="34" rx="17" fill="#f1f5fb" stroke="#d3dfed"/>
+  <circle cx="1391" cy="41" r="5" fill="#22a06b"/><text x="1406" y="46" class="m small">Light theme · desktop</text>
+
+  <!-- Desktop harness context -->
+  <rect x="36" y="100" width="975" height="890" rx="18" fill="url(#bg)" stroke="#d3dfed"/>
+  <rect x="36" y="100" width="975" height="62" rx="18" fill="#ffffff"/>
+  <path d="M36 144v18h975v-18" fill="#ffffff"/>
+  <circle cx="65" cy="131" r="8" fill="#174eac"/><text x="86" y="137" class="t body" font-weight="650">Trussium</text>
+  <text x="165" y="137" class="dim small">/</text><text x="184" y="137" class="m small">Project workspace</text>
+  <rect x="778" y="115" width="201" height="32" rx="9" fill="#f1f5fb" stroke="#d3dfed"/>
+  <circle cx="797" cy="131" r="4" fill="#22a06b"/><text x="810" y="136" class="m small">Run complete</text>
+  <text x="78" y="225" class="dim small">YOU</text><rect x="78" y="241" width="440" height="76" rx="14" fill="#eaf3ff" stroke="#bfdbfe"/>
+  <text x="98" y="270" class="t body">Review the working tree and summarize</text><text x="98" y="293" class="t body">the changes before I open a PR.</text>
+  <text x="78" y="363" class="dim small">TRUSSIUM</text><text x="78" y="394" class="t body">I found six changed files on this branch.</text>
+  <text x="78" y="421" class="m small">The active review is open on the right. No changes have been staged or pushed.</text>
+  <rect x="78" y="465" width="520" height="124" rx="12" class="panel"/>
+  <text x="100" y="493" class="blue label">REVIEW SUMMARY</text>
+  <text x="100" y="527" class="t body">6 files changed</text><text x="275" y="527" class="green body">+42</text><text x="320" y="527" class="red body">−9</text>
+  <text x="100" y="558" class="m small">Branch: feat/fleet-review · working tree is local to this workspace</text>
+  <rect x="78" y="912" width="892" height="50" rx="13" fill="#ffffff" stroke="#d3dfed"/>
+  <text x="100" y="943" class="m body">Message Trussium…</text><rect x="875" y="921" width="77" height="32" rx="9" fill="#e1edff"/><text x="891" y="943" class="blue small" font-weight="650">Run</text>
+
+  <!-- Integrated right-side code review drawer -->
+  <g filter="url(#shadow)">
+    <rect x="650" y="90" width="914" height="900" rx="18" fill="url(#drawer)" stroke="#d3dfed" stroke-width="1.5"/>
+  </g>
+  <rect x="650" y="90" width="914" height="82" rx="18" fill="#f8fafc"/>
+  <path d="M650 154v18h914v-18" fill="#f8fafc"/>
+  <rect x="674" y="111" width="42" height="42" rx="11" fill="#e1edff"/><path d="m689 124-7 7 7 7m11-14 7 7-7 7m-4-18-3 22" fill="none" stroke="#174eac" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="731" y="126" class="t" font-size="18" font-weight="700">Code review</text>
+  <text x="731" y="148" class="m small">trussiumhq / trussium-agent-harness</text>
+  <rect x="1115" y="112" width="154" height="30" rx="15" fill="#e1edff"/><text x="1130" y="132" class="blue small">feat/fleet-review</text>
+  <rect x="1284" y="112" width="139" height="30" rx="15" fill="#f1f5fb" stroke="#d3dfed"/><text x="1300" y="132" class="m small">6 files · +42 −9</text>
+  <rect x="1478" y="108" width="36" height="36" rx="9" fill="#f1f5fb" stroke="#d3dfed"/><text x="1489" y="132" class="m body">×</text>
+
+  <rect x="674" y="185" width="866" height="48" rx="11" fill="#ffffff" stroke="#d3dfed"/>
+  <rect x="682" y="191" width="139" height="36" rx="8" fill="#e1edff"/><text x="697" y="214" class="blue small" font-weight="700">Local changes</text>
+  <text x="843" y="214" class="m small">Published branch</text><text x="994" y="214" class="m small">Open pull requests</text>
+  <rect x="1457" y="193" width="68" height="32" rx="8" fill="#f1f5fb" stroke="#d3dfed"/><text x="1470" y="214" class="m small">Refresh</text>
+
+  <rect x="674" y="249" width="866" height="46" rx="10" fill="#f1f5fb" stroke="#d3dfed"/>
+  <text x="693" y="277" class="t small" font-weight="650">Working tree</text><text x="790" y="277" class="dim small">·</text>
+  <text x="808" y="277" class="green small">+42</text><text x="846" y="277" class="red small">−9</text>
+  <text x="933" y="277" class="m small">6 files</text><text x="1000" y="277" class="dim small">·</text><text x="1017" y="277" class="m small">Staged 1</text><text x="1088" y="277" class="m small">Unstaged 4</text><text x="1180" y="277" class="m small">Untracked 1</text>
+
+  <!-- file list -->
+  <rect x="674" y="311" width="258" height="656" rx="12" fill="#f1f5fb" stroke="#d3dfed"/>
+  <text x="693" y="341" class="t body" font-weight="650">Changed files</text><text x="887" y="341" class="m small">6</text>
+  <rect x="691" y="355" width="224" height="34" rx="8" fill="#ffffff" stroke="#d3dfed"/><circle cx="706" cy="372" r="6" fill="none" stroke="#7f93ae" stroke-width="1.5"/><path d="m711 377 5 5" stroke="#7f93ae" stroke-width="1.5"/><text x="725" y="377" class="dim small">Filter files</text>
+  <rect x="682" y="400" width="242" height="64" rx="9" fill="#e1edff" stroke="#6ca4f5"/>
+  <rect x="694" y="415" width="19" height="19" rx="5" fill="#dbeafe"/><text x="700" y="429" class="blue tiny" font-weight="700">M</text>
+  <text x="723" y="425" class="t small" font-weight="650">fleet.py</text><text x="723" y="445" class="dim tiny">src / harness</text><text x="868" y="426" class="green tiny">+18</text><text x="868" y="444" class="red tiny">−4</text>
+  <g class="small">
+    <rect x="694" y="479" width="19" height="19" rx="5" fill="#ffffff"/><text x="700" y="493" class="blue tiny">M</text><text x="723" y="489" class="t small">review_api.py</text><text x="723" y="508" class="dim tiny">src / harness</text><text x="868" y="492" class="green tiny">+9</text><text x="868" y="510" class="red tiny">−2</text>
+    <rect x="694" y="542" width="19" height="19" rx="5" fill="#ffffff"/><text x="700" y="556" class="blue tiny">M</text><text x="723" y="552" class="t small">CodeReview.tsx</text><text x="723" y="571" class="dim tiny">ui / src</text><text x="868" y="555" class="green tiny">+7</text><text x="868" y="573" class="red tiny">−1</text>
+    <rect x="694" y="605" width="19" height="19" rx="5" fill="#ffffff"/><text x="700" y="619" class="blue tiny">M</text><text x="723" y="615" class="t small">CodeReview.css</text><text x="723" y="634" class="dim tiny">ui / src</text><text x="868" y="618" class="green tiny">+5</text><text x="868" y="636" class="red tiny">−2</text>
+    <rect x="694" y="668" width="19" height="19" rx="5" fill="#ffffff"/><text x="700" y="682" class="blue tiny">A</text><text x="723" y="678" class="t small">review.test.ts</text><text x="723" y="697" class="dim tiny">ui / tests</text><text x="868" y="681" class="green tiny">+3</text>
+    <rect x="694" y="731" width="19" height="19" rx="5" fill="#ffffff"/><text x="700" y="745" class="blue tiny">M</text><text x="723" y="741" class="t small">README.md</text><text x="723" y="760" class="dim tiny">docs</text><text x="868" y="744" class="green tiny">+0</text><text x="868" y="762" class="red tiny">−0</text>
+  </g>
+  <text x="693" y="931" class="dim tiny">Select a file to inspect its patch</text>
+
+  <!-- diff viewer -->
+  <rect x="946" y="311" width="594" height="656" rx="12" fill="#ffffff" stroke="#d3dfed"/>
+  <rect x="946" y="311" width="594" height="65" rx="12" fill="#f1f5fb"/>
+  <path d="M946 364v12h594v-12" fill="#f1f5fb"/>
+  <text x="967" y="338" class="dim tiny">MODIFIED · UNSTAGED</text><text x="967" y="359" class="t mono small" font-weight="650">src/harness/fleet.py</text>
+  <rect x="1433" y="327" width="88" height="28" rx="8" fill="#ffffff" stroke="#d3dfed"/><text x="1447" y="346" class="m tiny">Wrap lines</text>
+  <rect x="946" y="376" width="594" height="36" fill="#ffffff"/><text x="965" y="399" class="blue mono tiny">@@ -34,8 +34,22 @@ async def connect_node(node_id):</text>
+  <g class="mono small">
+    <rect x="946" y="412" width="594" height="29" fill="#fcecef"/><text x="963" y="432" class="red tiny">34</text><text x="999" y="432" class="red tiny">34</text><text x="1032" y="432" class="red body">−</text><text x="1052" y="432" class="t body">async def connect_node(node_id):</text>
+    <rect x="946" y="441" width="594" height="29" fill="#e8f7ee"/><text x="963" y="461" class="green tiny"> </text><text x="999" y="461" class="green tiny">34</text><text x="1032" y="461" class="green body">+</text><text x="1052" y="461" class="t body">async def connect_node(node_id: str):</text>
+    <rect x="946" y="470" width="594" height="29" fill="#e8f7ee"/><text x="963" y="490" class="green tiny"> </text><text x="999" y="490" class="green tiny">35</text><text x="1032" y="490" class="green body">+</text><text x="1052" y="490" class="t body">    node = await fleet.get(node_id)</text>
+    <rect x="946" y="499" width="594" height="29" fill="#e8f7ee"/><text x="963" y="519" class="green tiny"> </text><text x="999" y="519" class="green tiny">36</text><text x="1032" y="519" class="green body">+</text><text x="1052" y="519" class="t body">    if node is None:</text>
+    <rect x="946" y="528" width="594" height="29" fill="#e8f7ee"/><text x="963" y="548" class="green tiny"> </text><text x="999" y="548" class="green tiny">37</text><text x="1032" y="548" class="green body">+</text><text x="1052" y="548" class="t body">        raise NodeNotFound(node_id)</text>
+    <text x="963" y="577" class="m tiny">35</text><text x="999" y="577" class="m tiny">38</text><text x="1032" y="577" class="dim body"> </text><text x="1052" y="577" class="m body">    await node.verify_identity()</text>
+    <text x="963" y="606" class="m tiny">36</text><text x="999" y="606" class="m tiny">39</text><text x="1032" y="606" class="dim body"> </text><text x="1052" y="606" class="m body">    return node</text>
+  </g>
+  <rect x="946" y="626" width="594" height="1" fill="#d3dfed"/>
+  <text x="967" y="658" class="dim small">Unified diff · line numbers remain aligned · colors supplement +/- markers</text>
+  <rect x="967" y="684" width="546" height="68" rx="10" fill="#f1f5fb" stroke="#d3dfed"/>
+  <circle cx="990" cy="718" r="7" fill="#22a06b"/><text x="1008" y="713" class="t small" font-weight="650">Review scope</text><text x="1008" y="734" class="m tiny">Workspace changes are not staged, committed, or pushed by review.</text>
+  <rect x="946" y="773" width="594" height="1" fill="#d3dfed"/><text x="967" y="805" class="dim tiny">KEYBOARD · Tab to file list, Enter to open, arrows navigate hunks</text>
+  <rect x="967" y="839" width="546" height="83" rx="10" fill="#f1f5fb"/>
+  <text x="985" y="866" class="blue small" font-weight="700">PULL REQUESTS</text><text x="985" y="890" class="m small">Review open PRs here; create a PR from the published branch.</text>
+
+  <!-- Mobile reference -->
+  <text x="1640" y="145" class="t" font-size="18" font-weight="700">Mobile review</text><text x="1640" y="165" class="m small">Full-screen · compact file picker · readable diff</text>
+  <g transform="translate(1640 185)" filter="url(#shadow)">
+    <rect x="0" y="0" width="330" height="720" rx="28" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+    <rect x="9" y="9" width="312" height="702" rx="22" fill="#ffffff"/>
+    <rect x="9" y="9" width="312" height="72" rx="22" fill="#f8fafc"/><path d="M9 61v20h312V61" fill="#f8fafc"/>
+    <rect x="25" y="27" width="34" height="34" rx="9" fill="#e1edff"/><path d="m41 37-6 7 6 6m8-13 6 7-6 6" fill="none" stroke="#174eac" stroke-width="1.7"/>
+    <text x="70" y="43" class="t body" font-weight="700">Code review</text><text x="70" y="62" class="dim tiny">feat/fleet-review · 6 files</text><text x="292" y="47" class="m body">×</text>
+    <rect x="22" y="94" width="286" height="39" rx="9" fill="#ffffff" stroke="#d3dfed"/><rect x="27" y="99" width="91" height="29" rx="7" fill="#e1edff"/><text x="37" y="118" class="blue tiny" font-weight="700">Changes</text><text x="131" y="118" class="m tiny">Published</text><text x="226" y="118" class="m tiny">PRs</text>
+    <rect x="22" y="145" width="286" height="48" rx="10" fill="#f1f5fb" stroke="#d3dfed"/><text x="37" y="165" class="dim tiny">SELECTED FILE</text><text x="37" y="184" class="t mono small">src/harness/fleet.py</text><text x="281" y="174" class="blue body">⌄</text>
+    <rect x="22" y="205" width="286" height="37" rx="9" fill="#f1f5fb" stroke="#d3dfed"/><text x="37" y="229" class="m tiny">6 files</text><text x="94" y="229" class="green tiny">+42</text><text x="132" y="229" class="red tiny">−9</text><text x="206" y="229" class="m tiny">Refresh</text>
+    <rect x="22" y="254" width="286" height="435" rx="10" fill="#ffffff" stroke="#d3dfed"/>
+    <rect x="22" y="254" width="286" height="50" rx="10" fill="#f1f5fb"/><path d="M22 294v10h286v-10" fill="#f1f5fb"/><text x="38" y="275" class="dim tiny">MODIFIED</text><text x="38" y="294" class="t mono small" font-weight="650">fleet.py</text><text x="268" y="284" class="blue tiny">Wrap</text>
+    <rect x="22" y="304" width="286" height="28" fill="#ffffff"/><text x="35" y="323" class="blue mono tiny">@@ -34 +34,3 @@</text>
+    <rect x="22" y="332" width="286" height="27" fill="#fcecef"/><text x="32" y="351" class="red tiny">34 − async def connect():</text>
+    <rect x="22" y="359" width="286" height="27" fill="#e8f7ee"/><text x="32" y="378" class="green tiny">34 + async def connect(id):</text>
+    <rect x="22" y="386" width="286" height="27" fill="#e8f7ee"/><text x="32" y="405" class="green tiny">35 +   node = await get(id)</text>
+    <rect x="22" y="413" width="286" height="27" fill="#e8f7ee"/><text x="32" y="432" class="green tiny">36 +   if node is None:</text>
+    <text x="35" y="463" class="m tiny">37   await node.verify_identity()</text><text x="35" y="491" class="m tiny">38   return node</text>
+    <rect x="22" y="650" width="286" height="39" rx="9" fill="#f1f5fb"/><text x="36" y="674" class="dim tiny">Review is read-only until you choose an action.</text>
+  </g>
+</svg>

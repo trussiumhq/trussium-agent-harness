@@ -28,6 +28,7 @@ class HarnessConfig:
     vision_model: str
     mcp_sandbox_url: str
     mcp_sandbox_token: str
+    worker_ca_bundle: str | None = None
     trussium_api_key: str | None = None
     fallback_model: str = ""
     reasoning_effort: str = "auto"
@@ -68,6 +69,7 @@ class HarnessConfig:
             vision_model=resolved_vision,
             mcp_sandbox_url=os.environ.get("MCP_SANDBOX_URL", default_sandbox),
             mcp_sandbox_token=os.environ.get("MCP_SANDBOX_TOKEN", ""),
+            worker_ca_bundle=os.environ.get("TRUSSIUM_WORKER_CA_BUNDLE") or None,
             fallback_model=os.environ.get("TRUSSIUM_FALLBACK_MODEL", ""),
             approval_mode=resolved_approval,
             max_steps=max_steps or int(os.environ.get("TRUSSIUM_MAX_STEPS", "20")),

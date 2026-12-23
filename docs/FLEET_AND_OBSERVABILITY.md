@@ -8,8 +8,10 @@ the default. An offline node is rejected; a run is never silently moved.
 ## Connect a sandbox node
 
 Use a private network or an authenticated overlay such as a VPN/tailnet. Do not
-expose the sandbox port to the public internet. Create a different long random
-token for each node and configure it on that node:
+expose the sandbox port to the public internet. For a packaged worker, use its
+installer: it creates protected per-node credentials and starts the background
+service. For source deployments, create a different long random token for each
+node and configure it on that node:
 
 ```bash
 export NODE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -53,16 +55,25 @@ require an IP address to be entered or shared, or require internet access. Use
 **Scan again** to request an immediate refresh. The displayed hostname is the
 configured node hostname; the DNS-SD endpoint hostname may include a stable
 node-ID suffix so duplicate friendly names can resolve without changing node
-identity. Select a discovered computer, then enter its bearer token and matching
-`SANDBOX_FLEET_APPROVAL_SECRET`. The Harness authenticates
-`/node/info` and checks the returned node ID and hostname against the discovered
-record before it saves credentials. Discovery records are untrusted hints, not
-authorization. An offline registration with the same node ID can be
-reauthenticated from its discovered entry using **Reconnect**. The node is not
-selected for a run automatically. Duplicate
-friendly hostnames are distinguished by stable node ID; the UI also shows the
-unique mDNS endpoint hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
-for this discovery and trust decision.
+identity. Discovery records are untrusted hints, not authorization.
+
+For a discovered HTTPS node, choose **Pair securely** and enter the short-lived
+code displayed locally by running `trussium-mcp-sandbox-manage pair-code` on the
+worker. Secure pairing requires a system-trusted TLS certificate whose SAN
+matches the unique discovered endpoint hostname. The Harness claims the code,
+checks the returned node ID and hostname with the issued bearer token, and saves
+credentials only after that verification succeeds. Codes expire after five
+minutes and can be claimed once. The node is not selected for a run
+automatically. An offline registration with the same node ID can be paired
+again from its discovered entry using **Reconnect**.
+
+If secure pairing is unavailable, use **Add a computer** to enter the node
+credentials manually. This fallback still requires authenticated `/node/info`
+identity verification. Plain HTTP is not a secure pairing transport and needs
+an explicit trusted-LAN acknowledgement. Duplicate friendly hostnames are
+distinguished by stable node ID; the UI also shows the unique mDNS endpoint
+hostname used to reach the device. See [ADR 0001](adr/0001-lan-mdns-node-discovery.md)
+for the discovery and trust decision.
 
 Manual setup remains available under **Add a computer**. Enter the exact
 `SANDBOX_NODE_ID`, the node's MCP URL (for example
@@ -153,9 +164,9 @@ scans immediately and refreshes every 30 seconds while open; **Scan again**
 requests an immediate additional scan. Each result replaces the previous untrusted hint list, so nodes whose
 advertisements disappear are removed on the next refresh. Discovery uses
 mDNS/DNS-SD on the local link, not subnet scans. A discovered node is never
-trusted or connected automatically; the user must provide its credentials, and
-the Harness authenticates its node ID and hostname before saving it. Pairing
-codes, NAT traversal, and cloud relay are not supported.
+trusted or connected automatically. Secure pairing codes are available for
+HTTPS nodes with system-trusted certificates; manual credential entry remains
+the fallback. NAT traversal and cloud relay are not supported.
 
 An internet gateway is not needed when both computers share a Wi-Fi access point
 that passes local traffic. Allow UDP 5353 for mDNS and the configured Sandbox
@@ -173,9 +184,9 @@ LAN. The Sandbox listener must accept LAN connections. Configure a unique
 `SANDBOX_FLEET_APPROVAL_SECRET`, and `WORKSPACE_ROOT` on the second computer,
 then start it listening on `0.0.0.0` at its chosen `PORT` (default `8080`). For
 the Rust Sandbox, a stable `SANDBOX_NODE_ID` and node bearer token enable
-advertising automatically; `SANDBOX_MDNS_ENABLED=false` disables it. Python
-Sandbox advertising remains opt-in. Use a workspace containing only disposable test
-files. Keep credentials unique per Sandbox node and enter that node's own values
+advertising automatically; `SANDBOX_MDNS_ENABLED=false` disables it. Use a
+workspace containing only disposable test files. Keep credentials unique per
+Sandbox node and enter that node's own values
 when connecting it in Fleet.
 
 Allow inbound UDP 5353 (mDNS) and the configured Sandbox TCP port only on the
@@ -207,8 +218,7 @@ Wi-Fi access points, or an internet-gateway-disconnected network. Record those
 results separately for each tested OS/network combination.
 
 The Rust Sandbox advertises automatically when `SANDBOX_NODE_ID` and a node
-bearer token are configured; its Python implementation remains opt-in. The
-two-node CI test attempts real mDNS discovery first.
+bearer token are configured. The two-node CI test attempts real mDNS discovery first.
 When the runner cannot receive multicast records, it uses service-record
 fixtures to continue validating explicit authentication, approval, and
 node-bound dispatch against two live Sandbox HTTP processes. This default CI
@@ -238,12 +248,47 @@ bearer token before the Harness has verified the node identity. The UI requires
 an explicit acknowledgement before it sends credentials to a discovered HTTP
 endpoint. Prefer trusted HTTPS; use HTTP only on a trusted private LAN. mDNS
 does not authenticate or encrypt service records.
+
+For a worker or Kubernetes service using a private certificate authority, set
+`TRUSSIUM_WORKER_CA_BUNDLE` on the Harness process to the path of a PEM CA
+bundle, for example:
+
+```sh
+TRUSSIUM_WORKER_CA_BUNDLE=/etc/trussium/certs/worker-ca.pem
+```
+
+The Harness adds these CA certificates to its normal public trust roots. It
+continues to validate the certificate chain and hostname; do not disable
+verification. The setting is used for worker pairing, health/identity checks,
+MCP calls, remote update requests, and secure browser streams. Mount the bundle
+read-only from a Kubernetes Secret or another trusted configuration source and
+make it readable by the Harness process. The worker certificate must include
+the exact DNS name used in its endpoint (for Kubernetes, typically the full
+Service name such as `trussium-mcp-sandbox.trussium-system.svc.cluster.local`).
+This option only configures trust for HTTPS; it does not convert an HTTP worker
+endpoint to HTTPS or provision a certificate.
 Discovery requires no internet gateway, cloud account, or DNS server.
 Container bridge networking and Kubernetes pod networks can also block mDNS;
 automatic discovery in those environments is not verified. Manual endpoints
 remain available in all cases.
 
 ## Fleet and observability status
+
+### Signed worker updates
+
+For one explicitly selected worker, use **Install latest signed update** in
+Fleet or run `trussium fleet update NODE_ID --confirm`. Check
+`trussium fleet update-status NODE_ID` first to see the worker version, target,
+state, and whether its supervised updater is available. The Harness requires a
+saved per-node approval secret and verified HTTPS, then fetches the matching
+manifest and artifact from the latest Sandbox GitHub release and relays them
+to that worker. The worker verifies the signed manifest and artifact before
+activation. It restarts, verifies its node identity/version, and rolls back if
+the health check fails. A single-node restart interrupts that worker briefly.
+Workers without the update API/helper or without a matching signed release
+asset are not updated; the Harness does not switch to another node. This flow
+is implemented, but installed-package update and rollback validation remains a
+release gate.
 
 The Harness exposes Prometheus text metrics at `/metrics`:
 

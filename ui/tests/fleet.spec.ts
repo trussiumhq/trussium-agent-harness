@@ -156,6 +156,43 @@ test("Fleet Settings shows the Sandbox's effective tool permissions", async ({ p
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test("Fleet update status is an explicit authenticated read and reports activation availability", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.route("**/api/nodes/health", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ nodes: [{
+      node_id: "update-worker",
+      hostname: "update-worker.local",
+      mcp_url: "https://update-worker-a1b2.local:8443/v1/mcp",
+      online: true,
+      capabilities: ["files"],
+      approval_configured: true,
+      info: { os: "darwin", arch: "x86_64", version: "0.3.0", allowed_tools: ["read_file"] },
+    }] }),
+  }));
+  await page.route("**/api/nodes/update-worker/updates/status", async (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      node_id: "update-worker",
+      version: "0.3.0",
+      target: "macos-x86_64",
+      policy: "manual",
+      state: "idle",
+      update: null,
+      remote_activation: "unavailable",
+    }),
+  }));
+
+  await page.goto("/settings/fleet");
+  await page.getByRole("button", { name: "Worker updates" }).click();
+  const updateState = page.getByRole("status", { name: "Worker update status for update-worker" });
+  await expect(updateState).toContainText("Sandbox 0.3.0 · macos-x86_64 · update policy: manual · idle");
+  await expect(updateState).toContainText("Remote activation is not available on this worker yet");
+  await expect(updateState).toContainText("no update in progress");
+});
+
 test("LAN discovery starts automatically without IP entry and stays unauthenticated until explicit verification", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let registered: Array<{ node_id: string; mcp_url: string; online: boolean }> = [{
@@ -163,7 +200,7 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
     mcp_url: "https://old-studio-endpoint.local:8443/v1/mcp",
     online: false,
   }];
-  let connectBody: Record<string, unknown> | null = null;
+  let pairBody: Record<string, unknown> | null = null;
   await page.route("**/api/nodes/health", async (route) => route.fulfill({
     status: 200,
     contentType: "application/json",
@@ -187,8 +224,8 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
       }],
     }),
   }));
-  await page.route("**/api/nodes/discovered/connect", async (route) => {
-    connectBody = route.request().postDataJSON() as Record<string, unknown>;
+  await page.route("**/api/nodes/discovered/pair", async (route) => {
+    pairBody = route.request().postDataJSON() as Record<string, unknown>;
     registered = [{ node_id: "studio-mac", mcp_url: "https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp", online: true }];
     await route.fulfill({
       status: 200,
@@ -200,6 +237,8 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await page.goto("/settings/fleet");
   const enableDiscovery = page.getByLabel("Discover computers automatically");
   await expect(enableDiscovery).toBeChecked();
+  await expect(page.getByRole("status", { name: "LAN discovery status" })).toContainText("unverified Sandbox advertisement");
+  await expect(page.getByRole("status", { name: "LAN discovery status" })).toContainText("Discovery does not authenticate or connect nodes");
   await expect(page.getByText("studio-mac.local", { exact: true })).toBeVisible();
   await expect(page.getByText("Endpoint: studio-mac-a1b2c3d4e5.local:8443", { exact: false })).toBeVisible();
   await expect(page.getByText(/no IP address needs to be entered or shared/)).toBeVisible();
@@ -207,25 +246,21 @@ test("LAN discovery starts automatically without IP entry and stays unauthentica
   await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
   await expect(page.getByText(/does not connect a computer or grant access/)).toBeVisible();
 
-  await page.getByRole("button", { name: "Reconnect", exact: true }).click();
-  await expect(page.getByLabel("Node ID")).toHaveValue("studio-mac");
-  await expect(page.getByLabel("MCP endpoint")).toHaveValue("https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp");
-  await page.getByLabel("Node bearer token").fill("private-node-token");
-  await page.getByLabel("Fleet approval secret").fill("studio-approval-secret-is-at-least-thirty-two-bytes");
-  await page.getByRole("button", { name: "Verify and connect" }).click();
-  await expect(page.getByText("Node authenticated and connected. It was not selected for a run.")).toBeVisible();
-  await expect(page.getByText("Advertisement unverified · registered node connected")).toBeVisible();
-  await expect(page.getByText("Not authenticated · Not connected")).toHaveCount(0);
-  expect(connectBody).toEqual({
+  await page.getByRole("button", { name: "Pair securely", exact: true }).click();
+  await expect(page.getByLabel("Pairing node ID")).toHaveValue("studio-mac · studio-mac.local");
+  await expect(page.getByLabel("One-time pairing code")).toBeVisible();
+  await page.getByLabel("One-time pairing code").fill("ABCD-EFGH-JKMN-PQRS");
+  await page.getByRole("button", { name: "Pair and connect" }).click();
+  await expect(page.getByText("Node paired and connected. It was not selected for a run.")).toBeVisible();
+  expect(pairBody).toEqual({
     node_id: "studio-mac",
     hostname: "studio-mac.local",
     mcp_url: "https://studio-mac-a1b2c3d4e5.local:8443/v1/mcp",
-    mcp_token: "private-node-token",
-    approval_secret: "studio-approval-secret-is-at-least-thirty-two-bytes",
-    allow_insecure_http: false,
-    confirm_insecure_http: false,
+    code: "ABCD-EFGH-JKMN-PQRS",
     tags: [],
   });
+  expect(pairBody).not.toHaveProperty("mcp_token");
+  expect(pairBody).not.toHaveProperty("approval_secret");
 
   await page.getByRole("button", { name: "Close settings" }).click();
   const runTarget = page.getByRole("combobox", { name: "Run on computer" });
@@ -264,15 +299,15 @@ test("LAN discovery distinguishes advertisement trust from saved node connection
   }));
 
   await page.goto("/settings/fleet");
-  await expect(page.getByText("Found 1 Sandbox computer. Discovery does not authenticate or connect nodes; connection status is shown on each card.")).toBeVisible();
+  await expect(page.getByText("Found 1 unverified Sandbox advertisement. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.")).toBeVisible();
   await expect(page.getByText("Advertisement unverified · registered node connected")).toBeVisible();
   await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeDisabled();
 
   registered = [{ ...registered[0], online: false, connection_state: "offline" }];
   await page.getByRole("button", { name: "Refresh" }).click();
-  await expect(page.getByText("Found 1 Sandbox computer. Discovery does not authenticate or connect nodes; connection status is shown on each card.")).toBeVisible();
+  await expect(page.getByText("Found 1 unverified Sandbox advertisement. Discovery does not authenticate or connect nodes; choose one and verify its credentials before use.")).toBeVisible();
   await expect(page.getByText("Registered node offline · advertisement unverified")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Reconnect", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Pair securely", exact: true })).toBeEnabled();
 
   registered = [{ ...registered[0], connection_state: "authentication_failed" }];
   await page.getByRole("button", { name: "Refresh" }).click();
@@ -350,7 +385,7 @@ test("LAN discovery warns before using an unencrypted HTTP endpoint", async ({ p
   }));
   await page.goto("/settings/fleet");
   await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "Connect manually", exact: true }).click();
   const warning = page.getByRole("alert");
   await expect(warning).toContainText("A spoofed local advertisement could capture the bearer token");
   await page.getByLabel("Node bearer token").fill("private-node-token");
@@ -377,7 +412,7 @@ test("unavailable LAN discovery explains multicast blockers and keeps manual set
   await page.goto("/settings/fleet");
   await expect(page.getByLabel("Discover computers automatically")).toBeChecked();
 
-  const scanStatus = page.getByRole("status");
+  const scanStatus = page.getByRole("status", { name: "LAN discovery status" });
   await expect(scanStatus).toContainText("Check local multicast access, UDP 5353, and Wi-Fi client isolation");
   await expect(scanStatus).toContainText("A local hostname can be entered below if needed");
   await expect(page.getByLabel("MCP endpoint")).toBeVisible();

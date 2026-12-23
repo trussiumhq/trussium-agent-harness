@@ -110,14 +110,30 @@ def _repository_context() -> str:
 
 
 _SECRET_SETTINGS = {"gemini_api_key", "openai_api_key", "anthropic_api_key", "cf_api_token", "mcp_sandbox_token"}
+_CONFIGURED_FLAGS = {
+    "gemini_api_key_configured": "gemini_api_key",
+    "openai_api_key_configured": "openai_api_key",
+    "anthropic_api_key_configured": "anthropic_api_key",
+    "cf_api_token_configured": "cf_api_token",
+    "mcp_sandbox_token_configured": "mcp_sandbox_token",
+}
+_WRITABLE_SETTINGS = {
+    "trussium_url", "mcp_sandbox_url", "mcp_sandbox_token", "coding_model",
+    "vision_model", "fallback_model", "gemini_api_key", "openai_api_key",
+    "anthropic_api_key", "cf_account_id", "cf_api_token", "desktop_backend",
+    "screenshot_max_dim", "approval_mode",
+}
 
 
 def _display_settings(settings: dict[str, object]) -> str:
     lines = []
     for key in sorted(settings):
         value = settings[key]
-        if key in _SECRET_SETTINGS and value:
-            value = "configured"
+        if key in _CONFIGURED_FLAGS:
+            lines.append(f"{_CONFIGURED_FLAGS[key]}={'configured' if value else 'not configured'}")
+            continue
+        elif key in _SECRET_SETTINGS:
+            value = "configured" if value else "not configured"
         lines.append(f"{key}={value}")
     return "\n".join(lines)
 
@@ -129,18 +145,158 @@ def _get_settings(client: httpx.Client) -> dict[str, object]:
 
 
 def _update_setting(client: httpx.Client, key: str, value: str) -> dict[str, object]:
-    settings = _get_settings(client)
-    if key not in settings:
+    if key not in _WRITABLE_SETTINGS:
         raise ValueError(f"Unknown setting: {key}")
-    if key in {"screenshot_max_dim"}:
-        settings[key] = int(value)
-    elif key in {"approval_mode", "desktop_backend"}:
-        settings[key] = value
-    else:
-        settings[key] = value
-    response = client.put("/api/settings", json=settings)
+    parsed_value: object = int(value) if key == "screenshot_max_dim" else value
+    response = client.put("/api/settings", json={key: parsed_value})
     response.raise_for_status()
     return response.json()
+
+
+def _fleet_nodes(client: httpx.Client, *, health: bool = False) -> list[dict[str, object]]:
+    response = client.get("/api/nodes/health" if health else "/api/nodes")
+    response.raise_for_status()
+    payload = response.json()
+    nodes = payload.get("nodes", []) if isinstance(payload, dict) else []
+    return [node for node in nodes if isinstance(node, dict)]
+
+
+def _display_fleet_nodes(nodes: list[dict[str, object]]) -> int:
+    if not nodes:
+        print("No fleet computers are registered.")
+        return 0
+    for node in nodes:
+        node_id = str(node.get("node_id") or "unknown")
+        hostname = str(node.get("hostname") or "hostname unavailable")
+        state = str(node.get("connection_state") or ("connected" if node.get("online") else "offline"))
+        endpoint = str(node.get("mcp_url") or "endpoint unavailable")
+        capabilities = node.get("capabilities") or []
+        if not isinstance(capabilities, list):
+            capabilities = []
+        print(f"{node_id} · {hostname} · {state} · {endpoint}")
+        if capabilities:
+            print(f"  capabilities: {', '.join(str(value) for value in capabilities)}")
+    return 0
+
+
+def _fleet_command(args: argparse.Namespace) -> int:
+    base_url = args.url.rstrip("/")
+    with httpx.Client(base_url=base_url, timeout=30.0) as client:
+        try:
+            client.get("/health/live").raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Harness is not reachable at {base_url}: {exc}") from exc
+
+        if args.fleet_action == "discover":
+            response = client.get(
+                "/api/nodes/discovered",
+                params={"timeout_seconds": args.timeout},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            nodes = payload.get("nodes", []) if isinstance(payload, dict) else []
+            if not nodes:
+                print("No Sandbox advertisements found. Discovery is local-link only; try manual Fleet setup if multicast is blocked.")
+                return 0
+            print("Discovered records are unauthenticated hints; pairing or registration is always explicit.")
+            for node in nodes:
+                capabilities = node.get("capabilities") or []
+                if not isinstance(capabilities, list):
+                    capabilities = []
+                print(
+                    f"{node.get('node_id', 'unknown')} · {node.get('hostname', 'hostname unavailable')} · "
+                    f"{node.get('endpoint', 'endpoint unavailable')} · "
+                    f"capabilities: {', '.join(str(value) for value in capabilities) or 'not reported'}"
+                )
+            return 0
+
+        if args.fleet_action == "list":
+            return _display_fleet_nodes(_fleet_nodes(client))
+        if args.fleet_action == "status":
+            return _display_fleet_nodes(_fleet_nodes(client, health=True))
+        if args.fleet_action == "update-status":
+            response = client.get(f"/api/nodes/{args.node_id}/updates/status")
+            response.raise_for_status()
+            status = response.json()
+            print(
+                f"{status['node_id']} · version {status['version']} · target {status['target']} · "
+                f"policy {status['policy']} · {status['state']} · "
+                f"remote activation {status.get('remote_activation', 'unavailable')}"
+            )
+            update = status.get("update")
+            if isinstance(update, dict):
+                summary = " · ".join(
+                    str(update[key]) for key in ("version", "state", "progress") if key in update
+                )
+                if summary:
+                    print(f"  current update: {summary}")
+            return 0
+        if args.fleet_action == "update":
+            if not args.confirm:
+                raise RuntimeError("Worker updates require explicit confirmation via --confirm.")
+            response = client.post(
+                f"/api/nodes/{args.node_id}/updates", json={"confirm": True}
+            )
+            response.raise_for_status()
+            result = response.json()
+            print(
+                f"Update queued for {result['node_id']}: {result['version']} "
+                f"({result['state']}, id {result['update_id']})."
+            )
+            return 0
+        if args.fleet_action == "test":
+            nodes = _fleet_nodes(client, health=True)
+            node = next((item for item in nodes if item.get("node_id") == args.node_id), None)
+            if node is None:
+                raise RuntimeError(f"Fleet node {args.node_id!r} is not registered.")
+            state = str(node.get("connection_state") or ("connected" if node.get("online") else "offline"))
+            print(f"{args.node_id}: {state}")
+            return 0 if node.get("online") else 1
+        if args.fleet_action == "disconnect":
+            response = client.delete(f"/api/nodes/{args.node_id}")
+            response.raise_for_status()
+            print(f"Disconnected {args.node_id}; its Harness registration and saved credentials were removed.")
+            return 0
+        if args.fleet_action == "pair":
+            response = client.get(
+                "/api/nodes/discovered",
+                params={"timeout_seconds": args.timeout},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            nodes = payload.get("nodes", []) if isinstance(payload, dict) else []
+            node = next((item for item in nodes if item.get("node_id") == args.node_id), None)
+            if node is None:
+                raise RuntimeError(
+                    f"Node {args.node_id!r} was not discovered. Run 'trussium fleet discover' and check local-link mDNS/firewall access."
+                )
+            print(
+                f"Pairing selected node {node.get('node_id')} at {node.get('hostname')} "
+                f"({node.get('endpoint')}). Discovery is not trust."
+            )
+            print("Pairing requires HTTPS with a system-trusted certificate matching the endpoint hostname.")
+            code = getpass("One-time code shown on the Sandbox computer: ").strip()
+            if not code:
+                raise RuntimeError("A one-time pairing code is required.")
+            response = client.post(
+                "/api/nodes/discovered/pair",
+                json={
+                    "node_id": node.get("node_id"),
+                    "hostname": node.get("hostname"),
+                    "mcp_url": node.get("endpoint"),
+                    "code": code,
+                    "tags": node.get("tags") or [],
+                },
+            )
+            response.raise_for_status()
+            paired = response.json().get("node", {})
+            print(
+                f"Paired and authenticated {paired.get('node_id', args.node_id)}. "
+                "It was not selected as a run target."
+            )
+            return 0
+
+    raise RuntimeError(f"Unsupported fleet action: {args.fleet_action}")
 
 
 def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
@@ -255,11 +411,32 @@ def main(argv: list[str] | None = None) -> int:
     chat.add_argument("--model", default=None, help="model override for this terminal session")
 
     config = subparsers.add_parser("config", help="read or update shared harness settings")
-    config.add_argument("action", choices=("show", "set"))
+    config.add_argument("action", choices=("show", "set", "clear"))
     config.add_argument("key", nargs="?")
     config.add_argument("value", nargs="?")
     config.add_argument("--url", default="http://127.0.0.1:8787")
 
+    fleet = subparsers.add_parser(
+        "fleet", help="discover and manage explicitly paired worker computers"
+    )
+    fleet.add_argument("--url", default="http://127.0.0.1:8787")
+    fleet_actions = fleet.add_subparsers(dest="fleet_action", required=True)
+    discover = fleet_actions.add_parser("discover", help="list unauthenticated local mDNS advertisements")
+    discover.add_argument("--timeout", type=float, default=1.5)
+    fleet_actions.add_parser("list", help="list registered worker computers")
+    fleet_actions.add_parser("status", help="refresh and show registered worker health")
+    update_status = fleet_actions.add_parser("update-status", help="show one worker's authenticated update state")
+    update_status.add_argument("node_id")
+    update_worker = fleet_actions.add_parser("update", help="relay and start the latest signed worker update")
+    update_worker.add_argument("node_id")
+    update_worker.add_argument("--confirm", action="store_true", help="explicitly approve restarting this worker")
+    pair = fleet_actions.add_parser("pair", help="pair one discovered worker using a local one-time code")
+    pair.add_argument("node_id")
+    pair.add_argument("--timeout", type=float, default=1.5)
+    test = fleet_actions.add_parser("test", help="test one registered worker connection")
+    test.add_argument("node_id")
+    disconnect = fleet_actions.add_parser("disconnect", help="remove a worker registration and its saved credentials")
+    disconnect.add_argument("node_id")
     desktop = subparsers.add_parser(
         "desktop",
         help="open the native desktop download page",
@@ -280,6 +457,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.action == "show":
                 print(_display_settings(_get_settings(client)))
                 return 0
+            if args.action == "clear":
+                if args.key not in _SECRET_SETTINGS:
+                    parser.error("config clear requires a secret setting key")
+                response = client.put("/api/settings", json={"clear_secret_fields": [args.key]})
+                response.raise_for_status()
+                print(f"Cleared {args.key}; the web UI will use the same setting.")
+                return 0
             if not args.key:
                 parser.error("config set requires a setting key")
             value = args.value
@@ -290,6 +474,22 @@ def main(argv: list[str] | None = None) -> int:
             _update_setting(client, args.key, value)
             print(f"Updated {args.key}; the web UI will use the same value.")
             return 0
+    if args.command == "fleet":
+        try:
+            return _fleet_command(args)
+        except httpx.HTTPStatusError as exc:
+            detail = "Fleet request failed."
+            try:
+                payload = exc.response.json()
+                if isinstance(payload, dict) and isinstance(payload.get("detail"), str):
+                    detail = payload["detail"]
+            except (ValueError, TypeError):
+                pass
+            print(f"Fleet error: {detail}", file=sys.stderr)
+            return 2
+        except (httpx.HTTPError, RuntimeError) as exc:
+            print(f"Fleet error: {exc}", file=sys.stderr)
+            return 2
     if args.command == "desktop" and args.action == "install":
         return _download_desktop(args.download_page, preview=args.preview)
     if args.command == "desktop":

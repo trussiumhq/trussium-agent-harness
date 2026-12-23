@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://docs.trussiumhq.com/agent-harness/">Trussium harness documentation</a> · <a href="https://trussiumhq.com/download">Downloads</a> · <a href="https://github.com/trussiumhq/trussium-agent-harness/releases">Releases</a></p>
 
-Trussium Agent Harness is the chat and agent workspace for Trussium. It provides projects and sessions, model and provider settings, run progress, tool approvals, and a web UI. The Python service stores local data in SQLite and serves the built React UI. The Tauri project in `ui/src-tauri/` wraps that UI for desktop builds.
+Trussium Agent Harness is the chat and agent workspace for Trussium. It provides projects and sessions, model and provider settings, run progress, tool approvals, and a web UI. The Harness control-plane service is Python and stores local data in SQLite; computer tools run through the separate Rust-based Trussium MCP Sandbox. The Tauri project in `ui/src-tauri/` wraps the UI for desktop builds.
 
 ## What it provides
 
@@ -15,7 +15,7 @@ Trussium Agent Harness is the chat and agent workspace for Trussium. It provides
 - Optional image attachments, vision model selection, and rendered Markdown/code responses.
 - Live run status, step and usage reporting, approval prompts, cancellation, and run detail history.
 - A local MCP sandbox connection for filesystem and command tools, with approval behavior controlled by the harness and sandbox.
-- Optional private-network fleet control: automatically discover MCP Sandbox workstations on the local link using mDNS/DNS-SD, explicitly authenticate and connect a node, choose a run target, review remote approvals, and inspect node-bound Browser, Desktop, and Files capabilities. Discovery does not require internet or IP address exchange and does not establish trust. Fleet setup and the current observability contract are documented in [Fleet computer use](docs/FLEET_AND_OBSERVABILITY.md).
+- Optional private-network fleet control: automatically discover MCP Sandbox workstations on the local link using mDNS/DNS-SD, explicitly pair over verified HTTPS with a short-lived worker code (or register manually), choose a run target, review remote approvals, and inspect node-bound Browser, Desktop, and Files capabilities. Discovery does not require internet or IP address exchange and does not establish trust. Fleet setup and the current observability contract are documented in [Fleet computer use](docs/FLEET_AND_OBSERVABILITY.md).
 - Browser based and Tauri desktop UI builds. The desktop wrapper connects to the harness service; it does not bundle the Python backend or model services.
 
 The harness is the interaction and orchestration layer. The Trussium runtime performs model inference and policy controlled execution; MCP sandbox and Ollama are separate optional services.
@@ -88,6 +88,29 @@ npm run dev
 
 Vite proxies `/api` and `/health` to port 8787. `npm run build` writes the production UI to `src/trussium_agent_harness/static/` for the Python service to serve.
 
+## Review code changes
+
+Open a project with a linked Git checkout and select **Changes** in the
+workbench header. The review sidebar shows staged, unstaged, and untracked
+files. Filter by file path, choose a file, and use the line numbers and hunk
+controls to inspect its patch. Select **Refresh** after editing or staging files.
+
+Select **Open pull requests** to review GitHub changes for the repository
+configured as the checkout's `origin`. Public repositories can be read
+directly. For private repositories, configure the GitHub connector under
+**Settings → Providers** with read access to the repository and its PRs.
+
+In **Settings → Fleet**, choose **Review changes** next to a cloud sandbox.
+**Uncommitted changes** shows staged, unstaged, and untracked files in that
+sandbox's checkout. It requires a signed-in Harness with
+`TRUSSIUM_CLOUD_API_URL` pointed to a Cloud API deployment that supports
+workspace review, and a review-enabled sandbox. A sandbox started on an older
+deployment can still use **Published branch** and **Open pull requests**.
+
+**Published branch** compares changes already pushed to GitHub against the
+repository's default branch. Opening a pull request requires a GitHub
+connection with permission to create pull requests in the repository.
+
 ## Runtime and data
 
 The harness can connect to a local Trussium runtime at
@@ -122,7 +145,7 @@ See the [self hosted deployment guide](docs/SELF_HOSTED_DEPLOYMENT.md) for a ser
 
 ## Desktop and releases
 
-The desktop project is a Tauri shell around the UI. It does not bundle the Python runtime, MCP sandbox, or Ollama. Connect it to a running local or cloud service before using those capabilities.
+The desktop project is a Tauri shell around the UI. It does not bundle the Python Harness service, Rust MCP Sandbox, or Ollama. Connect it to a running local or cloud service before using those capabilities.
 
 The [latest stable release](https://github.com/trussiumhq/trussium-agent-harness/releases/latest) contains source and hosted UI bundles and may include unsigned native installers. Checksums and GitHub provenance help verify artifact integrity and build origin; they are not platform code signatures. macOS installers are not notarized, and Windows is excluded from stable releases until SignPath signing is configured. [Unsigned desktop previews](https://github.com/trussiumhq/trussium-agent-harness/releases/tag/desktop-preview) remain separate from stable downloads.
 

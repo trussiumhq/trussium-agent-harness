@@ -140,6 +140,9 @@ def test_cli_config_show_reflects_api_settings_updates(
     assert "openai_api_key=configured" in out
     assert "sk-test-secret" not in out
 
+    assert cli_mod.main(["config", "clear", "openai_api_key"]) == 0
+    assert client.get("/api/settings").json()["openai_api_key_configured"] is False
+
     store.close()
 
 

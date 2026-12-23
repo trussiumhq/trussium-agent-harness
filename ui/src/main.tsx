@@ -3,6 +3,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import "./FleetSettings.css";
 import { identifyUiBuild } from "./UiBuildInfo";
 
 // Read the module the tab is executing rather than asking the server what it

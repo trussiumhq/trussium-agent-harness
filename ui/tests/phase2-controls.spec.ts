@@ -1,5 +1,53 @@
 import { expect, test } from "@playwright/test";
 
+test("provider secret settings show configured state without reading secrets and allow explicit clear", async ({ page }) => {
+  const updates: Array<Record<string, unknown>> = [];
+  const settings = {
+    trussium_url: "http://127.0.0.1:9000",
+    mcp_sandbox_url: "http://127.0.0.1:8080/v1/mcp",
+    coding_model: "local",
+    vision_model: "auto",
+    fallback_model: "auto",
+    cf_account_id: "",
+    desktop_backend: "auto",
+    screenshot_max_dim: 2048,
+    approval_mode: "prompt",
+    mcp_sandbox_token_configured: true,
+    gemini_api_key_configured: true,
+    openai_api_key_configured: false,
+    anthropic_api_key_configured: false,
+    cf_api_token_configured: false,
+  };
+  await page.route("**/api/settings", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(settings) });
+      return;
+    }
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    updates.push(body);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ...settings, gemini_api_key_configured: !(body.clear_secret_fields as string[] | undefined)?.includes("gemini_api_key") }),
+    });
+  });
+
+  await page.goto("/settings/providers");
+  const sandboxToken = page.getByLabel("MCP_SANDBOX_TOKEN");
+  await expect(sandboxToken).toHaveValue("");
+  await expect(sandboxToken).toHaveAttribute("placeholder", "Saved token is configured");
+  await expect(page.getByText("A node token is saved. Leave blank to keep it.")).toBeVisible();
+  const geminiCard = page.locator(".settings-provider-card", { hasText: "Gemini" });
+  await geminiCard.getByRole("button", { name: "Configure" }).click();
+  await expect(geminiCard.getByLabel("Gemini API key")).toHaveAttribute("placeholder", "Saved key is configured");
+  await geminiCard.getByRole("button", { name: "Clear saved key" }).click();
+  await page.getByRole("button", { name: "Save Settings" }).click();
+  await expect.poll(() => updates.length).toBe(1);
+  expect(updates[0].clear_secret_fields).toContain("gemini_api_key");
+  expect(updates[0]).not.toHaveProperty("gemini_api_key");
+  expect(updates[0]).not.toHaveProperty("mcp_sandbox_token");
+});
+
 test("Settings -> Models Verify model setup calls /api/setup/verify and renders readiness and error states", async ({ page }) => {
   let callCount = 0;
   await page.route("**/api/setup/verify", async (route) => {
