@@ -54,6 +54,22 @@ def _checksum_asset_name(archive_name: str) -> str:
     raise RuntimeError(f"Unsupported worker archive format: {archive_name}")
 
 
+def _select_worker_asset(
+    assets: dict[str, dict[str, object]],
+    suffix: str,
+    *,
+    system: str,
+    allow_legacy_metadata: bool,
+) -> dict[str, object] | None:
+    asset = next((asset for name, asset in assets.items() if name.endswith(suffix)), None)
+    if asset is None and system == "Darwin" and allow_legacy_metadata:
+        return next(
+            (asset for name, asset in assets.items() if name.endswith("macos-universal.tar.gz")),
+            None,
+        )
+    return asset
+
+
 def _archive_root(directory: Path) -> Path:
     roots = [path for path in directory.iterdir() if path.is_dir()]
     return roots[0] if len(roots) == 1 else directory
@@ -105,7 +121,21 @@ def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
     from trussium_agent_harness.local_setup import _extract
 
     for suffix, label in _worker_assets():
-        archive_asset = next((asset for name, asset in assets.items() if name.endswith(suffix)), None)
+        archive_asset = _select_worker_asset(
+            assets,
+            suffix,
+            system=system,
+            allow_legacy_metadata=allow_legacy_metadata,
+        )
+        if archive_asset is not None and not any(name.endswith(suffix) for name in assets):
+            # Preview validation may use the stable universal macOS worker
+            # while the Sandbox PR is waiting for its signed per-architecture
+            # release. This path is never used by release packaging, which
+            # calls _stage_worker without the legacy flag.
+            print(
+                "CI validation only: using the universal legacy macOS worker "
+                f"for the {label} bundle slice."
+            )
         if archive_asset is None:
             raise RuntimeError(f"The worker release has no archive ending in {suffix}.")
         checksum_asset = assets.get(_checksum_asset_name(archive_asset["name"]))
@@ -132,6 +162,13 @@ def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
                 )
             expected_binary = "trussium-mcp-sandbox-rs.exe" if system == "Windows" else "trussium-mcp-sandbox-rs"
             required_files = [installer, installer.parent / expected_binary]
+            if system == "Darwin" and archive_asset["name"].endswith("macos-universal.tar.gz"):
+                subprocess.run(
+                    ["lipo", str(installer.parent / expected_binary), "-verify_arch", "x86_64", "arm64"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
             update_files = [installer.parent / "update-manifest.json", installer.parent / "update-public-key.txt"]
             for required in required_files:
                 if not required.is_file():

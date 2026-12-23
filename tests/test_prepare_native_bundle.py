@@ -33,6 +33,28 @@ def test_checksum_sidecar_rejects_unknown_archive_type():
         _checksum_asset_name("worker.bin")
 
 
+def test_legacy_macos_validation_can_use_universal_worker_archive():
+    assets = {"trussium-mcp-sandbox-v0.18.1-macos-universal.tar.gz": {"name": "universal"}}
+
+    assert prepare_native_bundle._select_worker_asset(
+        assets,
+        "macos-11plus-arm64.tar.gz",
+        system="Darwin",
+        allow_legacy_metadata=True,
+    ) == {"name": "universal"}
+
+
+def test_legacy_macos_worker_fallback_is_not_used_for_release_packaging():
+    assets = {"trussium-mcp-sandbox-v0.18.1-macos-universal.tar.gz": {"name": "universal"}}
+
+    assert prepare_native_bundle._select_worker_asset(
+        assets,
+        "macos-11plus-arm64.tar.gz",
+        system="Darwin",
+        allow_legacy_metadata=False,
+    ) is None
+
+
 def test_macos_backend_rejects_cross_arch_build(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(prepare_native_bundle.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(prepare_native_bundle.platform, "machine", lambda: "arm64")
