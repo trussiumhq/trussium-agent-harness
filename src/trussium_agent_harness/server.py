@@ -100,7 +100,7 @@ from trussium_agent_harness.store import (
     SessionUpdate,
 )
 from trussium_agent_harness.worker_tls import worker_tls_verify
-from trussium_agent_harness.update_policy import normalize_update_policy, update_attempt_is_stale, update_policy_allows_attempt
+from trussium_agent_harness.update_policy import normalize_update_policy, update_attempt_is_pending, update_attempt_is_stale, update_policy_allows_attempt
 
 FLEET_MUTATING_TOOLS = frozenset({
     "write_file", "edit_file", "run_command", "browser_navigate", "browser_click",
@@ -2707,7 +2707,7 @@ def create_app(
                     attempt = node.get("update_attempt")
                     if not node.get("online"):
                         continue
-                    if isinstance(attempt, dict) and attempt.get("state") in {"starting", "queued"}:
+                    if update_attempt_is_pending(attempt):
                         try:
                             status = await fleet_node_update_status(node_id)
                         except Exception:
