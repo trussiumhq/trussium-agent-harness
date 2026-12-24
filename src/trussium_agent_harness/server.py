@@ -100,6 +100,7 @@ from trussium_agent_harness.store import (
     SessionUpdate,
 )
 from trussium_agent_harness.worker_tls import worker_tls_verify
+from trussium_agent_harness.update_policy import normalize_update_policy, update_policy_is_due
 
 FLEET_MUTATING_TOOLS = frozenset({
     "write_file", "edit_file", "run_command", "browser_navigate", "browser_click",
@@ -383,9 +384,15 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        scheduler_task = asyncio.create_task(_worker_update_scheduler())
         try:
             yield
         finally:
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except asyncio.CancelledError:
+                pass
             if owned_store:
                 active_store.close()
 
@@ -2347,6 +2354,30 @@ def create_app(
         _save_fleet_nodes(fleet_nodes)
         return {"nodes": [_public_fleet_node(node) for node in results]}
 
+    @app.get("/api/nodes/{node_id}/updates/policy")
+    async def fleet_node_update_policy(node_id: str) -> dict[str, Any]:
+        node = fleet_nodes.get(node_id)
+        if node is None:
+            raise HTTPException(status_code=404, detail="Node not found")
+        policy = node.get("update_policy") or {"mode": "manual", "timezone": None, "start": None, "end": None}
+        attempt = node.get("update_attempt")
+        return {"node_id": node_id, "policy": policy, "last_attempt": attempt}
+
+    @app.put("/api/nodes/{node_id}/updates/policy")
+    async def set_fleet_node_update_policy(node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        node = fleet_nodes.get(node_id)
+        if node is None:
+            raise HTTPException(status_code=404, detail="Node not found")
+        try:
+            policy = normalize_update_policy(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if node.get("update_policy") != policy:
+            node["update_policy"] = policy
+            node.pop("update_attempt", None)
+            _save_fleet_nodes(fleet_nodes)
+        return {"node_id": node_id, "policy": policy, "last_attempt": node.get("update_attempt")}
+
     @app.get("/api/nodes/{node_id}/updates/status")
     async def fleet_node_update_status(node_id: str) -> dict[str, Any]:
         """Read a worker's update state over authenticated, verified HTTPS."""
@@ -2659,6 +2690,76 @@ def create_app(
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Worker update relay failed for %s (%s)", node_id, type(exc).__name__)
             raise HTTPException(status_code=502, detail="Could not securely relay the signed worker update.") from exc
+
+    async def _worker_update_scheduler() -> None:
+        """Apply only explicitly opted-in worker policies; manual remains the default."""
+        while True:
+            try:
+                for node_id, node in list(fleet_nodes.items()):
+                    policy = node.get("update_policy") or {"mode": "manual"}
+                    if not update_policy_is_due(policy) or not node.get("online"):
+                        continue
+                    attempt = node.get("update_attempt")
+                    if isinstance(attempt, dict) and attempt.get("state") in {"starting", "queued"}:
+                        try:
+                            status = await fleet_node_update_status(node_id)
+                        except Exception:
+                            continue
+                        update = status.get("update") or {}
+                        if status.get("state") == "succeeded" or update.get("state") == "succeeded":
+                            attempt["state"] = "succeeded"
+                            attempt["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                            attempt["next_check_at"] = time.time() + 6 * 60 * 60
+                            _save_fleet_nodes(fleet_nodes)
+                        elif status.get("state") == "failed" or update.get("state") == "failed":
+                            attempt["state"] = "failed"
+                            attempt["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                            attempt["next_check_at"] = time.time() + 6 * 60 * 60
+                            _save_fleet_nodes(fleet_nodes)
+                        elif attempt.get("version") and status.get("version") == attempt.get("version"):
+                            attempt["state"] = "succeeded"
+                            attempt["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                            attempt["next_check_at"] = time.time() + 6 * 60 * 60
+                            _save_fleet_nodes(fleet_nodes)
+                        continue
+                    if isinstance(attempt, dict) and float(attempt.get("next_check_at") or 0) > time.time():
+                        continue
+                    node["update_attempt"] = {
+                        "state": "starting",
+                        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    }
+                    _save_fleet_nodes(fleet_nodes)
+                    try:
+                        result = await fleet_node_start_update(node_id, WorkerUpdateRequest(confirm=True))
+                    except HTTPException as exc:
+                        detail = str(exc.detail)
+                        node["update_attempt"] = {
+                            "state": "up_to_date" if "already has the latest release" in detail else "failed",
+                            "message": detail[:240],
+                            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "next_check_at": time.time() + 6 * 60 * 60,
+                        }
+                    except Exception as exc:
+                        logger.warning("Automatic worker update failed for %s (%s)", node_id, type(exc).__name__)
+                        node["update_attempt"] = {
+                            "state": "failed",
+                            "message": "Could not securely relay the signed worker update.",
+                            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "next_check_at": time.time() + 6 * 60 * 60,
+                        }
+                    else:
+                        node["update_attempt"] = {
+                            "state": "queued",
+                            "update_id": result.get("update_id"),
+                            "version": result.get("version"),
+                            "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        }
+                    _save_fleet_nodes(fleet_nodes)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Worker update policy scheduler iteration failed")
+            await asyncio.sleep(60)
 
     @app.post("/api/nodes/discovered/connect")
     async def connect_discovered_fleet_node(payload: dict[str, Any]) -> dict[str, Any]:
