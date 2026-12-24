@@ -37,6 +37,16 @@ for discovery and trust decisions.
   two-node fleet integration. The macOS package check ran for 7m48s and
   succeeded; this validates the CI package path, not macOS 11.7.4 runtime
   compatibility.
+- Sandbox PR [#93](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/93)
+  merged. Its post-merge run [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
+  passed all 10 jobs: Linux and Windows Rust tests, quality, container/Kubernetes,
+  browser contract, CPU/Rust two-node Harness integration, and optional desktop
+  builds on Linux, Windows, and macOS 15 Intel.
+- Release workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
+  completed its Linux and Windows package jobs and macOS 11+ Intel and arm64
+  signed-worker release jobs. The Intel PKG install/smoke test passed on a
+  macOS 15 Intel runner. These CI package checks do not prove macOS 11.7.4
+  runtime compatibility or an installed worker's update/rollback behavior.
 
 ## Not yet verified
 
