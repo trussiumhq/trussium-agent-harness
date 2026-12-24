@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, time
+import math
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -107,13 +108,15 @@ def update_policy_allows_attempt(
         return False
     if isinstance(attempt, dict):
         state = attempt.get("state")
-        if not isinstance(state, str):
+        if state not in {"starting", "queued", "succeeded", "failed", "up_to_date"}:
             return False
         if state in {"starting", "queued"}:
             return False
         try:
             next_check = float(attempt.get("next_check_at") or 0)
         except (TypeError, ValueError):
+            return False
+        if not math.isfinite(next_check):
             return False
         if next_check > (now_timestamp if now_timestamp is not None else datetime.now().timestamp()):
             return False
