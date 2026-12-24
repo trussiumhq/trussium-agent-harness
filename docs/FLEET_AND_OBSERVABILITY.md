@@ -307,7 +307,14 @@ errors are shown in Fleet. The worker can defer activation while an MCP action
 is active. Its service restart briefly interrupts that worker. A restart or
 health-check failure must be confirmed against the installed package on each
 supported host before rollback reliability is claimed. The CLI update command
-remains an explicit manual operation.
+remains an explicit manual operation. The local Harness API exposes
+`GET /api/nodes/{node_id}/updates/policy` and
+`PUT /api/nodes/{node_id}/updates/policy`. The PUT body accepts
+`{"mode":"manual"}`, `{"mode":"automatic"}`, or
+`{"mode":"maintenance_window","timezone":"America/Los_Angeles","start":"01:00","end":"05:00"}`.
+Automatic modes are rejected unless the registered endpoint uses HTTPS with a
+system-trusted certificate (or a configured trusted CA bundle). The Fleet API
+is same-origin protected and should only be called by the local Harness UI.
 
 The Harness exposes Prometheus text metrics at `/metrics`:
 
