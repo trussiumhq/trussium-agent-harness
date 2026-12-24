@@ -100,7 +100,7 @@ from trussium_agent_harness.store import (
     SessionUpdate,
 )
 from trussium_agent_harness.worker_tls import worker_tls_verify
-from trussium_agent_harness.update_policy import normalize_update_policy, update_policy_allows_attempt
+from trussium_agent_harness.update_policy import normalize_update_policy, update_attempt_is_stale, update_policy_allows_attempt
 
 FLEET_MUTATING_TOOLS = frozenset({
     "write_file", "edit_file", "run_command", "browser_navigate", "browser_click",
@@ -2725,6 +2725,16 @@ def create_app(
                             _save_fleet_nodes(fleet_nodes)
                         elif attempt.get("version") and status.get("version") == attempt.get("version"):
                             attempt["state"] = "succeeded"
+                            attempt["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                            attempt["next_check_at"] = time.time() + 6 * 60 * 60
+                            _save_fleet_nodes(fleet_nodes)
+                        elif not status.get("update") and update_attempt_is_stale(attempt):
+                            # Recover a Harness restart/crash between persisting
+                            # "starting" and recording the worker's update ID.
+                            # The authenticated worker reports no active update,
+                            # so this attempt is safe to retry after backoff.
+                            attempt["state"] = "failed"
+                            attempt["message"] = "The worker reported no active update after the attempt timed out."
                             attempt["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                             attempt["next_check_at"] = time.time() + 6 * 60 * 60
                             _save_fleet_nodes(fleet_nodes)
