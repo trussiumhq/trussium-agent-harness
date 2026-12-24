@@ -71,6 +71,8 @@ interface FleetNode {
   last_seen?: string | null;
   capabilities?: string[];
   approval_configured?: boolean;
+  update_policy?: FleetUpdatePolicy;
+  update_attempt?: { state?: string; message?: string; version?: string; finished_at?: string } | null;
   info?: {
     hostname?: string;
     version?: string;
@@ -81,6 +83,13 @@ interface FleetNode {
     gpu_name?: string | null;
     allowed_tools?: string[];
   } | null;
+}
+
+interface FleetUpdatePolicy {
+  mode: "manual" | "automatic" | "maintenance_window";
+  timezone: string | null;
+  start: string | null;
+  end: string | null;
 }
 
 interface FleetUpdateStatus {
@@ -655,6 +664,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   } | null>(null);
   const [fleetNodes, setFleetNodes] = useState<FleetNode[]>([]);
   const [fleetUpdateStatuses, setFleetUpdateStatuses] = useState<Record<string, FleetUpdateStatus>>({});
+  const [fleetUpdatePolicyDrafts, setFleetUpdatePolicyDrafts] = useState<Record<string, FleetUpdatePolicy>>({});
   const [fleetUpdateBusy, setFleetUpdateBusy] = useState<Record<string, boolean>>({});
   const [selectedFleetNodeId, setSelectedFleetNodeId] = useState("");
   const [fleetNodeIdInput, setFleetNodeIdInput] = useState("");
@@ -4751,6 +4761,52 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                           </div>
                           {n.online && (n.capabilities ?? []).includes("browser") && Array.isArray(n.info?.allowed_tools) && !n.info.allowed_tools.includes("all") && !n.info.allowed_tools.some((tool) => tool.startsWith("browser_")) && <span role="status" style={{ fontSize: 10, lineHeight: 1.45, color: isLight ? "#92400e" : "#fbbf24" }}>Browser backend is available, but this Sandbox policy blocks browser actions. Add the desired browser tools to SANDBOX_ALLOWED_TOOLS and restart the node.</span>}
                         </div>
+                        {(() => {
+                          const policy = fleetUpdatePolicyDrafts[n.node_id] ?? n.update_policy ?? { mode: "manual" as const, timezone: null, start: null, end: null };
+                          const updatePolicyDraft = (patch: Partial<FleetUpdatePolicy>) => setFleetUpdatePolicyDrafts((current) => ({ ...current, [n.node_id]: { ...policy, ...patch } }));
+                          const savePolicy = async () => {
+                            setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true }));
+                            try {
+                              const response = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates/policy`, {
+                                method: "PUT",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify(policy),
+                              });
+                              const data = await response.json().catch(() => ({}));
+                              if (!response.ok) {
+                                setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not save worker update policy.");
+                                return;
+                              }
+                              setFleetUpdatePolicyDrafts((current) => { const next = { ...current }; delete next[n.node_id]; return next; });
+                              setFleetMessage(`Update policy saved for ${n.node_id}.`);
+                              await refreshFleetNodes();
+                            } catch {
+                              setFleetMessage(`Could not save update policy for ${n.node_id}.`);
+                            } finally {
+                              setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false }));
+                            }
+                          };
+                          return <div aria-label={`Update policy for ${n.node_id}`} style={{ display: "grid", gap: 6, marginTop: 9, padding: 8, borderRadius: 8, border: "1px solid rgba(148,163,184,0.25)", background: isLight ? "#f8fafc" : "rgba(2,6,23,0.25)" }}>
+                            <label style={{ display: "flex", alignItems: "center", gap: 8, color: fleetMutedText, fontSize: 10 }}>
+                              Signed worker updates
+                              <select aria-label={`Update policy for ${n.node_id}`} value={policy.mode} onChange={(event) => updatePolicyDraft({ mode: event.target.value as FleetUpdatePolicy["mode"] })} style={{ padding: "5px 7px", borderRadius: 6, border: "1px solid rgba(148,163,184,.4)", background: isLight ? "white" : "#0f172a", color: isLight ? "#0f172a" : "#e2e8f0" }}>
+                                <option value="manual">Manual (default)</option>
+                                <option value="automatic">Automatic</option>
+                                <option value="maintenance_window">Maintenance window</option>
+                              </select>
+                            </label>
+                            {policy.mode === "maintenance_window" && <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <input aria-label={`Timezone for ${n.node_id}`} value={policy.timezone ?? "UTC"} onChange={(event) => updatePolicyDraft({ timezone: event.target.value })} placeholder="IANA timezone (e.g. Europe/London)" style={{ minWidth: 180, flex: 1, padding: "5px 7px", borderRadius: 6, border: "1px solid rgba(148,163,184,.4)", background: isLight ? "white" : "#0f172a", color: isLight ? "#0f172a" : "#e2e8f0" }} />
+                              <input aria-label={`Window start for ${n.node_id}`} type="time" value={policy.start ?? "01:00"} onChange={(event) => updatePolicyDraft({ start: event.target.value })} style={{ padding: "5px 7px", borderRadius: 6, border: "1px solid rgba(148,163,184,.4)", background: isLight ? "white" : "#0f172a", color: isLight ? "#0f172a" : "#e2e8f0" }} />
+                              <input aria-label={`Window end for ${n.node_id}`} type="time" value={policy.end ?? "05:00"} onChange={(event) => updatePolicyDraft({ end: event.target.value })} style={{ padding: "5px 7px", borderRadius: 6, border: "1px solid rgba(148,163,184,.4)", background: isLight ? "white" : "#0f172a", color: isLight ? "#0f172a" : "#e2e8f0" }} />
+                            </div>}
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <button type="button" onClick={() => void savePolicy()} disabled={fleetUpdateBusy[n.node_id]} style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid rgba(59,130,246,.5)", background: "transparent", color: isLight ? "#1d4ed8" : "#93c5fd", fontSize: 10, cursor: "pointer" }}>Save policy</button>
+                              <span style={{ color: fleetMutedText, fontSize: 10 }}>Automatic updates require verified HTTPS and signed worker artifacts. A worker may restart briefly.</span>
+                              {n.update_attempt && <span role="status" style={{ color: n.update_attempt.state === "failed" ? "#dc2626" : fleetMutedText, fontSize: 10 }}>Last automatic update: {n.update_attempt.state}{n.update_attempt.message ? ` · ${n.update_attempt.message}` : ""}</span>}
+                            </div>
+                          </div>;
+                        })()}
                         {fleetUpdateStatuses[n.node_id] && (() => { const update = fleetUpdateStatuses[n.node_id]; return <div role="status" aria-label={`Worker update status for ${n.node_id}`} style={{ marginTop: 9, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.25)", background: isLight ? "#f8fafc" : "rgba(2,6,23,0.35)", color: fleetMutedText, fontSize: 10 }}>Sandbox {update.version} · {update.target} · update policy: {update.policy} · {update.state}{update.update ? ` · ${update.update.version ?? "Update"}: ${update.update.state ?? "in progress"}${typeof update.update.progress === "number" ? ` (${update.update.progress}%)` : ""}` : " · no update in progress"}{update.remote_activation !== "available" && <div style={{ marginTop: 3, color: isLight ? "#92400e" : "#fbbf24" }}>Remote activation is not available on this worker yet; no update was started.</div>}{update.remote_activation === "available" && <button type="button" onClick={async () => { if (!window.confirm(`Download and install the latest signed Sandbox update on ${n.node_id}? The worker service will restart briefly.`)) return; setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) }); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Worker update could not be started."); return; } setFleetMessage(`Update ${data.version} queued for ${n.node_id}.`); } catch { setFleetMessage(`Could not start an update for ${n.node_id}.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} disabled={fleetUpdateBusy[n.node_id]} style={{ marginTop: 7, padding: "5px 9px", borderRadius: 6, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>Install latest signed update</button>}</div>; })()}
                       </div>
                       <div className="fleet-node-actions" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
