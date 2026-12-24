@@ -50,9 +50,8 @@ def _verify_checksum(archive: Path, checksum: Path) -> None:
 
 def _checksum_asset_name(archive_name: str) -> str:
     """Return the sidecar name used by MCP Sandbox release assets."""
-    for suffix in (".tar.gz", ".zip"):
-        if archive_name.endswith(suffix):
-            return f"{archive_name[:-len(suffix)]}.sha256"
+    if archive_name.endswith((".tar.gz", ".zip")):
+        return f"{archive_name}.sha256"
     raise RuntimeError(f"Unsupported worker archive format: {archive_name}")
 
 

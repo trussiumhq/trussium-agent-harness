@@ -16,11 +16,11 @@ from scripts.prepare_native_bundle import _checksum_asset_name
     [
         (
             "trussium-mcp-sandbox-v0.18.1-linux-x86_64.tar.gz",
-            "trussium-mcp-sandbox-v0.18.1-linux-x86_64.sha256",
+            "trussium-mcp-sandbox-v0.18.1-linux-x86_64.tar.gz.sha256",
         ),
         (
             "trussium-mcp-sandbox-v0.18.1-windows-x86_64.zip",
-            "trussium-mcp-sandbox-v0.18.1-windows-x86_64.sha256",
+            "trussium-mcp-sandbox-v0.18.1-windows-x86_64.zip.sha256",
         ),
     ],
 )
