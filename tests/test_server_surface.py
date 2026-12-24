@@ -7,7 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 import pytest
 
 from trussium_agent_harness.server import create_app
-from trussium_agent_harness.config import DEFAULT_CLOUD_TRUSSIUM_URL
+from trussium_agent_harness.config import DEFAULT_CLOUD_SANDBOX_URL, DEFAULT_CLOUD_TRUSSIUM_URL
 from trussium_agent_harness.loop import AgentRunResult
 from trussium_agent_harness.store import HarnessStore
 
@@ -207,12 +207,23 @@ def test_start_run_injects_harness_surface_into_system_prompt(tmp_path: Path) ->
     assert "Project lessons:\n- Check static build before push." in prompt
 
 
-def test_run_target_override_routes_without_changing_project(tmp_path: Path) -> None:
+def test_run_target_override_routes_without_changing_project(tmp_path: Path, monkeypatch) -> None:
     store = HarnessStore(db_path=tmp_path / "harness.db")
     project_dir = tmp_path / "workspace"
     project_dir.mkdir()
     observed = Event()
     runtime_urls: list[str] = []
+    sandbox_urls: list[str] = []
+    sandbox_tokens: list[str] = []
+    runtime_api_keys: list[str | None] = []
+
+    # Local service configuration must not leak into a Cloud run. The local
+    # Runtime and Sandbox may be configured to use another host entirely.
+    store.update_settings(store.get_settings().model_copy(update={
+        "trussium_url": "http://local-runtime.test:9000",
+        "mcp_sandbox_url": "http://local-sandbox.test:8080/v1/mcp",
+        "mcp_sandbox_token": "local-sandbox-token",
+    }))
 
     class FakeHarness:
         def set_pause_hook(self, _hook: object) -> None:
@@ -232,10 +243,17 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path) -> 
 
     def fake_factory(config: object, _prompt_fn: object, _emit: object) -> FakeHarness:
         runtime_urls.append(config.trussium_url)  # type: ignore[attr-defined]
+        sandbox_urls.append(config.mcp_sandbox_url)  # type: ignore[attr-defined]
+        sandbox_tokens.append(config.mcp_sandbox_token)  # type: ignore[attr-defined]
+        runtime_api_keys.append(config.trussium_api_key)  # type: ignore[attr-defined]
         observed.set()
         return FakeHarness()
 
+    monkeypatch.setenv("TRUSSIUM_CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
     client = TestClient(create_app(store=store, harness_factory=fake_factory))
+    logged_in = client.post("/api/auth/login", json={"token": "test-cloud-auth", "email": "user@example.test"})
+    assert logged_in.status_code == 200
+    assert logged_in.json()["cloud_url"] == DEFAULT_CLOUD_TRUSSIUM_URL
     created = client.post("/api/projects", json={"name": "demo", "folder_path": str(project_dir), "target": "local"})
     project_id = created.json()["id"]
 
@@ -243,8 +261,33 @@ def test_run_target_override_routes_without_changing_project(tmp_path: Path) -> 
     assert response.status_code == 201
     assert observed.wait(2)
     assert runtime_urls == [DEFAULT_CLOUD_TRUSSIUM_URL]
+    assert sandbox_urls == [DEFAULT_CLOUD_SANDBOX_URL]
+    assert sandbox_tokens == ["test-cloud-auth"]
+    assert runtime_api_keys == ["test-cloud-auth"]
+
+    local_response = client.post(
+        "/api/runs",
+        json={"goal": "Check local route", "project_id": project_id, "target": "local"},
+    )
+    assert local_response.status_code == 201
+    assert runtime_urls == [DEFAULT_CLOUD_TRUSSIUM_URL, "http://local-runtime.test:9000"]
+    assert sandbox_urls == [DEFAULT_CLOUD_SANDBOX_URL, "http://local-sandbox.test:8080/v1/mcp"]
+    assert sandbox_tokens == ["test-cloud-auth", "local-sandbox-token"]
+    assert runtime_api_keys == ["test-cloud-auth", None]
     assert store.get_project(project_id).target == "local"  # type: ignore[union-attr]
     assert client.post("/api/runs", json={"goal": "Check route", "target": "invalid"}).status_code == 422
+    assert client.post("/api/auth/logout").json()["signed_in"] is False
+    assert client.get("/api/auth/status").json()["signed_in"] is False
+
+
+def test_cloud_run_requires_cloud_login(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TRUSSIUM_CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    client = TestClient(create_app(store=HarnessStore(tmp_path / "harness.db")))
+
+    response = client.post("/api/runs", json={"goal": "Run in the cloud", "target": "cloud"})
+
+    assert response.status_code == 401
+    assert "Sign in" in response.json()["detail"]
 
 
 def test_targeted_run_uses_explicit_node_without_changing_runtime(tmp_path: Path, monkeypatch) -> None:

@@ -796,8 +796,13 @@ class AgentHarness:
         if max_steps is not None:
             bounded_steps = max(1, min(20, int(max_steps)))
             sub_config = replace(sub_config, max_steps=bounded_steps)
+        # An explicitly empty list means no tools. Treating it as ``None`` would
+        # silently expand a caller's requested least-privilege scope to every
+        # tool selected for the child role.
         scoped_tools = (
-            frozenset(str(t) for t in allowed_tools if str(t).strip()) if allowed_tools else None
+            None
+            if allowed_tools is None
+            else frozenset(str(t) for t in allowed_tools if str(t).strip())
         )
         resolved_model = self._resolve_model_for_agent_with_config(sub_config, normalized_role)
         self._emit(

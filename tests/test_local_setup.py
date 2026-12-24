@@ -50,7 +50,16 @@ def test_setup_installs_worker_and_saves_generated_local_token(monkeypatch, tmp_
     monkeypatch.setattr(local_setup.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(local_setup, "_release_archive", lambda archive: ("v0.2.0", "worker.tar.gz"))
     monkeypatch.setattr(local_setup, "_verify_worker_binary", lambda installer: calls.append(("verify", installer)))
-    monkeypatch.setattr(local_setup, "_read_local_config", lambda: ("a" * 64, str(tmp_path / "node.env")))
+    reads = iter([FileNotFoundError("first install"), ("a" * 64, str(tmp_path / "node.env"))])
+
+    def read_config():
+        value = next(reads)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(local_setup, "_read_local_config", read_config)
+    monkeypatch.setattr(local_setup, "_verify_local_worker", lambda token: {"capabilities": ["files", "browser", "desktop"]})
     monkeypatch.setattr(local_setup, "_ensure_harness", lambda: calls.append(("harness",)))
     monkeypatch.setattr(local_setup.webbrowser, "open", lambda url: calls.append(("browser", url)))
 
@@ -97,10 +106,68 @@ def test_setup_installs_worker_and_saves_generated_local_token(monkeypatch, tmp_
 
     monkeypatch.setattr(local_setup.httpx, "Client", Client)
     assert local_setup.setup_local_worker() == 0
-    assert ("verify",) == calls[0][:1]
+    assert ("verify",) in [call[:1] for call in calls]
     assert any(call[0] == "installer" and call[2] == "1" for call in calls)
     saved = next(call[2] for call in calls if call[0] == "settings")
     assert saved["mcp_sandbox_url"] == "http://127.0.0.1:8080/v1/mcp"
     assert saved["mcp_sandbox_token"] == "a" * 64
-    assert ("verify-worker", "/node/info", {"Authorization": f"Bearer {'a' * 64}"}) in calls
+    assert any(call[0] == "harness" for call in calls)
     assert "computer tools are installed" in capsys.readouterr().out.lower()
+
+
+def test_setup_uses_bundled_worker_and_is_quiet_for_native_app(monkeypatch, tmp_path: Path):
+    calls: list[tuple[object, ...]] = []
+    worker_dir = tmp_path / "bundled-worker"
+    worker_dir.mkdir()
+    installer = worker_dir / "install-worker.sh"
+    installer.touch()
+    monkeypatch.setattr(local_setup.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(local_setup, "_release_archive", lambda archive: pytest.fail("native setup must not download a release"))
+    monkeypatch.setattr(local_setup, "_verify_worker_binary", lambda path: calls.append(("verify-bundle", path)))
+    monkeypatch.setattr(local_setup, "_ensure_harness", lambda: calls.append(("harness",)))
+    monkeypatch.setenv("TRUSSIUM_BUNDLED_WORKER_DIR", str(worker_dir))
+    monkeypatch.setenv("TRUSSIUM_INSTALL_WORKSPACE", str(tmp_path / "workspace"))
+    monkeypatch.setenv("TRUSSIUM_SETUP_NO_OPEN", "1")
+    reads = iter([FileNotFoundError("first install"), ("b" * 64, str(tmp_path / "node.env"))])
+
+    def read_config():
+        value = next(reads)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(local_setup, "_read_local_config", read_config)
+    monkeypatch.setattr(local_setup, "_verify_local_worker", lambda token: {"capabilities": ["files"]})
+    monkeypatch.setattr(local_setup.webbrowser, "open", lambda _: pytest.fail("native setup must not open a browser"))
+
+    class Response:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"capabilities": ["files"]}
+
+    class Client:
+        def __init__(self, **kwargs):
+            calls.append(("client", kwargs))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def put(self, path, json):
+            calls.append(("settings", path, json))
+            return Response()
+
+    def run(command, **kwargs):
+        calls.append(("installer", command, kwargs["env"].get("TRUSSIUM_INSTALL_WORKSPACE")))
+
+    monkeypatch.setattr(local_setup.subprocess, "run", run)
+    monkeypatch.setattr(local_setup.httpx, "Client", Client)
+    assert local_setup.setup_local_worker() == 0
+    assert any(call[0] == "installer" and call[2] == str(tmp_path / "workspace") for call in calls)
+    assert any(call[0] == "settings" for call in calls)

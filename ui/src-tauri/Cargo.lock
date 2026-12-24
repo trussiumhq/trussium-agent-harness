@@ -3617,6 +3617,7 @@ dependencies = [
 name = "trussium-agent-harness"
 version = "0.48.3"
 dependencies = [
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",

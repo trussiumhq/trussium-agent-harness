@@ -17,6 +17,9 @@ export interface RunStepSummary {
   step?: number;
   _ts?: number;
   isSubagent?: true;
+  agent?: "coding" | "browser" | "vision";
+  status?: "completed" | "cancelled" | "max_steps_reached" | "error";
+  steps?: number;
 }
 
 interface RunStepOwnership {
@@ -58,6 +61,14 @@ function projectEvent(value: unknown, fromCache: boolean): RunStepSummary | unde
   const summary: RunStepSummary = { type: source.type as RunStepType };
   if (validCount(source.step)) summary.step = source.step;
   if (validCount(source._ts)) summary._ts = source._ts;
+  if (source.agent === "coding" || source.agent === "browser" || source.agent === "vision") {
+    summary.agent = source.agent;
+  }
+  if (source.status === "completed" || source.status === "cancelled"
+    || source.status === "max_steps_reached" || source.status === "error") {
+    summary.status = source.status;
+  }
+  if (validCount(source.steps)) summary.steps = source.steps;
   if (source.isSubagent === true || (!fromCache && typeof source.subagent_id === "string" && source.subagent_id)) {
     summary.isSubagent = true;
   }
