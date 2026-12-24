@@ -60,6 +60,14 @@ def update_policy_is_due(policy: Any, now: datetime | None = None) -> bool:
         return start <= current < end
     return current >= start or current < end
 
+def update_attempt_is_pending(attempt: Any) -> bool:
+    """Return true only for well-formed in-flight attempt records."""
+    if not isinstance(attempt, dict):
+        return False
+    state = attempt.get("state")
+    return isinstance(state, str) and state in ("starting", "queued")
+
+
 def update_attempt_is_stale(
     attempt: Any,
     *,
@@ -72,7 +80,7 @@ def update_attempt_is_stale(
     active update. Malformed timestamps are treated as stale so interrupted
     Harness state cannot permanently suppress future attempts.
     """
-    if not isinstance(attempt, dict) or attempt.get("state") not in ("starting", "queued"):
+    if not update_attempt_is_pending(attempt):
         return False
     started_at = attempt.get("started_at")
     try:
