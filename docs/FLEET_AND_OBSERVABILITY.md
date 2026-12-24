@@ -290,6 +290,25 @@ asset are not updated; the Harness does not switch to another node. This flow
 is implemented, but installed-package update and rollback validation remains a
 release gate.
 
+The default update policy is **Manual**. In Fleet, an owner can opt an
+individual worker into **Automatic** updates or set a **Maintenance window**
+with an IANA timezone and local start/end times. The Harness scheduler checks
+opted-in online workers once per minute. A maintenance window is start-inclusive
+and end-exclusive; a window whose end is earlier than its start spans midnight.
+Policy and attempt state persist with the local fleet registry. Failed or
+up-to-date attempts are checked again after six hours. A queued attempt is
+reconciled against authenticated worker status before another update can start.
+Changing the policy clears the previous attempt state.
+
+Automatic updates still use the same explicit worker identity, verified HTTPS,
+signed release manifest, platform match, and worker-side artifact verification
+as the manual flow. Offline workers are left pending until they return; update
+errors are shown in Fleet. The worker can defer activation while an MCP action
+is active. Its service restart briefly interrupts that worker. A restart or
+health-check failure must be confirmed against the installed package on each
+supported host before rollback reliability is claimed. The CLI update command
+remains an explicit manual operation.
+
 The Harness exposes Prometheus text metrics at `/metrics`:
 
 | Metric | Meaning |
