@@ -94,6 +94,21 @@ def test_scheduler_fails_closed_for_malformed_persisted_attempt() -> None:
         {"mode": "automatic"}, online=True, attempt={"state": ["queued"]}
     )
 
+@pytest.mark.parametrize(
+    "attempt",
+    [
+        {"state": "unknown"},
+        {"state": "failed", "next_check_at": "nan"},
+        {"state": "failed", "next_check_at": True},
+    ],
+)
+def test_scheduler_fails_closed_for_unknown_state_or_invalid_retry_time(
+    attempt: dict[str, object],
+) -> None:
+    assert not update_policy_allows_attempt(
+        {"mode": "automatic"}, online=True, attempt=attempt, now_timestamp=1_800_000_000
+    )
+
 
 
 def test_interrupted_starting_attempt_becomes_retryable_after_timeout() -> None:
