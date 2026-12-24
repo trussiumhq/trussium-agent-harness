@@ -7,6 +7,7 @@ from trussium_agent_harness.update_policy import (
     normalize_update_policy,
     update_policy_is_due,
     update_policy_allows_attempt,
+    update_attempt_is_stale,
 )
 
 
@@ -91,3 +92,27 @@ def test_scheduler_fails_closed_for_malformed_persisted_attempt() -> None:
     assert not update_policy_allows_attempt(
         {"mode": "automatic"}, online=True, attempt={"state": ["queued"]}
     )
+
+
+
+def test_interrupted_starting_attempt_becomes_retryable_after_timeout() -> None:
+    start = datetime.fromisoformat("2026-12-25T10:00:00+00:00").timestamp()
+    attempt = {"state": "starting", "started_at": "2026-12-25T10:00:00Z"}
+    assert not update_attempt_is_stale(attempt, now_timestamp=start + 299)
+    assert update_attempt_is_stale(attempt, now_timestamp=start + 300)
+    assert not update_attempt_is_stale(attempt, now_timestamp=start - 1)
+
+
+def test_stale_check_fails_closed_for_other_attempt_states() -> None:
+    assert not update_attempt_is_stale({"state": "succeeded", "started_at": "bad"})
+    assert not update_attempt_is_stale({"state": ["starting"], "started_at": "bad"})
+
+
+@pytest.mark.parametrize("attempt", [
+    {"state": "starting"},
+    {"state": "queued", "started_at": "malformed"},
+])
+def test_missing_or_malformed_start_time_can_recover_after_authenticated_no_update(
+    attempt: dict[str, object],
+) -> None:
+    assert update_attempt_is_stale(attempt, now_timestamp=1_800_000_000)
