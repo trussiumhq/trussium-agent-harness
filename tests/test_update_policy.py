@@ -6,6 +6,7 @@ import pytest
 from trussium_agent_harness.update_policy import (
     normalize_update_policy,
     update_policy_is_due,
+    update_policy_allows_attempt,
 )
 
 
@@ -64,3 +65,23 @@ def test_overnight_maintenance_window() -> None:
 def test_invalid_policies_are_rejected(policy: dict[str, str]) -> None:
     with pytest.raises(ValueError):
         normalize_update_policy(policy)
+
+def test_scheduler_does_not_dispatch_offline_or_duplicate_pending_attempts() -> None:
+    policy = {"mode": "automatic"}
+    assert not update_policy_allows_attempt(policy, online=False)
+    assert not update_policy_allows_attempt(
+        policy, online=True, attempt={"state": "queued"}
+    )
+    assert not update_policy_allows_attempt(
+        policy,
+        online=True,
+        attempt={"state": "failed", "next_check_at": 200},
+        now_timestamp=199,
+    )
+    assert update_policy_allows_attempt(
+        policy,
+        online=True,
+        attempt={"state": "failed", "next_check_at": 200},
+        now_timestamp=200,
+    )
+    assert update_policy_allows_attempt(policy, online=True, attempt=None)
