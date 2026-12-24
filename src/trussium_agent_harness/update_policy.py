@@ -1,0 +1,61 @@
+"""Validation and scheduling helpers for signed fleet worker updates."""
+
+from __future__ import annotations
+
+from datetime import datetime, time
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def normalize_update_policy(value: Any) -> dict[str, str | None]:
+    """Validate a worker update policy and return its stable persisted form."""
+    if not isinstance(value, dict):
+        raise ValueError("Update policy must be an object.")
+    mode = value.get("mode", "manual")
+    if mode not in {"manual", "automatic", "maintenance_window"}:
+        raise ValueError("Update policy mode must be manual, automatic, or maintenance_window.")
+    if mode != "maintenance_window":
+        return {"mode": mode, "timezone": None, "start": None, "end": None}
+    timezone = value.get("timezone")
+    start = value.get("start")
+    end = value.get("end")
+    if not isinstance(timezone, str) or len(timezone) > 128:
+        raise ValueError("Maintenance windows require an IANA timezone.")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("Maintenance window timezone is not a recognized IANA timezone.") from exc
+    for label, item in (("start", start), ("end", end)):
+        if not isinstance(item, str):
+            raise ValueError(f"Maintenance window {label} must use HH:MM.")
+        try:
+            time.fromisoformat(item)
+        except ValueError as exc:
+            raise ValueError(f"Maintenance window {label} must use HH:MM.") from exc
+        if len(item) != 5 or item[2] != ":":
+            raise ValueError(f"Maintenance window {label} must use HH:MM.")
+    if start == end:
+        raise ValueError("Maintenance window start and end must differ.")
+    return {"mode": mode, "timezone": timezone, "start": start, "end": end}
+
+
+def update_policy_is_due(policy: Any, now: datetime | None = None) -> bool:
+    """Return whether automatic updates may start at the given time."""
+    try:
+        normalized = normalize_update_policy(policy)
+    except ValueError:
+        return False
+    if normalized["mode"] == "automatic":
+        return True
+    if normalized["mode"] != "maintenance_window":
+        return False
+    try:
+        local_now = (now or datetime.now()).astimezone(ZoneInfo(str(normalized["timezone"])))
+        current = local_now.time().replace(tzinfo=None)
+        start = time.fromisoformat(str(normalized["start"]))
+        end = time.fromisoformat(str(normalized["end"]))
+    except (ValueError, ZoneInfoNotFoundError):
+        return False
+    if start < end:
+        return start <= current < end
+    return current >= start or current < end
