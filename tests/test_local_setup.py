@@ -44,6 +44,51 @@ def test_extract_rejects_zip_path_traversal(tmp_path: Path):
         local_setup._extract(archive, tmp_path / "extract")
 
 
+def test_worker_binary_verification_uses_first_install_command(monkeypatch, tmp_path: Path):
+    root = tmp_path / "release"
+    root.mkdir()
+    installer = root / "install-worker.sh"
+    installer.touch()
+    binary = root / "trussium-mcp-sandbox-rs"
+    binary.write_bytes(b"signed release binary")
+    manifest = root / "update-manifest.json"
+    manifest.write_text("signed envelope", encoding="utf-8")
+    (root / "update-public-key.txt").write_text("A" * 43, encoding="ascii")
+    calls: list[tuple[object, ...]] = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return type("Completed", (), {"returncode": 0})()
+
+    monkeypatch.setattr(local_setup.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(local_setup.subprocess, "run", run)
+    local_setup._verify_worker_binary(installer)
+
+    command, kwargs = calls[0]
+    assert command == [str(binary), "verify-install", str(manifest), str(binary)]
+    assert kwargs["env"]["TRUSSIUM_UPDATE_PUBLIC_KEY"] == "A" * 43
+    assert kwargs["check"] is False
+
+
+def test_worker_binary_verification_rejects_invalid_signed_release(monkeypatch, tmp_path: Path):
+    root = tmp_path / "release"
+    root.mkdir()
+    installer = root / "install-worker.sh"
+    installer.touch()
+    (root / "trussium-mcp-sandbox-rs").write_bytes(b"tampered release")
+    (root / "update-manifest.json").write_text("invalid", encoding="utf-8")
+    (root / "update-public-key.txt").write_text("A" * 43, encoding="ascii")
+
+    monkeypatch.setattr(local_setup.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(
+        local_setup.subprocess,
+        "run",
+        lambda *args, **kwargs: type("Completed", (), {"returncode": 1})(),
+    )
+    with pytest.raises(RuntimeError, match="failed its signed release verification"):
+        local_setup._verify_worker_binary(installer)
+
+
 def test_setup_installs_worker_and_saves_generated_local_token(monkeypatch, tmp_path: Path, capsys):
     calls: list[tuple[object, ...]] = []
     monkeypatch.setattr(local_setup.platform, "system", lambda: "Linux")
