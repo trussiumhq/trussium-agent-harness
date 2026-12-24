@@ -72,7 +72,7 @@ def update_attempt_is_stale(
     active update. Malformed timestamps are treated as stale so interrupted
     Harness state cannot permanently suppress future attempts.
     """
-    if not isinstance(attempt, dict) or attempt.get("state") not in {"starting", "queued"}:
+    if not isinstance(attempt, dict) or attempt.get("state") not in ("starting", "queued"):
         return False
     started_at = attempt.get("started_at")
     try:
