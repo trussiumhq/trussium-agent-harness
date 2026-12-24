@@ -12,7 +12,7 @@ def normalize_update_policy(value: Any) -> dict[str, str | None]:
     if not isinstance(value, dict):
         raise ValueError("Update policy must be an object.")
     mode = value.get("mode", "manual")
-    if mode not in {"manual", "automatic", "maintenance_window"}:
+    if not isinstance(mode, str) or mode not in {"manual", "automatic", "maintenance_window"}:
         raise ValueError("Update policy mode must be manual, automatic, or maintenance_window.")
     if mode != "maintenance_window":
         return {"mode": mode, "timezone": None, "start": None, "end": None}
@@ -72,7 +72,10 @@ def update_policy_allows_attempt(
     if not online or not update_policy_is_due(policy, now):
         return False
     if isinstance(attempt, dict):
-        if attempt.get("state") in {"starting", "queued"}:
+        state = attempt.get("state")
+        if not isinstance(state, str):
+            return False
+        if state in {"starting", "queued"}:
             return False
         try:
             next_check = float(attempt.get("next_check_at") or 0)
