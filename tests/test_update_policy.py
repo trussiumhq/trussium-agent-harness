@@ -56,6 +56,7 @@ def test_overnight_maintenance_window() -> None:
     "policy",
     [
         {"mode": "surprise"},
+        {"mode": ["automatic"]},
         {"mode": "maintenance_window", "timezone": "Not/AZone", "start": "01:00", "end": "02:00"},
         {"mode": "maintenance_window", "timezone": "UTC", "start": "25:00", "end": "02:00"},
         {"mode": "maintenance_window", "timezone": "UTC", "start": "02:00", "end": "02:00"},
@@ -85,3 +86,8 @@ def test_scheduler_does_not_dispatch_offline_or_duplicate_pending_attempts() -> 
         now_timestamp=200,
     )
     assert update_policy_allows_attempt(policy, online=True, attempt=None)
+
+def test_scheduler_fails_closed_for_malformed_persisted_attempt() -> None:
+    assert not update_policy_allows_attempt(
+        {"mode": "automatic"}, online=True, attempt={"state": ["queued"]}
+    )
