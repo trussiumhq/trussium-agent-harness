@@ -474,3 +474,56 @@ test("desktop Fleet layout stays within the viewport and a run targets only the 
   await expect(page.getByText(/run request was rejected \(HTTP 409\)/i)).toBeVisible();
   await expect(goalInput).toHaveValue("Summarize the repository");
 });
+
+test("Fleet saves per-worker update policy and refreshes attempt state while open", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.clock.install();
+  let healthCalls = 0;
+  let savedPolicy: Record<string, unknown> | null = null;
+  await page.addInitScript(() => {
+    window.localStorage.setItem("trussium_fleet_discovery_enabled", "false");
+  });
+  await page.route("**/api/nodes/health", async (route) => {
+    healthCalls += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ nodes: [{
+        node_id: "policy-worker",
+        mcp_url: "https://policy-worker.local:8443/v1/mcp",
+        online: true,
+        approval_configured: true,
+        update_policy: savedPolicy ?? { mode: "manual", timezone: null, start: null, end: null },
+        update_attempt: savedPolicy ? { state: "queued", version: "0.4.0" } : null,
+        info: { os: "linux", arch: "x86_64", cpu_count: 8, allowed_tools: ["read_file"] },
+      }] }),
+    });
+  });
+  await page.route("**/api/nodes/policy-worker/updates/policy", async (route) => {
+    if (route.request().method() === "PUT") {
+      savedPolicy = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ policy: savedPolicy }) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ policy: savedPolicy ?? { mode: "manual" } }) });
+  });
+
+  await page.goto("/settings/fleet");
+  await expect(page.getByLabel("Update policy for policy-worker")).toHaveValue("manual");
+  await page.getByLabel("Update policy for policy-worker").selectOption("maintenance_window");
+  await page.getByLabel("Timezone for policy-worker").fill("America/Los_Angeles");
+  await page.getByLabel("Window start for policy-worker").fill("01:30");
+  await page.getByLabel("Window end for policy-worker").fill("04:30");
+  await page.getByRole("button", { name: "Save policy" }).click();
+  await expect.poll(() => savedPolicy).toEqual({
+    mode: "maintenance_window",
+    timezone: "America/Los_Angeles",
+    start: "01:30",
+    end: "04:30",
+  });
+  await expect(page.getByText("Last automatic update: queued")).toBeVisible();
+
+  const callsBeforeTimer = healthCalls;
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => healthCalls).toBeGreaterThan(callsBeforeTimer);
+});
