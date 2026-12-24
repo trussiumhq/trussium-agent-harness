@@ -108,12 +108,17 @@ def update_policy_allows_attempt(
         return False
     if isinstance(attempt, dict):
         state = attempt.get("state")
-        if state not in {"starting", "queued", "succeeded", "failed", "up_to_date"}:
+        if not isinstance(state, str) or state not in {
+            "starting", "queued", "succeeded", "failed", "up_to_date"
+        }:
             return False
         if state in {"starting", "queued"}:
             return False
+        raw_next_check = attempt.get("next_check_at") or 0
+        if isinstance(raw_next_check, bool):
+            return False
         try:
-            next_check = float(attempt.get("next_check_at") or 0)
+            next_check = float(raw_next_check)
         except (TypeError, ValueError):
             return False
         if not math.isfinite(next_check):
