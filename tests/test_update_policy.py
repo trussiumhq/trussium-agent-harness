@@ -8,6 +8,7 @@ from trussium_agent_harness.update_policy import (
     update_policy_is_due,
     update_policy_allows_attempt,
     update_attempt_is_stale,
+    update_attempt_is_pending,
 )
 
 
@@ -116,3 +117,26 @@ def test_missing_or_malformed_start_time_can_recover_after_authenticated_no_upda
     attempt: dict[str, object],
 ) -> None:
     assert update_attempt_is_stale(attempt, now_timestamp=1_800_000_000)
+
+
+
+@pytest.mark.parametrize("attempt", [
+    {"state": "starting"},
+    {"state": "queued"},
+])
+def test_pending_attempt_predicate_accepts_only_known_pending_states(
+    attempt: dict[str, str],
+) -> None:
+    assert update_attempt_is_pending(attempt)
+
+
+@pytest.mark.parametrize("attempt", [
+    None,
+    {},
+    {"state": ["queued"]},
+    {"state": "failed"},
+])
+def test_pending_attempt_predicate_ignores_malformed_or_finished_states(
+    attempt: object,
+) -> None:
+    assert not update_attempt_is_pending(attempt)
