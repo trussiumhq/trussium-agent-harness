@@ -300,6 +300,10 @@ offline are skipped; a worker that becomes unreachable during a dispatch is
 recorded as failed. Failed or up-to-date attempts are checked again after six
 hours. A queued attempt is
 reconciled against authenticated worker status before another update can start.
+If the Harness restarts during dispatch, an authenticated response showing no
+active worker update lets it mark an attempt stale after five minutes and retry
+after the normal six-hour backoff. A live worker update remains pending and is
+never duplicated.
 Changing the policy clears the previous attempt state.
 
 Automatic updates still use the same explicit worker identity, verified HTTPS,
