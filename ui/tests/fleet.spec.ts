@@ -509,8 +509,8 @@ test("Fleet saves per-worker update policy and refreshes attempt state while ope
   });
 
   await page.goto("/settings/fleet");
-  await expect(page.getByLabel("Update policy for policy-worker")).toHaveValue("manual");
-  await page.getByLabel("Update policy for policy-worker").selectOption("maintenance_window");
+  await expect(page.getByRole("combobox", { name: "Update policy for policy-worker" })).toHaveValue("manual");
+  await page.getByRole("combobox", { name: "Update policy for policy-worker" }).selectOption("maintenance_window");
   await page.getByLabel("Timezone for policy-worker").fill("America/Los_Angeles");
   await page.getByLabel("Window start for policy-worker").fill("01:30");
   await page.getByLabel("Window end for policy-worker").fill("04:30");
