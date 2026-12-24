@@ -140,49 +140,53 @@ def test_cloud_runtime_bridge_unit_lifecycle() -> None:
     assert recorded[3][3]["x-runtime-token"] == "rtok-secret-1"
 
 
-def test_cloud_runtime_endpoints_return_503_when_unset(
-    monkeypatch: pytest.MonkeyPatch,
+def test_cloud_runtime_endpoints_require_sign_in(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("TRUSSIUM_CLOUD_API_URL", raising=False)
+    monkeypatch.setenv("TRUSSIUM_CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
     app = create_app()
     client = TestClient(app)
 
-    assert client.get("/api/cloud/runtimes").status_code == 503
+    assert client.get("/api/cloud/runtimes").status_code == 401
     assert (
         client.post(
             "/api/cloud/runtimes/register",
             json={"name": "local-dev", "workspace_id": "ws-1"},
         ).status_code
-        == 503
+        == 401
     )
     assert (
         client.post(
             "/api/cloud/runtimes/rt-123/heartbeat",
             json={"token": "rtok"},
         ).status_code
-        == 503
+        == 401
     )
     assert (
         client.post(
             "/api/cloud/runtimes/rt-123/events",
             json={"type": "tool.started", "payload": {}},
         ).status_code
-        == 503
+        == 401
     )
     assert (
         client.post(
             "/api/cloud/runtimes/rt-123/approvals",
             json={"approval_id": "apr-1", "approved": True},
         ).status_code
-        == 503
+        == 401
     )
-    assert client.delete("/api/cloud/runtimes/rt-123").status_code == 503
+    assert client.delete("/api/cloud/runtimes/rt-123").status_code == 401
 
 
 def test_cloud_runtime_server_proxy_endpoints(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TRUSSIUM_CLOUD_API_URL", "https://cloud.trussium.test")
+    monkeypatch.setenv("TRUSSIUM_CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
     recorded: list[tuple[str, str, dict[str, Any] | None, dict[str, str]]] = []
     transport = _make_mock_transport(recorded)
 
@@ -196,6 +200,7 @@ def test_cloud_runtime_server_proxy_endpoints(
 
     app = create_app()
     client = TestClient(app)
+    client.post("/api/auth/login", json={"token": "firebase-user-token", "email": "user@example.test"})
 
     reg_res = client.post(
         "/api/cloud/runtimes/register",

@@ -5,6 +5,10 @@ __pycache__/
 ui/node_modules/
 ui/test-results/
 ui/playwright-report/
+ui/src-tauri/resources/native/
+build/
+dist/
+*.spec
 .env
 .env.*
 !.env.example

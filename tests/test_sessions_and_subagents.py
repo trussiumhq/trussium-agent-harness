@@ -320,3 +320,57 @@ def test_subagent_budget_allowed_tools_and_cancellation() -> None:
     cancelled = [ev for ev in events_cancel if ev["type"] == "subagent_completed"]
     assert len(cancelled) == 1
     assert cancelled[0]["status"] == "cancelled"
+
+
+def test_subagent_explicit_empty_tool_allowlist_stays_empty() -> None:
+    child_tool_sets: list[list[str]] = []
+
+    class _EmptyScopeTrussium:
+        def complete(self, payload: dict[str, Any]) -> dict[str, Any]:
+            messages = payload["messages"]
+            last_role = str(messages[-1].get("role", ""))
+            user_text = str(messages[-1].get("content", ""))
+            if last_role == "tool":
+                return {"choices": [{"message": {"role": "assistant", "content": "Done."}}]}
+            if user_text == "No tools subtask":
+                child_tool_sets.append(
+                    [str(tool["name"]) for tool in payload.get("tools", [])]
+                )
+                return {"choices": [{"message": {"role": "assistant", "content": "Reviewed without tools."}}]}
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "empty-scope",
+                                    "name": "delegate_subagent",
+                                    "arguments": {
+                                        "role": "coding",
+                                        "goal": "No tools subtask",
+                                        "allowed_tools": [],
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+
+    cfg = HarnessConfig(
+        trussium_url="http://127.0.0.1:9000",
+        coding_model="qwen2.5-coder:7b",
+        vision_model="gemini-3.5-flash-lite",
+        mcp_sandbox_url="http://127.0.0.1:8080/v1/mcp",
+        mcp_sandbox_token="tok",
+    )
+    result = AgentHarness(
+        cfg,
+        trussium_client=_EmptyScopeTrussium(),
+        sandbox_client=_FakeSandbox(),  # type: ignore[arg-type]
+    ).run("Delegate with no tools")
+
+    assert result.status == "completed"
+    assert child_tool_sets == [[]]

@@ -42,3 +42,39 @@ test("mobile composer and sidebars fit the viewport", async ({ page }) => {
   expect(browserPanel?.x).toBe(0);
   expect(browserPanel?.width).toBe(390);
 });
+
+test("automatic execution uses Local while signed out and explains the choice", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.removeItem("trussium_execution_mode"));
+  await page.route("**/api/auth/status", (route) => route.fulfill({ json: { signed_in: false, email: null, plan: null, cloud_url: "https://trussiumhq.com" } }));
+  await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
+  await page.goto("/");
+
+  await expect(page.getByRole("status", { name: "Local execution status" })).toContainText("Using Local");
+  await expect(page.getByRole("status", { name: "Local execution status" })).toContainText("You’re signed out");
+});
+
+test("runtime settings let the user choose a persistent default execution mode", async ({ page }) => {
+  await page.route("**/api/auth/status", (route) => route.fulfill({ json: { signed_in: false, email: null, plan: null, cloud_url: "https://trussiumhq.com" } }));
+  await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
+  await page.goto("/settings/runtime");
+
+  const mode = page.getByRole("combobox", { name: "Default execution mode" });
+  await expect(mode).toHaveValue("auto");
+  await mode.selectOption("local");
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("trussium_execution_mode"))).toBe("local");
+});
+
+test("automatic execution selects Cloud when signed in, while Cloud never silently falls back", async ({ page }) => {
+  let signedIn = true;
+  await page.route("**/api/auth/status", (route) => route.fulfill({ json: { signed_in: signedIn, email: signedIn ? "user@example.com" : null, plan: signedIn ? "free" : null, cloud_url: "https://trussiumhq.com" } }));
+  await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
+  await page.goto("/");
+
+  await expect(page.locator(".run-scope-summary")).toContainText("Execution: Trussium Cloud");
+  await page.evaluate(() => window.localStorage.setItem("trussium_execution_mode", "cloud"));
+  signedIn = false;
+  await page.reload();
+
+  await expect(page.locator(".run-scope-summary")).toContainText("Execution: Trussium Cloud");
+  await expect(page.getByRole("status", { name: "Cloud sign-in required" })).toContainText("No local fallback will be used");
+});
