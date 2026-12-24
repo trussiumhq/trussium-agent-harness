@@ -62,3 +62,21 @@ def test_update_policy_rejects_invalid_maintenance_window(monkeypatch, tmp_path)
         )
     assert response.status_code == 422
     assert "IANA timezone" in response.json()["detail"]
+
+def test_automatic_policy_requires_verified_https(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("TRUSSIUM_HARNESS_FLEET_FILE", str(tmp_path / "fleet.json"))
+    monkeypatch.setenv("TRUSSIUM_HARNESS_DB", str(tmp_path / "harness.db"))
+    with TestClient(create_app()) as client:
+        registered = client.post("/api/nodes", json={
+            "node_id": "worker-http",
+            "mcp_url": "http://worker-http.local:8080/v1/mcp",
+            "mcp_token": "n" * 40,
+            "confirm_insecure_http": True,
+        })
+        assert registered.status_code == 200
+        response = client.put(
+            "/api/nodes/worker-http/updates/policy",
+            json={"mode": "automatic"},
+        )
+    assert response.status_code == 409
+    assert "verified HTTPS" in response.json()["detail"]
