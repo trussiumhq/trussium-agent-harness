@@ -59,3 +59,25 @@ def update_policy_is_due(policy: Any, now: datetime | None = None) -> bool:
     if start < end:
         return start <= current < end
     return current >= start or current < end
+
+def update_policy_allows_attempt(
+    policy: Any,
+    *,
+    online: bool,
+    attempt: Any = None,
+    now: datetime | None = None,
+    now_timestamp: float | None = None,
+) -> bool:
+    """Fail closed for offline nodes, in-flight attempts, and active backoff."""
+    if not online or not update_policy_is_due(policy, now):
+        return False
+    if isinstance(attempt, dict):
+        if attempt.get("state") in {"starting", "queued"}:
+            return False
+        try:
+            next_check = float(attempt.get("next_check_at") or 0)
+        except (TypeError, ValueError):
+            return False
+        if next_check > (now_timestamp if now_timestamp is not None else datetime.now().timestamp()):
+            return False
+    return True
