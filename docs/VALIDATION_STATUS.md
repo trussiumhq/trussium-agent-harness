@@ -1,6 +1,6 @@
-# LAN discovery validation record
+# Fleet and package validation record
 
-Updated: 2026-12-23
+Updated: 2026-12-24
 
 This record distinguishes verified local and CI behavior from physical-network
 cases that still need testing. See the [Fleet guide](FLEET_AND_OBSERVABILITY.md)
@@ -31,6 +31,12 @@ for discovery and trust decisions.
 - The Harness has displayed `worker-1` from an mDNS advertisement and separately
   shown the registered node as authenticated and connected.
 - Harness desktop builds pass on macOS, Ubuntu, and Windows CI runners.
+- Harness PR [#339](https://github.com/trussiumhq/trussium-agent-harness/pull/339)
+  merged with 12 post-merge checks passed. This included Linux and Windows
+  desktop builds, macOS PKG validation on CI, standard CI, and CPU/Rust
+  two-node fleet integration. The macOS package check ran for 7m48s and
+  succeeded; this validates the CI package path, not macOS 11.7.4 runtime
+  compatibility.
 
 ## Not yet verified
 
@@ -44,6 +50,9 @@ for discovery and trust decisions.
 - End-to-end secure transport for a particular LAN. Plain HTTP is unencrypted;
   use HTTPS with a trusted certificate for bearer credentials and tool traffic.
 - A packaged worker's update activation and forced rollback on a physical host.
+- Native installer behavior on an actual macOS 11.7.4 Intel computer. The
+  macOS 11+ package compatibility claim remains unverified at its oldest
+  supported version until this host test is recorded.
 
 ## Remaining LAN validation
 
@@ -56,3 +65,7 @@ for discovery and trust decisions.
   fail-closed behavior enabled during testing.
 - Do not describe remote updates as release-validated until package workflows
   pass and an installed worker completes both an update and forced rollback.
+
+The remaining remote update, physical-host macOS compatibility, and onboarding
+release-readiness work is tracked in
+[issue #342](https://github.com/trussiumhq/trussium-agent-harness/issues/342).
