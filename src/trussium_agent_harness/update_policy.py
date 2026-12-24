@@ -60,6 +60,32 @@ def update_policy_is_due(policy: Any, now: datetime | None = None) -> bool:
         return start <= current < end
     return current >= start or current < end
 
+def update_attempt_is_stale(
+    attempt: Any,
+    *,
+    now_timestamp: float | None = None,
+    timeout_seconds: float = 300,
+) -> bool:
+    """Return true when a persisted update attempt has no live worker update.
+
+    Call this only after an authenticated worker status response reports no
+    active update. Malformed timestamps are treated as stale so interrupted
+    Harness state cannot permanently suppress future attempts.
+    """
+    if not isinstance(attempt, dict) or attempt.get("state") not in {"starting", "queued"}:
+        return False
+    started_at = attempt.get("started_at")
+    try:
+        if not isinstance(started_at, str):
+            return True
+        normalized = started_at[:-1] + "+00:00" if started_at.endswith("Z") else started_at
+        started = datetime.fromisoformat(normalized).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return True
+    current = now_timestamp if now_timestamp is not None else datetime.now().timestamp()
+    return current >= started and current - started >= timeout_seconds
+
+
 def update_policy_allows_attempt(
     policy: Any,
     *,
