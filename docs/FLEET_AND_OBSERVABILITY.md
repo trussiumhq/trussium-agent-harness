@@ -295,15 +295,17 @@ individual worker into **Automatic** updates or set a **Maintenance window**
 with an IANA timezone and local start/end times. The Harness scheduler checks
 opted-in online workers once per minute. A maintenance window is start-inclusive
 and end-exclusive; a window whose end is earlier than its start spans midnight.
-Policy and attempt state persist with the local fleet registry. Failed or
-up-to-date attempts are checked again after six hours. A queued attempt is
+Policy and attempt state persist with the local fleet registry. Workers marked
+offline are skipped; a worker that becomes unreachable during a dispatch is
+recorded as failed. Failed or up-to-date attempts are checked again after six
+hours. A queued attempt is
 reconciled against authenticated worker status before another update can start.
 Changing the policy clears the previous attempt state.
 
 Automatic updates still use the same explicit worker identity, verified HTTPS,
 signed release manifest, platform match, and worker-side artifact verification
-as the manual flow. Offline workers are left pending until they return; update
-errors are shown in Fleet. The worker can defer activation while an MCP action
+as the manual flow. Offline workers are skipped, and unreachable update attempts
+are shown as failures in Fleet with a six-hour retry interval. The worker can defer activation while an MCP action
 is active. Its service restart briefly interrupts that worker. A restart or
 health-check failure must be confirmed against the installed package on each
 supported host before rollback reliability is claimed. The CLI update command
