@@ -733,6 +733,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     }
   }, [settingsOpen, settingsSection]);
   useEffect(() => {
+    if (!settingsOpen || settingsSection !== "fleet") return;
+    const timer = window.setInterval(() => { void refreshFleetNodes(); }, 30000);
+    return () => window.clearInterval(timer);
+  }, [settingsOpen, settingsSection]);
+  useEffect(() => {
     if (!settingsOpen || settingsSection !== "fleet" || !fleetDiscoveryEnabled) return;
     // Keep local discovery fresh while the Fleet panel is open. Each API scan
     // is bounded to 1.5 seconds and replaces the previous untrusted hint list,
