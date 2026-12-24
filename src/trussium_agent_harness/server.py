@@ -2372,6 +2372,13 @@ def create_app(
             policy = normalize_update_policy(payload)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if policy["mode"] != "manual":
+            endpoint = urlparse(str(node.get("mcp_url") or ""))
+            if endpoint.scheme.lower() != "https" or not endpoint.hostname:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Automatic worker updates require a registered endpoint using verified HTTPS.",
+                )
         if node.get("update_policy") != policy:
             node["update_policy"] = policy
             node.pop("update_attempt", None)
