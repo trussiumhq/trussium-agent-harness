@@ -100,6 +100,8 @@ def test_scheduler_fails_closed_for_malformed_persisted_attempt() -> None:
         {"state": "unknown"},
         {"state": "failed", "next_check_at": "nan"},
         {"state": "failed", "next_check_at": True},
+        {"state": "failed", "next_check_at": False},
+        {"state": "failed"},
     ],
 )
 def test_scheduler_fails_closed_for_unknown_state_or_invalid_retry_time(
