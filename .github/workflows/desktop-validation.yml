@@ -38,7 +38,7 @@ jobs:
       - name: Build bundled Harness backend and worker
         run: |
           python -m pip install --disable-pip-version-check . pyinstaller
-          python scripts/prepare_native_bundle.py --allow-legacy-worker-metadata
+          python scripts/prepare_native_bundle.py --allow-preview-worker-fallback
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -131,7 +131,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check . pyinstaller
           python scripts/prepare_native_bundle.py --backend-only --backend-arch arm64
-          python scripts/prepare_native_bundle.py --worker-only --allow-legacy-worker-metadata
+          python scripts/prepare_native_bundle.py --worker-only --allow-preview-worker-fallback
       - uses: actions/setup-node@v4
         with:
           node-version: 20
