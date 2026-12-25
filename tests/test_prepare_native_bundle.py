@@ -39,7 +39,7 @@ def test_release_api_request_uses_workflow_token_without_authenticating_asset_do
     monkeypatch.setenv("GH_TOKEN", "workflow-token")
 
     api_request = prepare_native_bundle._request(
-        prepare_native_bundle.RELEASE_API,
+        prepare_native_bundle.RELEASES_API,
         "application/vnd.github+json",
         authenticate=True,
     )
@@ -59,7 +59,7 @@ def test_legacy_macos_validation_can_use_universal_worker_archive():
         assets,
         "macos-11plus-arm64.tar.gz",
         system="Darwin",
-        allow_legacy_metadata=True,
+        allow_preview_fallback=True,
     ) == {"name": "universal"}
 
 
@@ -70,8 +70,54 @@ def test_legacy_macos_worker_fallback_is_not_used_for_release_packaging():
         assets,
         "macos-11plus-arm64.tar.gz",
         system="Darwin",
-        allow_legacy_metadata=False,
+        allow_preview_fallback=False,
     ) is None
+
+
+def _macos_release(tag: str, architectures: tuple[str, ...]) -> dict[str, object]:
+    assets = []
+    for architecture in architectures:
+        name = f"trussium-mcp-sandbox-{tag}-macos-11plus-{architecture}.tar.gz"
+        assets.extend(({"name": name}, {"name": f"{name}.sha256"}))
+    return {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets}
+
+
+def test_preview_uses_newest_complete_worker_release_when_latest_lacks_arm64(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(prepare_native_bundle.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(prepare_native_bundle.platform, "machine", lambda: "arm64")
+    releases = [
+        _macos_release("v0.20.0", ("x86_64",)),
+        _macos_release("v0.19.5", ("arm64", "x86_64")),
+    ]
+
+    release, assets = prepare_native_bundle._select_worker_release(
+        releases,
+        system="Darwin",
+        allow_preview_fallback=True,
+    )
+
+    assert release["tag_name"] == "v0.19.5"
+    assert "trussium-mcp-sandbox-v0.19.5-macos-11plus-arm64.tar.gz" in assets
+
+
+def test_production_worker_packaging_rejects_incomplete_newest_release(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(prepare_native_bundle.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(prepare_native_bundle.platform, "machine", lambda: "arm64")
+    releases = [
+        _macos_release("v0.20.0", ("x86_64",)),
+        _macos_release("v0.19.5", ("arm64", "x86_64")),
+    ]
+
+    with pytest.raises(RuntimeError, match="newest stable worker release v0.20.0 is incomplete"):
+        prepare_native_bundle._select_worker_release(
+            releases,
+            system="Darwin",
+            allow_preview_fallback=False,
+        )
 
 
 def test_macos_backend_rejects_cross_arch_build(monkeypatch, tmp_path: Path):
