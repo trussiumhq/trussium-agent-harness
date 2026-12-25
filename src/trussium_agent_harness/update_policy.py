@@ -114,8 +114,8 @@ def update_policy_allows_attempt(
             return False
         if state in {"starting", "queued"}:
             return False
-        raw_next_check = attempt.get("next_check_at") or 0
-        if isinstance(raw_next_check, bool):
+        raw_next_check = attempt.get("next_check_at")
+        if raw_next_check is None or isinstance(raw_next_check, bool):
             return False
         try:
             next_check = float(raw_next_check)
