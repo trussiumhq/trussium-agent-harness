@@ -45,7 +45,7 @@ jobs:
         include:
           - os: macos-15
             platform: macos
-            bundles: dmg
+            bundles: app,dmg
             args: --target universal-apple-darwin
           - os: windows-latest
             platform: windows
