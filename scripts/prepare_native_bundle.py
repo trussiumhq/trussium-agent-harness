@@ -19,7 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 RESOURCE_ROOT = ROOT / "ui" / "src-tauri" / "resources" / "native"
-RELEASE_API = "https://api.github.com/repos/trussiumhq/trussium-mcp-sandbox/releases/latest"
+RELEASE_API = "https://api.github.com/repos/trussiumhq/trussium-mcp-sandbox/releases"
+RELEASES_API = f"{RELEASE_API}?per_page=30"
 RELEASE_RAW = "https://raw.githubusercontent.com/trussiumhq/trussium-mcp-sandbox"
 # v0.18.1 predates the worker service installers. Until a stable worker
 # release includes them, use the reviewed source revision from sandbox PR #83.
@@ -60,10 +61,10 @@ def _select_worker_asset(
     suffix: str,
     *,
     system: str,
-    allow_legacy_metadata: bool,
+    allow_preview_fallback: bool,
 ) -> dict[str, object] | None:
     asset = next((asset for name, asset in assets.items() if name.endswith(suffix)), None)
-    if asset is None and system == "Darwin" and allow_legacy_metadata:
+    if asset is None and system == "Darwin" and allow_preview_fallback:
         return next(
             (asset for name, asset in assets.items() if name.endswith("macos-universal.tar.gz")),
             None,
@@ -106,15 +107,75 @@ def _worker_assets() -> list[tuple[str, str]]:
     raise RuntimeError(f"Native packaging is not configured for {system} ({machine}).")
 
 
-def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
+def _select_worker_release(
+    releases: list[dict[str, object]],
+    *,
+    system: str,
+    allow_preview_fallback: bool,
+) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+    """Pick a complete worker release appropriate for the packaging context.
+
+    Sandbox releases can be published before a platform package is available
+    (for example, when native macOS arm64 package validation fails). Selecting
+    `/releases/latest` in that state makes preview validation fail or, worse,
+    encourages mixing worker versions across architectures. Preview validation
+    may use a prior complete release; production release packaging must use the
+    newest stable release and fail clearly if it is incomplete.
+    """
+    required_suffixes = [suffix for suffix, _ in _worker_assets()]
+    stable_releases = [
+        release for release in releases if not release.get("draft") and not release.get("prerelease")
+    ]
+    candidates = stable_releases if allow_preview_fallback else stable_releases[:1]
+    for release in candidates:
+        assets = {
+            asset["name"]: asset
+            for asset in release.get("assets", [])
+            if isinstance(asset, dict) and isinstance(asset.get("name"), str)
+        }
+        selected = [
+            _select_worker_asset(
+                assets,
+                suffix,
+                system=system,
+                allow_preview_fallback=allow_preview_fallback,
+            )
+            for suffix in required_suffixes
+        ]
+        if any(asset is None for asset in selected):
+            continue
+        if any(_checksum_asset_name(asset["name"]) not in assets for asset in selected if asset):
+            continue
+        if allow_preview_fallback and stable_releases and release is not stable_releases[0]:
+            print(
+                "CI preview validation only: newest stable worker release "
+                f"{stable_releases[0].get('tag_name', '<unknown>')} is incomplete; "
+                f"using complete release {release.get('tag_name', '<unknown>')}."
+            )
+        return release, assets
+    latest_tag = stable_releases[0].get("tag_name", "<unknown>") if stable_releases else "none"
+    wanted = ", ".join(required_suffixes)
+    context = "preview" if allow_preview_fallback else "production release"
+    raise RuntimeError(
+        f"The newest stable worker release {latest_tag} is incomplete for {context} packaging; "
+        f"required archives and checksums: {wanted}. Publish a complete Sandbox release first."
+    )
+
+
+def _stage_worker(*, allow_preview_fallback: bool = False) -> None:
     system = platform.system()
+    url = RELEASES_API if allow_preview_fallback else f"{RELEASE_API}/latest"
     with urllib.request.urlopen(
-        _request(RELEASE_API, "application/vnd.github+json", authenticate=True), timeout=30
+        _request(url, "application/vnd.github+json", authenticate=True), timeout=30
     ) as response:
-        release = json.load(response)
-    if release.get("draft") or release.get("prerelease"):
-        raise RuntimeError("The latest worker release is not stable.")
-    assets = {asset["name"]: asset for asset in release.get("assets", []) if isinstance(asset, dict)}
+        payload = json.load(response)
+    releases = payload if allow_preview_fallback else [payload]
+    release, assets = _select_worker_release(
+        releases,
+        system=system,
+        allow_preview_fallback=allow_preview_fallback,
+    )
+    print(f"Using complete MCP Sandbox worker release {release.get('tag_name', '<unknown>')}.")
     destination_root = RESOURCE_ROOT / "mcp-sandbox"
     shutil.rmtree(destination_root, ignore_errors=True)
     destination_root.mkdir(parents=True, exist_ok=True)
@@ -128,7 +189,7 @@ def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
             assets,
             suffix,
             system=system,
-            allow_legacy_metadata=allow_legacy_metadata,
+            allow_preview_fallback=allow_preview_fallback,
         )
         if archive_asset is not None and not any(name.endswith(suffix) for name in assets):
             # Preview validation may use the stable universal macOS worker
@@ -182,7 +243,7 @@ def _stage_worker(*, allow_legacy_metadata: bool = False) -> None:
                     "The worker release has incomplete signed update metadata: "
                     + ", ".join(missing_update_files)
                 )
-            if missing_update_files and not allow_legacy_metadata:
+            if missing_update_files and not allow_preview_fallback:
                 raise RuntimeError(
                     "The worker release is missing signed update metadata: "
                     + ", ".join(missing_update_files)
@@ -247,9 +308,9 @@ def main() -> None:
     parser.add_argument("--backend-only", action="store_true")
     parser.add_argument("--worker-only", action="store_true")
     parser.add_argument(
-        "--allow-legacy-worker-metadata",
+        "--allow-preview-worker-fallback",
         action="store_true",
-        help="Allow CI-only packaging when a released worker predates signed update metadata.",
+        help="Allow CI previews to use the newest older stable release with complete platform archives.",
     )
     args = parser.parse_args()
     if args.backend_only and args.worker_only:
@@ -259,7 +320,7 @@ def main() -> None:
     if not args.worker_only:
         _build_backend(args.backend_arch)
     if not args.backend_only:
-        _stage_worker(allow_legacy_metadata=args.allow_legacy_worker_metadata)
+        _stage_worker(allow_preview_fallback=args.allow_preview_worker_fallback)
     print(f"Prepared native backend and worker resources in {RESOURCE_ROOT}")
 
 
