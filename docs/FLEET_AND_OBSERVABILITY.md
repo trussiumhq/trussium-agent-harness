@@ -290,6 +290,38 @@ asset are not updated; the Harness does not switch to another node. This flow
 is implemented, but installed-package update and rollback validation remains a
 release gate.
 
+The default update policy is **Manual**. In Fleet, an owner can opt an
+individual worker into **Automatic** updates or set a **Maintenance window**
+with an IANA timezone and local start/end times. The Harness scheduler checks
+opted-in online workers once per minute. A maintenance window is start-inclusive
+and end-exclusive; a window whose end is earlier than its start spans midnight.
+Policy and attempt state persist with the local fleet registry. Workers marked
+offline are skipped; a worker that becomes unreachable during a dispatch is
+recorded as failed. Failed or up-to-date attempts are checked again after six
+hours. A queued attempt is
+reconciled against authenticated worker status before another update can start.
+If the Harness restarts during dispatch, an authenticated response showing no
+active worker update lets it mark an attempt stale after five minutes and retry
+after the normal six-hour backoff. A live worker update remains pending and is
+never duplicated.
+Changing the policy clears the previous attempt state.
+
+Automatic updates still use the same explicit worker identity, verified HTTPS,
+signed release manifest, platform match, and worker-side artifact verification
+as the manual flow. Offline workers are skipped, and unreachable update attempts
+are shown as failures in Fleet with a six-hour retry interval. The worker can defer activation while an MCP action
+is active. Its service restart briefly interrupts that worker. A restart or
+health-check failure must be confirmed against the installed package on each
+supported host before rollback reliability is claimed. The CLI update command
+remains an explicit manual operation. The local Harness API exposes
+`GET /api/nodes/{node_id}/updates/policy` and
+`PUT /api/nodes/{node_id}/updates/policy`. The PUT body accepts
+`{"mode":"manual"}`, `{"mode":"automatic"}`, or
+`{"mode":"maintenance_window","timezone":"America/Los_Angeles","start":"01:00","end":"05:00"}`.
+Automatic modes are rejected unless the registered endpoint uses HTTPS with a
+system-trusted certificate (or a configured trusted CA bundle). The Fleet API
+is same-origin protected and should only be called by the local Harness UI.
+
 The Harness exposes Prometheus text metrics at `/metrics`:
 
 | Metric | Meaning |
