@@ -121,7 +121,7 @@ def _verify_worker_binary(installer: Path) -> None:
     environment = os.environ.copy()
     environment["TRUSSIUM_UPDATE_PUBLIC_KEY"] = public_key
     result = subprocess.run(
-        [str(binary), "verify-update", str(manifest), str(binary)],
+        [str(binary), "verify-install", str(manifest), str(binary)],
         cwd=root,
         env=environment,
         capture_output=True,
