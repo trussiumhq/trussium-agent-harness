@@ -1,4 +1,5 @@
 import { CodeReview, type ReviewSource } from "./CodeReview";
+import { ImageGenerationLoader } from "./ImageGenerationLoader";
 import { TaskProgress } from "./TaskProgress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -3684,6 +3685,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   isCurrentRun
                   || cachedProgress
                 );
+                const activeRunModel = visibleRunContext?.model ?? selectedModel;
+                const isImageGenerationRun = Boolean(
+                  modelCapabilities[activeRunModel]?.image_generation
+                  || modelCapabilities[selectedModel]?.image_generation,
+                );
                 return (
                   <Fragment key={m.id}>
                     <div
@@ -3816,14 +3822,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                       );
                     })()}
                     {showProgressAfterMessage && (
-                      <TaskProgress
-                        maxSteps={selectedTarget === "cloud" ? 12 : 50}
-                        events={cachedProgress?.events ?? (isCurrentRun ? events : [])}
-                        elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : (isCurrentRun ? runTiming?.elapsedMs ?? 0 : 0)}
-                        isActive={isCurrentRun && visibleRunActive}
-                        isLight={isLight}
-                        updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
-                      />
+                      isCurrentRun && visibleRunActive && isImageGenerationRun ? (
+                        <ImageGenerationLoader
+                          elapsedMs={runTiming?.elapsedMs ?? 0}
+                          isLight={isLight}
+                        />
+                      ) : (
+                        <TaskProgress
+                          maxSteps={selectedTarget === "cloud" ? 12 : 50}
+                          events={cachedProgress?.events ?? (isCurrentRun ? events : [])}
+                          elapsedMs={cachedProgress ? Math.max(0, ((cachedProgress.events.at(-1)?._ts ?? 0) - (cachedProgress.events[0]?._ts ?? 0))) : (isCurrentRun ? runTiming?.elapsedMs ?? 0 : 0)}
+                          isActive={isCurrentRun && visibleRunActive}
+                          isLight={isLight}
+                          updatesInterrupted={visibleLiveSteps?.updatesInterrupted}
+                        />
+                      )
                     )}
                   </Fragment>
                 );
