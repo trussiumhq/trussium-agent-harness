@@ -1,0 +1,150 @@
+.image-gen-loader {
+  --px: 0;
+  --py: 0;
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  aspect-ratio: 4 / 3;
+  border-radius: 16px;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(120% 90% at 18% 15%, rgba(56, 189, 248, 0.16), transparent 55%),
+    radial-gradient(100% 85% at 82% 85%, rgba(99, 102, 241, 0.2), transparent 60%),
+    linear-gradient(155deg, #070b14 0%, #0d1424 55%, #090e1a 100%);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    0 14px 34px rgba(2, 6, 23, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  user-select: none;
+}
+
+.image-gen-loader--light {
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow:
+    0 14px 30px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.image-gen-loader__glow {
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(56, 189, 248, 0.14) 0%,
+    rgba(129, 140, 248, 0.08) 38%,
+    transparent 68%
+  );
+  filter: blur(18px);
+  animation: image-gen-glow 6s ease-in-out infinite alternate;
+}
+
+.image-gen-loader__layer {
+  position: absolute;
+  inset: -32px;
+  pointer-events: none;
+  will-change: transform, background-position;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.image-gen-loader__dots--far {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.26) 1.25px, transparent 1.35px);
+  background-size: 16px 16px;
+  transform: translate3d(calc(var(--px) * 6px), calc(var(--py) * 6px), 0);
+  animation: image-gen-drift-slow 18s linear infinite;
+}
+
+.image-gen-loader__dots--near {
+  background-image: radial-gradient(circle, rgba(125, 211, 252, 0.42) 1.6px, transparent 1.75px);
+  background-size: 24px 24px;
+  background-position: 8px 8px;
+  transform: translate3d(calc(var(--px) * 14px), calc(var(--py) * 14px), 0);
+  animation: image-gen-drift-fast 11s linear infinite;
+}
+
+.image-gen-loader__shimmer {
+  position: absolute;
+  inset: -40%;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(186, 230, 253, 0.06) 45%,
+    rgba(224, 242, 254, 0.14) 50%,
+    rgba(186, 230, 253, 0.06) 55%,
+    transparent 70%
+  );
+  animation: image-gen-shimmer 3.8s ease-in-out infinite;
+}
+
+.image-gen-loader__percent {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: rgba(226, 232, 240, 0.92);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(6px);
+}
+
+@keyframes image-gen-drift-slow {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 32px 16px;
+  }
+}
+
+@keyframes image-gen-drift-fast {
+  0% {
+    background-position: 8px 8px;
+  }
+  100% {
+    background-position: -40px -16px;
+  }
+}
+
+@keyframes image-gen-shimmer {
+  0% {
+    transform: translate3d(-38%, -10%, 0);
+  }
+  100% {
+    transform: translate3d(38%, 10%, 0);
+  }
+}
+
+@keyframes image-gen-glow {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-gen-loader__glow,
+  .image-gen-loader__dots--far,
+  .image-gen-loader__dots--near,
+  .image-gen-loader__shimmer {
+    animation: none;
+  }
+
+  .image-gen-loader__layer {
+    transition: none;
+    transform: none;
+  }
+}
