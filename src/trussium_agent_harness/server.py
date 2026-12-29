@@ -435,6 +435,10 @@ def create_app(
     async def health_live() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        return Response(status_code=204)
+
     @app.get("/api/projects")
     async def list_projects() -> list[ProjectRecord]:
         return active_store.list_projects()

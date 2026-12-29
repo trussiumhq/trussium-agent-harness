@@ -603,8 +603,16 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [sandboxBranchInput, setSandboxBranchInput] = useState("main");
   const requestCloudSandboxes = async (path: string, init?: RequestInit) => {
     const res = await fetch(`${API_BASE}/api/sandboxes${path}`, init);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Could not access the hosted sandbox service.");
+    const data = await res.json().catch(() => null) as { detail?: string; sandboxes?: typeof cloudSandboxes } | null;
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(data?.detail || "Sign in or check access to view hosted sandboxes.");
+      }
+      throw new Error(data?.detail || `Could not access the hosted sandbox service (${res.status}).`);
+    }
+    if (!data) {
+      throw new Error("The hosted sandbox service returned an unexpected response.");
+    }
     return data;
   };
   const refreshCloudSandboxes = async () => {
@@ -1411,7 +1419,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
       const res = await fetch(`${API_BASE}/api/skills${qs}`);
       if (!res.ok) {
-        setSkillsError(`Failed to load skills (${res.status})`);
+        if (res.status === 401 || res.status === 403) {
+          setSkillsError("Sign in or check access to view skills.");
+        } else {
+          setSkillsError(`Failed to load skills (${res.status})`);
+        }
         return;
       }
       const data = (await res.json()) as { skills?: SkillTrustRecord[] };
@@ -2629,9 +2641,17 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         .workbench-composer textarea::placeholder { color: ${isLight ? "#64748b" : "#94a3b8"}; opacity: 1; }
         .workbench-composer:focus-within { border-color: ${isLight ? "#60a5fa" : "#3b82f6"} !important; box-shadow: 0 0 0 3px ${isLight ? "rgba(59,130,246,.12)" : "rgba(59,130,246,.16)"}; }
         .workbench-composer { box-shadow: 0 8px 24px ${isLight ? "rgba(30,64,175,.06)" : "rgba(2,6,23,.28)"}; }
-        @media (min-width: 961px) and (max-width: 1200px) {
+        @media (min-width: 961px) and (max-width: 1440px) {
           .workbench-shell[data-browser-open="true"] .empty-workbench-cards { grid-template-columns: 1fr !important; max-width: 360px; margin-inline: auto; }
           .workbench-shell[data-browser-open="true"] .workbench-composer { width: calc(100% - 28px) !important; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar { grid-template-columns: minmax(0, 1fr) auto !important; gap: 8px; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .composer-quick-actions { grid-column: 1; grid-row: 1; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .run-model-menu { grid-column: 1 / 3; grid-row: 2; width: 100%; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .run-reasoning-menu { grid-column: 1 / 3; grid-row: 3; width: 100%; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .run-option-trigger { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .run-details-control { grid-column: 1; grid-row: 4; justify-self: start; }
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .composer-submit-button,
+          .workbench-shell[data-browser-open="true"] .composer-toolbar .composer-stop-button { grid-column: 2; grid-row: 4; }
         }
         .workbench-header {
           padding: 12px 0 10px;
@@ -5337,8 +5357,11 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               return <section key={name} className={`settings-provider-card${enabledProviders[name] ? "" : " is-disabled"}`}><div><strong>{name}</strong><input type="checkbox" checked={Boolean(enabledProviders[name])} onChange={(e) => { const next = { ...enabledProviders, [name]: e.target.checked }; setEnabledProviders(next); localStorage.setItem("trussium_enabled_providers", JSON.stringify(next)); }} aria-label={`Enable ${name}`} /></div><p>{description}</p><button type="button" onClick={() => setConfiguredProvider(configuredProvider === name ? null : name)} aria-expanded={configuredProvider === name}>Configure</button>{configuredProvider === name && (name === "Cloudflare Workers AI" ? <div className="settings-provider-config"><label>Account ID<input type="text" placeholder="32-char Account ID" value={settings?.cf_account_id || ""} onChange={(e) => settings && setSettings({ ...settings, cf_account_id: e.target.value })} /></label><label>API token<input type="password" placeholder={settings?.cf_api_token_configured ? "Saved token is configured" : "Cloudflare API token"} value={settings?.cf_api_token || ""} onChange={(e) => setSecretSetting("cf_api_token", e.target.value)} /></label>{settings?.cf_api_token_configured && <button type="button" onClick={() => clearSecretSetting("cf_api_token")}>Clear saved token</button>}</div> : name === "Ollama (Local)" ? <label className="settings-provider-config">Ollama Base URL<input type="text" placeholder="http://127.0.0.1:11434/v1" defaultValue="http://127.0.0.1:11434/v1" /></label> : secretKey && configuredKey ? <div className="settings-provider-config"><label>{name} API key<input type="password" placeholder={isSecretConfigured ? "Saved key is configured" : `${name} API key`} value={(settings?.[secretKey] as string | undefined) || ""} onChange={(e) => setSecretSetting(secretKey, e.target.value)} /></label>{isSecretConfigured && <button type="button" onClick={() => clearSecretSetting(secretKey)}>Clear saved key</button>}</div> : null)}</section>;
             })}
           </div>}
-          {settingsSection === "runtime" && <div className="settings-runtime-cards" aria-label="Execution targets">
-            {[['Local', 'Run the agent harness on this machine.', 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', authStatus.signed_in ? 'Signed in' : 'Sign in required'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}
+          {settingsSection === "runtime" && (() => {
+            const hasRuntimeIssue = serviceIssues.some((i) => /runtime/i.test(i.service) || /runtime/i.test(i.message));
+            const hasMcpIssue = serviceIssues.some((i) => /mcp|sandbox/i.test(i.service) || /mcp|sandbox/i.test(i.message));
+            return <div className="settings-runtime-cards" aria-label="Execution targets">
+            {[['Local', 'Run the agent harness on this machine.', hasRuntimeIssue ? 'Offline' : 'Ready'], ['Cloud API', 'Execute agents through the hosted Trussium API.', authStatus.signed_in ? 'Signed in' : 'Sign in required'], ['Hosted MCP', 'Use the protected hosted Model Context Protocol service.', hasMcpIssue ? 'Unavailable' : 'Available']].map(([name, description, status], index) => <section key={name} className={`settings-runtime-card${index === 0 ? ' is-selected' : ''}`}><div className="settings-runtime-card__header"><strong>{name}</strong><span>{status}</span></div><p>{description}</p>{index > 0 && <input aria-label={`${name} endpoint`} value={index === 1 ? settings!.trussium_url : settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, ...(index === 1 ? { trussium_url: e.target.value } : { mcp_sandbox_url: e.target.value }) })} />}</section>)}
             <section className="settings-runtime-card" aria-label="Default execution mode">
               <div className="settings-runtime-card__header"><strong>Default execution mode</strong><span>{executionMode === "auto" ? "Automatic" : executionMode === "cloud" ? "Cloud" : "Local"}</span></div>
               <p>Automatic uses Trussium Cloud while you’re signed in and Local while signed out. Project and per-run choices take precedence; Cloud will not silently fall back to Local.</p>
@@ -5350,16 +5373,21 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
               </label>
             </section>
             <div className="settings-runtime-options"><label>Execution timeout<input type="number" defaultValue={300} min={1} /></label><label>Approval mode<select value={settings!.approval_mode} onChange={(e) => setSettings({ ...settings!, approval_mode: e.target.value })}><option value="prompt">Ask before running</option><option value="auto">Automatic</option><option value="deny_side_effects">Deny side effects</option></select></label></div>
-          </div>}
+          </div>;
+          })()}
           {settingsSection === "models" && <section className="settings-models-list" aria-label="Enabled models">
             <div className="settings-models-list__header"><div><h4>Enabled models</h4><p>Models available to the harness, in priority order.</p></div><button type="button">＋ Enable model</button></div>
             {availableModels.filter((model) => model && model !== "auto").slice(0, 6).map((model) => { const isEnabled = enabledModels ? enabledModels.includes(model) : true; return <div className={`settings-model-row${isEnabled ? "" : " is-disabled"}`} key={model}><span className="settings-model-grip">⠿</span><strong>{model}</strong><span className="settings-model-provider">Trussium provider</span><span className="settings-model-capability">Chat · Code · Vision</span><button type="button" onClick={() => { const current = enabledModels || availableModels.filter((candidate) => candidate && candidate !== "auto"); const next = isEnabled ? current.filter((candidate) => candidate !== model) : [...current, model]; setEnabledModels(next); localStorage.setItem("trussium_enabled_models", JSON.stringify(next)); }} className="settings-model-toggle">{isEnabled ? "✓ Enabled" : "Enable"}</button><button type="button" aria-label={`More actions for ${model}`}>•••</button></div>; })}
           </section>}
-          {settingsSection === "general" && <section className="settings-general-cards" aria-label="General workspace settings">
+          {settingsSection === "general" && (() => {
+            const hasRuntimeIssue = serviceIssues.some((i) => /runtime/i.test(i.service) || /runtime/i.test(i.message));
+            const hasMcpIssue = serviceIssues.some((i) => /mcp|sandbox/i.test(i.service) || /mcp|sandbox/i.test(i.message));
+            return <section className="settings-general-cards" aria-label="General workspace settings">
             <div className="settings-general-card"><div><strong>Workspace</strong><span>Active harness workspace</span></div><input value={activeProject?.name || "Default workspace"} readOnly /></div>
-            <div className="settings-general-card"><div><strong>MCP connection</strong><span>Connect to an external Model Context Protocol server.</span></div><input value={settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, mcp_sandbox_url: e.target.value })} aria-label="MCP URL" /><div className="settings-card-status">● Connected</div></div>
-            <div className="settings-general-card"><div><strong>Local runtime</strong><span>Run agents on your local runtime environment.</span></div><input value="/usr/local/trussium-runtime" readOnly aria-label="Runtime path" /><div className="settings-card-status">● Ready</div></div>
-          </section>}
+            <div className="settings-general-card"><div><strong>MCP connection</strong><span>Connect to an external Model Context Protocol server.</span></div><input value={settings!.mcp_sandbox_url} onChange={(e) => setSettings({ ...settings!, mcp_sandbox_url: e.target.value })} aria-label="MCP URL" /><div className="settings-card-status" style={hasMcpIssue ? { color: "#f59e0b" } : undefined}>● {hasMcpIssue ? "Unreachable" : "Connected"}</div></div>
+            <div className="settings-general-card"><div><strong>Local runtime</strong><span>Run agents on your local runtime environment.</span></div><input value="/usr/local/trussium-runtime" readOnly aria-label="Runtime path" /><div className="settings-card-status" style={hasRuntimeIssue ? { color: "#f59e0b" } : undefined}>● {hasRuntimeIssue ? "Offline" : "Ready"}</div></div>
+          </section>;
+          })()}
           {settingsSection === "account" && <section className="settings-account-page" aria-label="Account settings">
             <div className="settings-account-hero"><div><h3>Trussium Cloud account</h3><p>Manage identity, plan access, and local session security.</p></div>{authStatus.signed_in ? <span className="settings-status-good">● Signed in</span> : <div style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ color: "#b45309", fontWeight: 700 }}>● {authStatus.auth_error === "expired" ? "Session expired" : "Not signed in"}</span><button type="button" className="account-signin-btn" onClick={() => { const cb = `${window.location.origin}/api/auth/callback`; window.open(`https://trussiumhq.com/?cli_callback=${encodeURIComponent(cb)}`, "_blank"); }} style={{ padding: "7px 11px", borderRadius: 7, border: 0, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 700 }}>Sign in</button></div>}</div>
             <div className="settings-account-grid">
