@@ -739,15 +739,6 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     return () => { current = false; };
   }, [selectedFleetNodeId, fleetNodes]);
   useEffect(() => {
-    if (settingsOpen && settingsSection === "fleet") {
-      void refreshFleetNodes();
-      void refreshCloudSandboxes();
-      void refreshGithubConnector();
-    } else if (settingsOpen && settingsSection === "providers") {
-      void refreshGithubConnector();
-    }
-  }, [settingsOpen, settingsSection]);
-  useEffect(() => {
     if (!settingsOpen || settingsSection !== "fleet") return;
     const timer = window.setInterval(() => { void refreshFleetNodes(); }, 30000);
     return () => window.clearInterval(timer);
@@ -1143,6 +1134,20 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       })
       .catch(() => {});
   }, []);
+  useEffect(() => {
+    if (settingsOpen && settingsSection === "fleet") {
+      void refreshFleetNodes();
+      if (authStatus.signed_in) {
+        void refreshCloudSandboxes();
+      } else {
+        setCloudSandboxes([]);
+        setCloudSandboxError("Sign in to provision and manage hosted sandboxes.");
+      }
+      void refreshGithubConnector();
+    } else if (settingsOpen && settingsSection === "providers") {
+      void refreshGithubConnector();
+    }
+  }, [settingsOpen, settingsSection, authStatus.signed_in]);
 
   const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
   const [telemetry, setTelemetry] = useState<ProviderTelemetry | null>(null);
@@ -4811,7 +4816,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                           <span role="status" style={{ fontSize: 10, color: registrationStatus.color }}>{registrationStatus.label}</span>
                         </div>
                       </div>
-                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetPairingCode(""); setFleetMessage(node.endpoint.startsWith("https://") ? `Enter the short-lived code shown locally on ${node.hostname}. Pairing requires a system-trusted TLS certificate valid for the discovered endpoint and verifies the stable node identity.` : `${registeredNode ? "Re-enter" : "Enter"} this node’s credentials. Secure one-time pairing requires HTTPS; HTTP remains a manual trusted-LAN path.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : node.endpoint.startsWith("https://") ? "Pair securely" : registeredNode ? "Reconnect manually" : "Connect manually"}</button>
+                      <button type="button" disabled={alreadyConnected} onClick={() => { setFleetNodeIdInput(node.node_id); setFleetMcpUrlInput(node.endpoint); setFleetConnectCandidate(node.node_id); setFleetConnectHostname(node.hostname); setFleetAllowInsecureHttp(false); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetPairingCode(""); setFleetMessage(node.endpoint.startsWith("https://") ? `Enter the short-lived code shown locally on ${node.hostname}. Pairing requires a system-trusted TLS certificate valid for the discovered endpoint and verifies the stable node identity.` : `${registeredNode ? "Re-enter" : "Enter"} this node’s credentials. Secure one-time pairing requires HTTPS; HTTP remains a manual trusted-LAN path.`); document.getElementById("fleet-add-computer")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} style={{ padding: "8px 12px", borderRadius: 8, border: 0, background: alreadyConnected ? "rgba(148,163,184,0.16)" : "#2563eb", color: alreadyConnected ? "#94a3b8" : "white", fontWeight: 650, fontSize: 11, cursor: alreadyConnected ? "not-allowed" : "pointer" }}>{alreadyConnected ? "Connected" : node.endpoint.toLowerCase().startsWith("https://") ? "Pair securely" : registeredNode ? "Reconnect manually" : "Connect manually"}</button>
                     </article>;
                   })}
                 </section>
@@ -4872,7 +4877,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   </>}
                 </section>
                 <div style={{ display: "grid", gap: 8 }}>
-                  {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target.</div> : fleetNodes.map((n) => (
+                  {fleetNodes.length === 0 ? <div style={{ padding: 16, border: "1px dashed rgba(148,163,184,0.35)", borderRadius: 10, color: "#94a3b8", fontSize: 12 }}>No computers connected yet. Add one above to make it available as an explicit run target. <span style={{ display: "block", marginTop: 6, fontSize: 11 }}>Select a discovered HTTPS computer above to pair with a one-time code; worker update policies appear on each connected computer card.</span></div> : fleetNodes.map((n) => (
                     <article key={n.node_id} className="fleet-node-card" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center", padding: 12, border: `1px solid ${isLight ? "#cbd5e1" : "rgba(148,163,184,0.36)"}`, borderRadius: 10, background: isLight ? "#ffffff" : "rgba(15,23,42,0.45)", color: isLight ? "#0f172a" : "#f8fafc" }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 650, fontSize: 13 }}><span>{n.node_id}</span><span aria-label={n.connection_state ?? (n.online ? "connected" : "offline")} style={{ fontSize: 10, padding: "3px 8px", borderRadius: 999, background: n.online ? "rgba(34,197,94,0.13)" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "rgba(239,68,68,0.14)" : "rgba(148,163,184,0.15)", color: n.online ? "#4ade80" : n.connection_state === "authentication_failed" || n.connection_state === "identity_mismatch" ? "#fca5a5" : "#94a3b8" }}>{n.online ? "Connected" : n.connection_state === "authentication_failed" ? "Authentication failed" : n.connection_state === "identity_mismatch" ? "Identity mismatch" : "Offline"}</span></div>
