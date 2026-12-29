@@ -91,12 +91,18 @@ test("image generation run shows parallax dot-matrix loader with percentage and 
     });
   });
 
-  await page.route("**/api/runs", async (route) => {
-    if (route.request().method() === "POST") {
-      await route.fulfill({ status: 201, json: { id: runId } });
-      return;
-    }
-    await route.continue();
+  await page.route("**/api/image/generate", async (route) => {
+    await eventsGate;
+    runCompleted = true;
+    await route.fulfill({
+      status: 200,
+      json: {
+        provider: "cloudflare",
+        model: imageModel,
+        session_id: sessionId,
+        image: { image_media_type: "image/png", image_data: TINY_PNG_BASE64 },
+      },
+    });
   });
 
   await page.route(`**/api/runs/${runId}/events`, async (route) => {
