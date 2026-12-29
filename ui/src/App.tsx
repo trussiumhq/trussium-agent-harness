@@ -159,6 +159,12 @@ function renderMessageContent(content: string, isLight: boolean): ReactNode {
   } catch {
     // Plain text or a markdown/data URI follows below.
   }
+  const mdImg = value.match(/!\[[^\]]*\]\((data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+))\)/i);
+  if (!data && mdImg) {
+    mediaType = mdImg[2];
+    data = mdImg[3].replace(/\s+/g, "");
+    text = "";
+  }
   const dataUri = value.match(/data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
   if (!data && dataUri) {
     mediaType = dataUri[1];
@@ -1763,6 +1769,90 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       updateGoal("");
       if (!goalText) return;
     }
+    const activeImageModel = workspaceModel || activeProject?.coding_model || settings?.coding_model || "";
+    const isCloudflareImageModel = Boolean(
+      activeImageModel.startsWith("@cf/")
+      && (
+        modelCapabilities[activeImageModel]?.image_generation
+        || /flux|phoenix|lucid|stable-diffusion|image/i.test(activeImageModel)
+      )
+    );
+    if (isCloudflareImageModel) {
+      const acceptedRunId = `cf-img-${Date.now()}`;
+      const runStartedAt = performance.now();
+      submissionPhase.current = "active";
+      setIsSubmitting(false);
+      setIsRunActive(true);
+      setRunTiming({ runId: acceptedRunId, startedAt: runStartedAt, elapsedMs: 0 });
+      setLiveRunSteps({ scope, sessionId: activeSessionId, runId: acceptedRunId, events: [] });
+      setRunStatus("Running...");
+      setRunId(acceptedRunId);
+      if (activeSessionId) {
+        const optimistic: AcceptedConversationPrompt = {
+          id: nextPromptDisplayId.current--,
+          scope,
+          session_id: activeSessionId,
+          run_id: acceptedRunId,
+          role: "user",
+          content: submittedGoal,
+          created_at: new Date().toISOString(),
+        };
+        setAcceptedPrompts((current) => [
+          ...current.filter((prompt) => prompt.session_id !== activeSessionId || prompt.run_id !== acceptedRunId),
+          optimistic,
+        ].slice(-maxAcceptedConversationPrompts));
+      }
+      if (visibleComposerScope.current === scope && latestGoal.current === draft) {
+        updateGoal("");
+      }
+      try {
+        const imgRes = await fetch(`${API_BASE}/api/image/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: submittedGoal,
+            model: activeImageModel,
+            session_id: activeSessionId || null,
+            project_id: activeProjectId || null,
+          }),
+        });
+        if (!mounted.current) return;
+        if (!imgRes.ok) {
+          const errBody = await imgRes.json().catch(() => ({}));
+          const detail = typeof errBody?.detail === "string" ? errBody.detail : `HTTP ${imgRes.status}`;
+          setSubmissionMessage(`Image generation failed (${detail}).`);
+          setRunStatus("Error");
+          setIsRunActive(false);
+          submissionPhase.current = "idle";
+          return;
+        }
+        const imgData = (await imgRes.json()) as { session_id?: string };
+        const targetSessionId = imgData.session_id || activeSessionId;
+        if (targetSessionId && targetSessionId !== activeSessionId) {
+          setActiveSessionId(targetSessionId);
+        }
+        if (targetSessionId) {
+          const msgRes = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(targetSessionId)}/messages`);
+          if (msgRes.ok) {
+            const rows = (await msgRes.json()) as SessionMessage[];
+            setSessionTranscript({ sessionId: targetSessionId, messages: rows });
+          }
+        }
+        setRunStatus("Finished");
+      } catch {
+        if (mounted.current) {
+          setSubmissionMessage("Image generation request failed. Check Cloudflare Workers AI credentials.");
+          setRunStatus("Error");
+        }
+      } finally {
+        if (mounted.current) {
+          setIsRunActive(false);
+          submissionPhase.current = "idle";
+        }
+      }
+      return;
+    }
+
     let acceptedRunId: string;
     try {
       const res = await fetch(`${API_BASE}/api/runs`, {

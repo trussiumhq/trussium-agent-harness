@@ -934,7 +934,6 @@ def create_app(
         active_store.append_session_message(session_id, role="user", content=prompt, run_id=record.id)
         active_store.append_session_message(
             session_id, role="assistant", content=answer, run_id=record.id,
-            attachments=[{"name": f"generated-image.{media_type.split('/')[1] or 'jpg'}", "media_type": media_type, "data": img_b64}],
         )
         return {"provider": "cloudflare", "model": cf_model, "session_id": session_id, "image": {"image_data": img_b64, "image_media_type": media_type}}
 
