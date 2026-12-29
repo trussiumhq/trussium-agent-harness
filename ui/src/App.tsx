@@ -1141,7 +1141,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         void refreshCloudSandboxes();
       } else {
         setCloudSandboxes([]);
-        setCloudSandboxError("Sign in to provision and manage hosted sandboxes.");
+        setCloudSandboxError("");
       }
       void refreshGithubConnector();
     } else if (settingsOpen && settingsSection === "providers") {
@@ -4758,6 +4758,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     }} style={{ padding: "7px 14px", borderRadius: 8, border: 0, background: "#2563eb", color: "white", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Provision sandbox</button>
                   </div>
                   {cloudSandboxLoading && <div role="status">Loading hosted sandboxes…</div>}
+                  {!authStatus.signed_in && !cloudSandboxError && !cloudSandboxLoading && <div role="status" style={{ fontSize: 12, color: fleetMutedText }}>Sign in to provision and manage hosted sandboxes.</div>}
                   {cloudSandboxError && <div role="alert">{cloudSandboxError} <button type="button" onClick={() => void refreshCloudSandboxes()}>Retry</button></div>}
                   {cloudSandboxes.map((s) => (
                     <div key={s.sandbox_id} className="fleet-cloud-sandbox-row" style={{ fontSize: 12, paddingTop: 4 }}>
