@@ -401,7 +401,7 @@ def create_app(
         value.strip()
         for value in os.environ.get(
             "TRUSSIUM_HARNESS_UI_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173,tauri://localhost",
+            "http://localhost:5173,http://127.0.0.1:5173,tauri://localhost,http://tauri.localhost,https://tauri.localhost",
         ).split(",")
         if value.strip()
     ]
@@ -2384,7 +2384,9 @@ def create_app(
                 )
         if node.get("update_policy") != policy:
             node["update_policy"] = policy
-            node.pop("update_attempt", None)
+            attempt = node.get("update_attempt")
+            if not (isinstance(attempt, dict) and attempt.get("state") in {"starting", "queued", "downloading", "activating"}):
+                node.pop("update_attempt", None)
             _save_fleet_nodes(fleet_nodes)
         return {"node_id": node_id, "policy": policy, "last_attempt": node.get("update_attempt")}
 

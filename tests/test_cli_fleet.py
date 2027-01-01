@@ -247,3 +247,56 @@ def test_fleet_update_status_uses_harness_proxy_without_exposing_credentials(
     assert "secret-worker-token-should-not-print" not in output
     assert "secret-approval-should-not-print" not in output
 
+
+def test_fleet_commands_url_quote_node_id_and_guard_partial_dicts(
+    monkeypatch: Any, capsys: Any
+) -> None:
+    requested: list[tuple[str, str]] = []
+
+    class FakeResponse:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def get(self, path: str, **_kwargs: Any) -> FakeResponse:
+            requested.append(("GET", path))
+            if path == "/health/live":
+                return FakeResponse({"status": "ok"})
+            return FakeResponse({"state": "idle"})
+
+        def post(self, path: str, **_kwargs: Any) -> FakeResponse:
+            requested.append(("POST", path))
+            return FakeResponse({"version": "1.2.3"})
+
+        def delete(self, path: str, **_kwargs: Any) -> FakeResponse:
+            requested.append(("DELETE", path))
+            return FakeResponse({})
+
+    monkeypatch.setattr(cli_mod.httpx, "Client", FakeClient)
+    node_id = "worker/with spaces#1"
+    encoded = "worker%2Fwith%20spaces%231"
+    assert cli_mod.main(["fleet", "update-status", node_id]) == 0
+    assert cli_mod.main(["fleet", "update", node_id, "--confirm"]) == 0
+    assert cli_mod.main(["fleet", "disconnect", node_id]) == 0
+    output = capsys.readouterr().out
+    assert ("GET", f"/api/nodes/{encoded}/updates/status") in requested
+    assert ("POST", f"/api/nodes/{encoded}/updates") in requested
+    assert ("DELETE", f"/api/nodes/{encoded}") in requested
+    assert "version unknown" in output
+    assert "Update queued for worker/with spaces#1: 1.2.3 (queued, id unknown)." in output
+

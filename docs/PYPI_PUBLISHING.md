@@ -9,7 +9,7 @@ secrets.
 
 ## Trusted Publisher configuration
 
-The pending Trusted Publisher is configured for the `trussium-agent-harness`
+The Trusted Publisher is configured for the `trussium-agent-harness`
 project with these values:
 
 - Owner: `trussiumhq`

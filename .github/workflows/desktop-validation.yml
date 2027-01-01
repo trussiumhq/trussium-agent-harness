@@ -156,6 +156,7 @@ jobs:
           pkgutil --payload-files "$pkg" | grep -F 'resources/native/macos/arm64/trussium-agent-harness'
           pkgutil --payload-files "$pkg" | grep -F 'resources/native/macos/x86_64/trussium-agent-harness'
           pkgutil --payload-files "$pkg" | grep -F 'resources/native/mcp-sandbox/arm64/trussium-mcp-sandbox-rs'
+          pkgutil --payload-files "$pkg" | grep -F 'resources/native/mcp-sandbox/x86_64/trussium-mcp-sandbox-rs'
           test -f "$pkg"
       - uses: actions/upload-artifact@v4
         with:

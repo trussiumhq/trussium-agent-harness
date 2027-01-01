@@ -1,6 +1,6 @@
 # Fleet and package validation record
 
-Updated: 2026-12-24
+Updated: 2026-12-31
 
 This record distinguishes verified local and CI behavior from physical-network
 cases that still need testing. See the [Fleet guide](FLEET_AND_OBSERVABILITY.md)
@@ -37,11 +37,34 @@ for discovery and trust decisions.
   two-node fleet integration. The macOS package check ran for 7m48s and
   succeeded; this validates the CI package path, not macOS 11.7.4 runtime
   compatibility.
+- Harness PR [#344](https://github.com/trussiumhq/trussium-agent-harness/pull/344)
+  switched local worker setup verification to the first-install verification
+  command; PR [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347)
+  added configurable signed worker update policies; PRs
+  [#348](https://github.com/trussiumhq/trussium-agent-harness/pull/348) and
+  [#349](https://github.com/trussiumhq/trussium-agent-harness/pull/349) restored
+  desktop packaging CI and kept the macOS `.app` bundle for `pkgbuild`.
+- Harness PRs [#352](https://github.com/trussiumhq/trussium-agent-harness/pull/352)
+  and [#353](https://github.com/trussiumhq/trussium-agent-harness/pull/353)
+  fixed UI favicon, 403 handling, live status indicators, narrow-pane layout,
+  signed-out cloud sandbox gating, and Fleet pairing/update hints; PR
+  [#354](https://github.com/trussiumhq/trussium-agent-harness/pull/354) declared
+  the `trussium` console script entry point.
 - Sandbox PR [#93](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/93)
   merged. Its post-merge run [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
   passed all 10 jobs: Linux and Windows Rust tests, quality, container/Kubernetes,
   browser contract, CPU/Rust two-node Harness integration, and optional desktop
   builds on Linux, Windows, and macOS 15 Intel.
+- Sandbox PR [#47](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/47)
+  moved mDNS advertising outside the async lifespan; PR
+  [#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94) refreshed
+  the worker release validation record; PR
+  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) ran the
+  arm64 macOS PKG install smoke test on Apple Silicon; PR
+  [#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97) added
+  `set-tls` to the worker management scripts; release
+  [`v0.21.2`](https://github.com/trussiumhq/trussium-mcp-sandbox/releases/tag/v0.21.2)
+  published on 2026-12-28.
 - Release workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
   completed its Linux and Windows package jobs and macOS 11+ Intel and arm64
   signed-worker release jobs. The Intel PKG install/smoke test passed on a

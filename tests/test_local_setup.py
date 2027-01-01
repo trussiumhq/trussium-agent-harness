@@ -68,6 +68,7 @@ def test_worker_binary_verification_uses_first_install_command(monkeypatch, tmp_
     assert command == [str(binary), "verify-install", str(manifest), str(binary)]
     assert kwargs["env"]["TRUSSIUM_UPDATE_PUBLIC_KEY"] == "A" * 43
     assert kwargs["check"] is False
+    assert kwargs["timeout"] == 30
 
 
 def test_worker_binary_verification_rejects_invalid_signed_release(monkeypatch, tmp_path: Path):

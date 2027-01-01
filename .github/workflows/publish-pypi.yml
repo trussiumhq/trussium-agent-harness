@@ -53,5 +53,13 @@ jobs:
         run: python -m build
       - name: Validate distributions
         run: python -m twine check dist/*
+      - name: Smoke-test built wheel in clean venv
+        run: |
+          python -m venv .smoke-venv
+          wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
+          test -n "$wheel"
+          .smoke-venv/bin/pip install --disable-pip-version-check "$wheel"
+          .smoke-venv/bin/trussium --help > /dev/null
+          .smoke-venv/bin/python -c "from trussium_agent_harness.server import create_app; create_app()"
       - name: Publish to PyPI with trusted publishing
         uses: pypa/gh-action-pypi-publish@release/v1

@@ -234,12 +234,13 @@ node authentication, and selected-node dispatch on that machine; it does not
 replace physical-device testing. A real Wi-Fi test with the internet gateway
 disconnected is still required before claiming that environment is validated.
 See the Sandbox
-[fleet setup guide](https://docs.trussiumhq.com/task-guides/mcp-sandbox/fleet-setup/)
+[fleet setup guide](https://docs.trussiumhq.com/sandbox/FLEET_SETUP/)
 for host firewall and listening requirements.
 
 Use HTTPS for node credentials and tool traffic where possible. The Sandbox
 accepts TLS when configured with both `SANDBOX_TLS_CERTFILE` and
-`SANDBOX_TLS_KEYFILE`; the certificate and its issuing CA must be trusted by the
+`SANDBOX_TLS_KEYFILE` (or on an installed worker via `manage-worker.sh set-tls` /
+`manage-worker.ps1 set-tls`); the certificate and its issuing CA must be trusted by the
 Harness host and the certificate name must match the DNS-SD endpoint hostname
 shown in the discovered endpoint. The Sandbox advertises HTTPS when TLS is
 configured. Otherwise discovered endpoints use HTTP: the bearer token and tool
