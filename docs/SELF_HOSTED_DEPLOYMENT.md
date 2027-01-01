@@ -12,8 +12,8 @@ This guide covers deploying **Trussium Agent Harness** and its companion service
 
 ## Prerequisites
 
-- **Python**: 3.12+ (with `uv` or `venv`) for the Harness service
-- **Rust**: 1.86+ and Cargo for building the MCP Sandbox from source
+- **Python**: 3.11+ (with `uv` or `venv`) for the Harness service
+- **Rust**: 1.88+ and Cargo for building the MCP Sandbox from source
 - **Node.js**: 20+ (only needed if rebuilding `ui/` from source)
 - **Ollama** (optional, for local models such as `qwen2.5-coder:7b` and `qwen3-vl:2b`)
 
@@ -24,7 +24,7 @@ git clone https://github.com/trussiumhq/trussium-agent-harness.git
 cd trussium-agent-harness
 uv venv .venv
 uv pip install --python .venv/bin/python fastapi uvicorn httpx pydantic python-multipart websockets \
-  git+https://github.com/trussiumhq/trussium-python.git
+  'zeroconf>=0.132.0,<1.0' 'trussium-sdk>=0.3.0'
 
 # Optional: rebuild the static UI bundle
 cd ui && npm ci && npm run build && cd ..
@@ -95,7 +95,7 @@ instead of hard-coding a version. Each release includes:
 - a hosted-UI archive (`.tar.gz` and `.zip`) containing the built UI and hosting configuration.
 
 The hosted UI is platform-independent. The harness runtime is Python-based, so
-install it from the source archive on macOS, Linux, or Windows with Python 3.12+
+install it from the source archive on macOS, Linux, or Windows with Python 3.11+
 and the dependencies listed below.
 
 Native installer signing and release setup is documented in

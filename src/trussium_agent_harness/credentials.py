@@ -4,8 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
+
+_ALLOWED_KEYRING_BACKENDS = {
+    "keyring.backends.macOS",
+    "keyring.backends.Windows",
+    "keyring.backends.SecretService",
+    "keyring.backends.chainer",
+    "keyring.backends.kwallet",
+}
 
 
 class CloudCredentialStore:
@@ -23,19 +32,22 @@ class CloudCredentialStore:
         self._override = os.environ.get("TRUSSIUM_CREDENTIALS_PATH", "").strip()
         self.path = Path(self._override) if self._override else path or Path.home() / ".trussium" / "credentials.json"
         self._keyring = keyring_module
+        self._backend_module = ""
         if self._keyring is not None:
-            self._backend_module = "keyring.backends.macOS"
-        else:
-            self._backend_module = ""
+            try:
+                backend = self._keyring.get_keyring()
+                module = type(backend).__module__
+                if isinstance(module, str):
+                    self._backend_module = module
+            except Exception:
+                self._backend_module = ""
         if not self._override and self._keyring is None:
             try:
                 import keyring
 
                 backend = keyring.get_keyring()
                 backend_module = backend.__class__.__module__
-                if getattr(backend, "priority", 0) > 0 and backend_module in {
-                    "keyring.backends.macOS", "keyring.backends.Windows", "keyring.backends.SecretService",
-                }:
+                if getattr(backend, "priority", 0) > 0 and backend_module in _ALLOWED_KEYRING_BACKENDS:
                     self._keyring = keyring
                     self._backend_module = backend_module
             except Exception:
@@ -96,7 +108,32 @@ class CloudCredentialStore:
             self.path.parent.chmod(0o700)
         except OSError:
             pass
-        self.path.write_text(serialized, encoding="utf-8")
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.path.parent,
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except OSError:
+                    pass
+                tmp.write(serialized)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, self.path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         try:
             self.path.chmod(0o600)
         except OSError:

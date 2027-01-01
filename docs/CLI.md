@@ -1,7 +1,7 @@
 # Trussium terminal UI
 
 The `trussium-agent-harness` package is published on PyPI. Install it with
-Python 3.12 or newer, then start the service and terminal client:
+Python 3.11 or newer, then start the service and terminal client:
 
 ```bash
 python -m pip install --upgrade trussium-agent-harness
@@ -72,8 +72,10 @@ node or select a run target. `pair NODE_ID` refreshes discovery, requires the
 node to appear in that scan, and prompts for the short-lived code displayed
 locally by the Sandbox's `pair-code` command. The code is not accepted as a
 command-line argument, so it is not written to shell history. Pairing requires
-HTTPS with a system-trusted certificate whose SAN matches the discovered
-endpoint. The CLI delegates claim, authenticated node identity verification,
+HTTPS with a trusted certificate whose SAN matches the discovered endpoint
+(configure TLS on an installed worker with `manage-worker.sh set-tls` /
+`manage-worker.ps1 set-tls`, and set `TRUSSIUM_WORKER_CA_BUNDLE` on the Harness
+when using a private CA). The CLI delegates claim, authenticated node identity verification,
 credential storage, and redaction to the Harness API. It never prompts for or
 prints the permanent node bearer token or approval secret.
 

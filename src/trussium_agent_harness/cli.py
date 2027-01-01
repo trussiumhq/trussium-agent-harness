@@ -8,12 +8,14 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
+import shutil
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
-import subprocess
 import textwrap
 from getpass import getpass
 
@@ -47,11 +49,27 @@ def _checksum_names() -> tuple[str, ...]:
     return (f"SHA256SUMS-{system}.txt", "SHA256SUMS", "checksums.txt")
 
 
+def _expected_sha256(lines: list[str], asset_name: str) -> str | None:
+    for line in lines:
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, name = parts[0], parts[1].lstrip("*").strip()
+        if name == asset_name or Path(name).name == asset_name:
+            if re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                return digest.lower()
+            return None
+    return None
+
+
 def _download_desktop(download_page: str, *, preview: bool = False) -> int:
     """Download and launch the verified stable installer for this platform."""
     if preview:
         raise RuntimeError("Preview installers are not accepted by the CLI installer")
-    request = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
+    request = urllib.request.Request(
+        RELEASE_API,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "Trussium-Agent-Harness"},
+    )
     with urllib.request.urlopen(request, timeout=20) as response:
         release = json.load(response)
     if release.get("draft") or release.get("prerelease"):
@@ -60,20 +78,35 @@ def _download_desktop(download_page: str, *, preview: bool = False) -> int:
     selected = next((assets[name] for name in assets if name.endswith(_asset_suffixes())), None)
     if selected is None:
         raise RuntimeError("No verified desktop installer is published for this platform yet")
+    checksum = next((assets[name] for name in _checksum_names() if name in assets), None)
+    if checksum is None:
+        raise RuntimeError("Desktop release is missing the required SHA-256 checksum manifest")
+    checksum_request = urllib.request.Request(
+        checksum["browser_download_url"],
+        headers={"Accept": "text/plain", "User-Agent": "Trussium-Agent-Harness"},
+    )
+    with urllib.request.urlopen(checksum_request, timeout=20) as response:
+        lines = response.read().decode("utf-8", errors="replace").splitlines()
+    expected = _expected_sha256(lines, selected["name"])
+    if expected is None:
+        raise RuntimeError(f"Checksum manifest does not include a valid SHA-256 entry for {selected['name']}")
     downloads = Path.home() / "Downloads"
     downloads.mkdir(parents=True, exist_ok=True)
     destination = downloads / selected["name"]
-    urllib.request.urlretrieve(selected["browser_download_url"], destination)
-    checksum = next((assets[name] for name in _checksum_names() if name in assets), None)
-    if checksum:
-        with urllib.request.urlopen(checksum["browser_download_url"], timeout=20) as response:
-            lines = response.read().decode().splitlines()
-        expected = next((line.split()[0] for line in lines if selected["name"] in line), None)
-        if expected:
-            actual = hashlib.sha256(destination.read_bytes()).hexdigest()
-            if actual.lower() != expected.lower():
-                destination.unlink(missing_ok=True)
-                raise RuntimeError("Installer checksum verification failed")
+    asset_request = urllib.request.Request(
+        selected["browser_download_url"],
+        headers={"Accept": "application/octet-stream", "User-Agent": "Trussium-Agent-Harness"},
+    )
+    try:
+        with urllib.request.urlopen(asset_request, timeout=60) as response, destination.open("wb") as target:
+            shutil.copyfileobj(response, target)
+        actual = hashlib.sha256(destination.read_bytes()).hexdigest()
+        if actual.lower() != expected:
+            destination.unlink(missing_ok=True)
+            raise RuntimeError("Installer checksum verification failed")
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
     print(f"Downloaded {release['tag_name']} installer to {destination}")
     system = platform.system()
     if system == "Darwin":
@@ -215,12 +248,16 @@ def _fleet_command(args: argparse.Namespace) -> int:
         if args.fleet_action == "status":
             return _display_fleet_nodes(_fleet_nodes(client, health=True))
         if args.fleet_action == "update-status":
-            response = client.get(f"/api/nodes/{args.node_id}/updates/status")
+            encoded_node_id = urllib.parse.quote(args.node_id, safe="")
+            response = client.get(f"/api/nodes/{encoded_node_id}/updates/status")
             response.raise_for_status()
             status = response.json()
+            if not isinstance(status, dict):
+                raise RuntimeError("Harness returned an invalid update status payload.")
             print(
-                f"{status['node_id']} · version {status['version']} · target {status['target']} · "
-                f"policy {status['policy']} · {status['state']} · "
+                f"{status.get('node_id', args.node_id)} · version {status.get('version', 'unknown')} · "
+                f"target {status.get('target', 'unknown')} · policy {status.get('policy', 'unknown')} · "
+                f"{status.get('state', 'unknown')} · "
                 f"remote activation {status.get('remote_activation', 'unavailable')}"
             )
             update = status.get("update")
@@ -234,14 +271,18 @@ def _fleet_command(args: argparse.Namespace) -> int:
         if args.fleet_action == "update":
             if not args.confirm:
                 raise RuntimeError("Worker updates require explicit confirmation via --confirm.")
+            encoded_node_id = urllib.parse.quote(args.node_id, safe="")
             response = client.post(
-                f"/api/nodes/{args.node_id}/updates", json={"confirm": True}
+                f"/api/nodes/{encoded_node_id}/updates", json={"confirm": True}
             )
             response.raise_for_status()
             result = response.json()
+            if not isinstance(result, dict):
+                raise RuntimeError("Harness returned an invalid update response.")
             print(
-                f"Update queued for {result['node_id']}: {result['version']} "
-                f"({result['state']}, id {result['update_id']})."
+                f"Update queued for {result.get('node_id', args.node_id)}: "
+                f"{result.get('version', 'unknown')} "
+                f"({result.get('state', 'queued')}, id {result.get('update_id', 'unknown')})."
             )
             return 0
         if args.fleet_action == "test":
@@ -253,7 +294,8 @@ def _fleet_command(args: argparse.Namespace) -> int:
             print(f"{args.node_id}: {state}")
             return 0 if node.get("online") else 1
         if args.fleet_action == "disconnect":
-            response = client.delete(f"/api/nodes/{args.node_id}")
+            encoded_node_id = urllib.parse.quote(args.node_id, safe="")
+            response = client.delete(f"/api/nodes/{encoded_node_id}")
             response.raise_for_status()
             print(f"Disconnected {args.node_id}; its Harness registration and saved credentials were removed.")
             return 0
@@ -313,7 +355,7 @@ def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
         session.raise_for_status()
         session_id = session.json()["id"]
         print(f"Trussium terminal · session {session_id[:8]} · {Path.cwd()}")
-        print("Commands: /help, /status, /model <name>, /exit")
+        print("Commands: /help, /status, /settings, /set KEY VALUE, /model <name>, /exit")
         selected_model = model
         while True:
             try:
@@ -326,7 +368,7 @@ def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
             if prompt in {"/exit", "/quit"}:
                 return 0
             if prompt == "/help":
-                print("/status, /settings, /set KEY VALUE, /model <name>, and /exit are available.")
+                print("Commands: /help, /status, /settings, /set KEY VALUE, /model <name>, /exit")
                 continue
             if prompt == "/status":
                 print(_repository_context())
@@ -367,7 +409,15 @@ def _chat(base_url: str, *, project_id: str | None, model: str | None) -> int:
                 for line in stream.iter_lines():
                     if not line.startswith("data: "):
                         continue
-                    event = json.loads(line[6:])
+                    raw_event = line[6:].strip()
+                    if not raw_event or raw_event == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(raw_event)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
                     kind = event.get("type")
                     if kind == "approval_required":
                         answer = input(

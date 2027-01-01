@@ -588,7 +588,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [githubRepoFilter, setGithubRepoFilter] = useState("");
   const refreshGithubConnector = async () => {
     try {
-      const res = await fetch("/api/connectors/github");
+      const res = await fetch(`${API_BASE}/api/connectors/github`);
       if (res.ok) {
         const data = (await res.json()) as typeof githubConnector;
         setGithubConnector({ connected: Boolean(data.connected), username: data.username ?? null, repos: data.repos ?? [] });
@@ -699,7 +699,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
   const [fleetAllowInsecureHttp, setFleetAllowInsecureHttp] = useState(false);
   const refreshFleetNodes = async () => {
     try {
-      const res = await fetch("/api/nodes/health");
+      const res = await fetch(`${API_BASE}/api/nodes/health`);
       if (res.ok) {
         const data = (await res.json()) as { nodes?: FleetNode[] };
         setFleetNodes(data.nodes ?? []);
@@ -714,7 +714,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setFleetDiscoveryMessage("Scanning this local network…");
     try {
       const query = new URLSearchParams({ timeout_seconds: "1.5" });
-      const res = await fetch(`/api/nodes/discovered?${query.toString()}`);
+      const res = await fetch(`${API_BASE}/api/nodes/discovered?${query.toString()}`);
       const data = await res.json().catch(() => ({})) as { nodes?: DiscoveredFleetNode[]; detail?: string };
       if (!res.ok) throw new Error(data.detail || "Local network discovery is unavailable.");
       setDiscoveredFleetNodes(data.nodes ?? []);
@@ -733,7 +733,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     setComputerCapabilities([]);
     setComputerCapabilityStatus({ target: selectedFleetNodeId, available: false, capabilities: [], message: "Checking this computer’s Sandbox capabilities…" });
     void fetch(`${API_BASE}/api/computer/capabilities${nodeQuery}`)
-      .then(async (response) => response.json() as Promise<{ capabilities?: string[]; available?: boolean; message?: string | null }>)
+      .then(async (response) => {
+        const data = (await response.json().catch(() => ({}))) as { capabilities?: string[]; available?: boolean; message?: string | null; detail?: string };
+        if (!response.ok) {
+          return { capabilities: [], available: false, message: typeof data.detail === "string" ? data.detail : `Could not read Sandbox capabilities (HTTP ${response.status}).` };
+        }
+        return data;
+      })
       .then((data) => { if (current) { const capabilities = data.capabilities ?? []; const message = data.message ?? null; setComputerCapabilities(capabilities); setComputerDiscoveryMessage(message); setComputerCapabilityStatus({ target: selectedFleetNodeId, available: data.available === true, capabilities, message }); } })
       .catch(() => { if (current) { const message = "Could not contact the configured MCP Sandbox."; setComputerCapabilities([]); setComputerDiscoveryMessage(message); setComputerCapabilityStatus({ target: selectedFleetNodeId, available: false, capabilities: [], message }); } });
     return () => { current = false; };
@@ -813,7 +819,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
     let active = true;
     const checkServices = async () => {
       try {
-        const res = await fetch("/api/services/health");
+        const res = await fetch(`${API_BASE}/api/services/health`);
         if (res.ok && active) {
           const data = (await res.json()) as { issues?: Array<{ service: string; severity: string; message: string }> };
           setServiceIssues(data.issues ?? []);
@@ -857,7 +863,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const now = Date.now();
       if (now - lastEscRef.current < 600 && runId) {
         lastEscRef.current = 0;
-        void fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+        void fetch(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
       } else {
         lastEscRef.current = now;
       }
@@ -1017,7 +1023,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
       const form = new FormData();
       form.append("file", blob, "voice.wav");
       try {
-        const res = await fetch("/api/audio/transcribe", { method: "POST", body: form });
+        const res = await fetch(`${API_BASE}/api/audio/transcribe`, { method: "POST", body: form });
         const data = (await res.json().catch(() => ({}))) as { text?: string; detail?: string; provider?: string };
         if (!res.ok) throw new Error(data.detail || `Transcription failed (${res.status}).`);
         const transcript = (data.text || "").trim();
@@ -1640,13 +1646,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
           runtime_url: settings?.trussium_url ?? undefined,
         }),
       });
-      const data = (await res.json()) as SetupVerifyResult;
+      const data = (await res.json().catch(() => ({}))) as Partial<SetupVerifyResult> & { detail?: string };
       if (!res.ok) {
         setSetupVerifyResult(null);
-        setSetupVerifyError(data?.error || `Verification failed (HTTP ${res.status}).`);
+        setSetupVerifyError(data?.error || (typeof data?.detail === "string" ? data.detail : `Verification failed (HTTP ${res.status}).`));
         return;
       }
-      setSetupVerifyResult(data);
+      setSetupVerifyResult(data as SetupVerifyResult);
     } catch (err) {
       setSetupVerifyResult(null);
       setSetupVerifyError(err instanceof Error ? err.message : "Failed to verify model setup.");
@@ -2299,7 +2305,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
       });
-      const data = await res.json() as Record<string, unknown>;
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) {
         setDesktopError(typeof data.detail === "string" ? data.detail : `Computer action failed (${res.status})`);
         return;
@@ -2331,9 +2337,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: filesQuery, path: filesSearchPath || ".", node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
       });
-      const data = await res.json() as { detail?: string; matches?: Array<{ path: string; line: number; text: string }> };
+      const data = (await res.json().catch(() => ({}))) as { detail?: string; matches?: Array<{ path: string; line: number; text: string }> };
       if (!res.ok) {
-        setFilesError(data.detail ?? `File search failed (${res.status})`);
+        setFilesError(typeof data.detail === "string" ? data.detail : `File search failed (${res.status})`);
         return;
       }
       setFilesResult(data);
@@ -2355,9 +2361,9 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path, start_line: 1, end_line: 500, node_id: selectedFleetNodeId || null, run_id: isRunActive ? runId : null }),
       });
-      const data = await res.json() as { detail?: string; path?: string; content?: string; total_lines?: number };
+      const data = (await res.json().catch(() => ({}))) as { detail?: string; path?: string; content?: string; total_lines?: number };
       if (!res.ok) {
-        setFilesError(data.detail ?? `File read failed (${res.status})`);
+        setFilesError(typeof data.detail === "string" ? data.detail : `File read failed (${res.status})`);
         return;
       }
       setFilesReadPath(path);
@@ -4826,7 +4832,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <button type="button" onClick={() => { void refreshFleetNodes(); }} style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12, cursor: "pointer", flex: "none" }}>Refresh</button>
                 </div>
                 <section id="fleet-add-computer" aria-label="Add a computer" style={{ display: "grid", gap: 9, padding: 14, border: "1px solid rgba(59,130,246,0.34)", borderRadius: 12, background: "rgba(37,99,235,0.06)" }}>
-                  <div><strong style={{ fontSize: 14 }}>{fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? "Pair a discovered computer" : "Add a computer"}</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>{fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? "Enter the one-time code printed locally by the Sandbox. It expires in 5 minutes and can be claimed once. Pairing requires a system-trusted TLS certificate with a name matching the discovered endpoint; untrusted or self-signed certificates cannot pair yet. The Harness checks the stable node ID before saving credentials." : <>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here. Manual HTTP connection is unencrypted and intended only for a trusted private LAN.</>}</p></div>
+                  <div><strong style={{ fontSize: 14 }}>{fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? "Pair a discovered computer" : "Add a computer"}</strong><p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 12 }}>{fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? <>Enter the one-time code printed locally by the Sandbox. It expires in 5 minutes and can be claimed once. Pairing requires a trusted TLS certificate with a name matching the discovered endpoint. For a private CA or self-signed certificate, configure it on the worker with <code>manage-worker.sh set-tls</code> / <code>manage-worker.ps1 set-tls</code>, generate a pairing code with <code>pair-code</code>, and trust the CA on this Harness with <code>TRUSSIUM_WORKER_CA_BUNDLE</code>. The Harness checks the stable node ID before saving credentials.</> : <>Set <code>SANDBOX_NODE_ID</code>, <code>MCP_SANDBOX_TOKEN</code>, and <code>SANDBOX_FLEET_APPROVAL_SECRET</code> on the Sandbox host. Use a unique 32+ byte approval secret per node and enter the same value here. Manual HTTP connection is unencrypted and intended only for a trusted private LAN.</>}</p></div>
                   {fleetConnectCandidate && fleetMcpUrlInput.toLowerCase().startsWith("https://") ? <>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 8 }}>
                       <label style={{ display: "grid", gap: 4, fontSize: 11 }}>Selected node<input aria-label="Pairing node ID" value={`${fleetNodeIdInput} · ${fleetConnectHostname ?? ""}`} readOnly style={{ padding: "9px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: "inherit", fontSize: 12 }} /></label>
@@ -4837,7 +4843,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                         setFleetPairingBusy(true);
                         setFleetMessage("");
                         try {
-                          const res = await fetch("/api/nodes/discovered/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), hostname: fleetConnectHostname, mcp_url: fleetMcpUrlInput.trim(), code: fleetPairingCode, tags: fleetTagsInput.split(",").map((tag) => tag.trim()).filter(Boolean) }) });
+                          const res = await fetch(`${API_BASE}/api/nodes/discovered/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), hostname: fleetConnectHostname, mcp_url: fleetMcpUrlInput.trim(), code: fleetPairingCode, tags: fleetTagsInput.split(",").map((tag) => tag.trim()).filter(Boolean) }) });
                           const data = await res.json().catch(() => ({}));
                           if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Secure pairing failed. Request a fresh code from the Sandbox."); return; }
                           setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetPairingCode(""); setFleetTagsInput(""); setFleetConnectCandidate(null); setFleetConnectHostname(null);
@@ -4865,7 +4871,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                     <button type="button" disabled={!fleetNodeIdInput.trim() || !fleetMcpUrlInput.trim() || !fleetMcpTokenInput.trim() || fleetApprovalSecretInput.trim().length < 32 || Boolean(fleetMcpUrlInput.trim().toLowerCase().startsWith("http://") && !fleetAllowInsecureHttp)} onClick={async () => {
                       setFleetMessage("");
                       const connectPath = fleetConnectCandidate ? "/api/nodes/discovered/connect" : "/api/nodes/connect";
-                      const res = await fetch(connectPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), ...(fleetConnectCandidate && fleetConnectHostname ? { hostname: fleetConnectHostname } : {}), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), allow_insecure_http: fleetAllowInsecureHttp, confirm_insecure_http: fleetAllowInsecureHttp, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
+                      const res = await fetch(`${API_BASE}${connectPath}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: fleetNodeIdInput.trim(), ...(fleetConnectCandidate && fleetConnectHostname ? { hostname: fleetConnectHostname } : {}), mcp_url: fleetMcpUrlInput.trim(), mcp_token: fleetMcpTokenInput, approval_secret: fleetApprovalSecretInput.trim(), allow_insecure_http: fleetAllowInsecureHttp, confirm_insecure_http: fleetAllowInsecureHttp, tags: fleetTagsInput.split(",").map((t) => t.trim()).filter(Boolean) }) });
                       const data = await res.json().catch(() => ({}));
                       if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not add this computer."); return; }
                       setFleetNodeIdInput(""); setFleetMcpUrlInput(""); setFleetMcpTokenInput(""); setFleetApprovalSecretInput(""); setFleetTagsInput(""); setFleetConnectCandidate(null); setFleetConnectHostname(null);
@@ -4901,7 +4907,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                           const savePolicy = async () => {
                             setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true }));
                             try {
-                              const response = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates/policy`, {
+                              const response = await fetch(`${API_BASE}/api/nodes/${encodeURIComponent(n.node_id)}/updates/policy`, {
                                 method: "PUT",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify(policy),
@@ -4941,12 +4947,12 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                             </div>
                           </div>;
                         })()}
-                        {fleetUpdateStatuses[n.node_id] && (() => { const update = fleetUpdateStatuses[n.node_id]; return <div role="status" aria-label={`Worker update status for ${n.node_id}`} style={{ marginTop: 9, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.25)", background: isLight ? "#f8fafc" : "rgba(2,6,23,0.35)", color: fleetMutedText, fontSize: 10 }}>Sandbox {update.version} · {update.target} · update policy: {update.policy} · {update.state}{update.update ? ` · ${update.update.version ?? "Update"}: ${update.update.state ?? "in progress"}${typeof update.update.progress === "number" ? ` (${update.update.progress}%)` : ""}` : " · no update in progress"}{update.remote_activation !== "available" && <div style={{ marginTop: 3, color: isLight ? "#92400e" : "#fbbf24" }}>Remote activation is not available on this worker yet; no update was started.</div>}{update.remote_activation === "available" && <button type="button" onClick={async () => { if (!window.confirm(`Download and install the latest signed Sandbox update on ${n.node_id}? The worker service will restart briefly.`)) return; setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) }); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Worker update could not be started."); return; } setFleetMessage(`Update ${data.version} queued for ${n.node_id}.`); } catch { setFleetMessage(`Could not start an update for ${n.node_id}.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} disabled={fleetUpdateBusy[n.node_id]} style={{ marginTop: 7, padding: "5px 9px", borderRadius: 6, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>Install latest signed update</button>}</div>; })()}
+                        {fleetUpdateStatuses[n.node_id] && (() => { const update = fleetUpdateStatuses[n.node_id]; return <div role="status" aria-label={`Worker update status for ${n.node_id}`} style={{ marginTop: 9, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.25)", background: isLight ? "#f8fafc" : "rgba(2,6,23,0.35)", color: fleetMutedText, fontSize: 10 }}>Sandbox {update.version} · {update.target} · update policy: {update.policy} · {update.state}{update.update ? ` · ${update.update.version ?? "Update"}: ${update.update.state ?? "in progress"}${typeof update.update.progress === "number" ? ` (${update.update.progress}%)` : ""}` : " · no update in progress"}{update.remote_activation !== "available" && <div style={{ marginTop: 3, color: isLight ? "#92400e" : "#fbbf24" }}>Remote activation is not available on this worker yet; no update was started.</div>}{update.remote_activation === "available" && <button type="button" onClick={async () => { if (!window.confirm(`Download and install the latest signed Sandbox update on ${n.node_id}? The worker service will restart briefly.`)) return; setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`${API_BASE}/api/nodes/${encodeURIComponent(n.node_id)}/updates`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) }); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Worker update could not be started."); return; } setFleetMessage(`Update ${data.version} queued for ${n.node_id}.`); } catch { setFleetMessage(`Could not start an update for ${n.node_id}.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} disabled={fleetUpdateBusy[n.node_id]} style={{ marginTop: 7, padding: "5px 9px", borderRadius: 6, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>Install latest signed update</button>}</div>; })()}
                       </div>
                       <div className="fleet-node-actions" style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                        <button type="button" onClick={async () => { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/test`, { method: "POST" }); if (!res.ok) setFleetMessage("Connection test failed. Check the node URL, token, and network."); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", fontSize: 11, cursor: "pointer" }}>Test connection</button>
-                        <button type="button" disabled={fleetUpdateBusy[n.node_id] || !n.mcp_url.startsWith("https://")} title={n.mcp_url.startsWith("https://") ? "Read authenticated worker update status" : "Worker update status requires verified HTTPS"} onClick={async () => { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}/updates/status`); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not read worker update status."); return; } setFleetUpdateStatuses((current) => ({ ...current, [n.node_id]: data as FleetUpdateStatus })); setFleetMessage(`Read update status from ${n.node_id}.`); } catch { setFleetMessage(`Could not reach ${n.node_id} to read update status.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: isLight ? "#334155" : "#cbd5e1", fontSize: 11, cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>{fleetUpdateBusy[n.node_id] ? "Checking updates…" : "Worker updates"}</button>
-                        <button type="button" onClick={async () => { await fetch(`/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" }); if (selectedFleetNodeId === n.node_id) setSelectedFleetNodeId(""); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#fca5a5", fontSize: 11, cursor: "pointer" }}>Disconnect</button>
+                        <button type="button" onClick={async () => { const res = await fetch(`${API_BASE}/api/nodes/${encodeURIComponent(n.node_id)}/test`, { method: "POST" }); if (!res.ok) setFleetMessage("Connection test failed. Check the node URL, token, and network."); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(59,130,246,0.5)", background: "transparent", color: "#93c5fd", fontSize: 11, cursor: "pointer" }}>Test connection</button>
+                        <button type="button" disabled={fleetUpdateBusy[n.node_id] || !n.mcp_url.startsWith("https://")} title={n.mcp_url.startsWith("https://") ? "Read authenticated worker update status" : "Worker update status requires verified HTTPS"} onClick={async () => { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: true })); try { const res = await fetch(`${API_BASE}/api/nodes/${encodeURIComponent(n.node_id)}/updates/status`); const data = await res.json().catch(() => ({})); if (!res.ok) { setFleetMessage(typeof data.detail === "string" ? data.detail : "Could not read worker update status."); return; } setFleetUpdateStatuses((current) => ({ ...current, [n.node_id]: data as FleetUpdateStatus })); setFleetMessage(`Read update status from ${n.node_id}.`); } catch { setFleetMessage(`Could not reach ${n.node_id} to read update status.`); } finally { setFleetUpdateBusy((current) => ({ ...current, [n.node_id]: false })); } }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(148,163,184,0.35)", background: "transparent", color: isLight ? "#334155" : "#cbd5e1", fontSize: 11, cursor: fleetUpdateBusy[n.node_id] ? "wait" : "pointer" }}>{fleetUpdateBusy[n.node_id] ? "Checking updates…" : "Worker updates"}</button>
+                        <button type="button" onClick={async () => { await fetch(`${API_BASE}/api/nodes/${encodeURIComponent(n.node_id)}`, { method: "DELETE" }); if (selectedFleetNodeId === n.node_id) setSelectedFleetNodeId(""); await refreshFleetNodes(); }} style={{ padding: "6px 9px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#fca5a5", fontSize: 11, cursor: "pointer" }}>Disconnect</button>
                       </div>
                     </article>
                   ))}
@@ -5321,13 +5327,13 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                 </div>
                 {githubConnector.connected ? (
                   <button type="button" onClick={async () => {
-                    await fetch("/api/connectors/github", { method: "DELETE" });
+                    await fetch(`${API_BASE}/api/connectors/github`, { method: "DELETE" });
                     await refreshGithubConnector();
                   }} style={{ padding: "6px 10px", borderRadius: 7, border: "1px solid rgba(239,68,68,0.4)", background: "transparent", color: "#ef4444", fontSize: 12, cursor: "pointer" }}>Disconnect</button>
                 ) : (
                   <button type="button" onClick={async () => {
                     setGithubError("");
-                    const res = await fetch("/api/connectors/github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ use_gh_cli: true }) });
+                    const res = await fetch(`${API_BASE}/api/connectors/github`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ use_gh_cli: true }) });
                     if (res.ok) {
                       await refreshGithubConnector();
                     } else {
@@ -5344,7 +5350,7 @@ export function App({ uiBuild }: { uiBuild: UiBuild }) {
                   <button type="button" onClick={async () => {
                     if (!githubTokenInput.trim()) return;
                     setGithubError("");
-                    const res = await fetch("/api/connectors/github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: githubTokenInput.trim() }) });
+                    const res = await fetch(`${API_BASE}/api/connectors/github`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: githubTokenInput.trim() }) });
                     if (res.ok) {
                       setGithubTokenInput("");
                       await refreshGithubConnector();

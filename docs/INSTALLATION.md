@@ -27,7 +27,7 @@ installers do not contain account tokens, worker credentials, or signing keys.
 ## Local computer
 
 For source-based setup, the Harness Python package installs its Python
-dependencies automatically. On a computer with Python 3.12 or newer, install
+dependencies automatically. On a computer with Python 3.11 or newer, install
 the Harness and run its guided setup:
 
 ```sh
@@ -63,8 +63,10 @@ starts with a unique node ID and credentials. In Harness **Settings → Fleet**,
 discover the worker and pair it explicitly using its one-time pairing code.
 Discovery does not authenticate a computer or grant access. For fleet pairing,
 the worker needs HTTPS with a trusted certificate whose subject alternative
-name matches the advertised endpoint hostname; do not send credentials over
-plain HTTP on a LAN.
+name matches the advertised endpoint hostname (configure it on an installed
+worker with `manage-worker.sh set-tls` or `manage-worker.ps1 set-tls`, and use
+`TRUSSIUM_WORKER_CA_BUNDLE` on the Harness if using a private CA); do not send
+credentials over plain HTTP on a LAN.
 
 If local multicast discovery is blocked by the network, use manual endpoint
 entry. Discovery is local-link only and does not require an internet gateway.

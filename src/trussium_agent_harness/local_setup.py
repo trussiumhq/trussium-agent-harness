@@ -127,6 +127,7 @@ def _verify_worker_binary(installer: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
     if result.returncode != 0:
         raise RuntimeError("The worker binary failed its signed release verification; it was not installed.")
@@ -142,17 +143,17 @@ def _ensure_harness() -> None:
     log_dir = Path.home() / ".trussium"
     log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     log_path = log_dir / "harness.log"
-    log = log_path.open("ab")
     if getattr(sys, "frozen", False):
         command = [sys.executable, "serve"]
     else:
         command = [sys.executable, "-m", "trussium_agent_harness.cli", "serve"]
-    options: dict[str, object] = {"stdout": log, "stderr": subprocess.STDOUT, "cwd": str(Path.home())}
-    if os.name == "nt":
-        options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-    else:
-        options["start_new_session"] = True
-    subprocess.Popen(command, **options)
+    with log_path.open("ab") as log:
+        options: dict[str, object] = {"stdout": log, "stderr": subprocess.STDOUT, "cwd": str(Path.home())}
+        if os.name == "nt":
+            options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        else:
+            options["start_new_session"] = True
+        subprocess.Popen(command, **options)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         try:

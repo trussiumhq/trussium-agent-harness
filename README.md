@@ -26,13 +26,12 @@ permissions, verification, and current multi-subagent behavior in
 
 ## Run from source
 
-You need Python 3.12+ and Node.js 20+. From the repository root:
+You need Python 3.11+ and Node.js 20+. From the repository root:
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install fastapi uvicorn httpx pydantic python-multipart websockets \
-  'zeroconf>=0.132.0,<1.0' \
-  git+https://github.com/trussiumhq/trussium-python.git
+  'zeroconf>=0.132.0,<1.0' 'trussium-sdk>=0.3.0'
 cd ui
 npm ci
 npm run build
@@ -45,7 +44,7 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The health endpoint is `/he
 
 ## Install the Python CLI
 
-The harness package is available on PyPI for Python 3.12 and newer:
+The harness package is available on PyPI for Python 3.11 and newer:
 
 ```bash
 python -m pip install --upgrade trussium-agent-harness

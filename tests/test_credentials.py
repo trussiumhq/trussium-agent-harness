@@ -63,3 +63,39 @@ def test_locked_os_store_falls_back_to_restricted_file(tmp_path: Path) -> None:
     assert store.write({"token": "private-token"}) == "protected_local_file"
     assert path.read_text(encoding="utf-8")
     assert path.stat().st_mode & 0o077 == 0
+
+
+def test_atomic_write_leaves_mode_0600_and_no_temp_files(tmp_path: Path) -> None:
+    path = tmp_path / "creds" / "credentials.json"
+    store = CloudCredentialStore(path=path)
+
+    assert store.write({"token": "atomic-token"}) == "protected_local_file"
+    assert json.loads(path.read_text(encoding="utf-8")) == {"token": "atomic-token"}
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in path.parent.iterdir()] == ["credentials.json"]
+
+
+def test_injected_keyring_derives_backend_module(tmp_path: Path) -> None:
+    keyring = FakeKeyring()
+    store = CloudCredentialStore(path=tmp_path / "credentials.json", keyring_module=keyring)
+    assert store._backend_module == SimpleNamespace.__module__
+    assert store._backend_module != "keyring.backends.macOS"
+
+
+def test_chainer_and_kwallet_backends_are_allowed(monkeypatch, tmp_path: Path) -> None:
+    import sys
+    import types
+
+    for module_name in ("keyring.backends.chainer", "keyring.backends.kwallet"):
+        backend_cls = type("Backend", (), {"__module__": module_name, "priority": 5})
+        fake_mod = types.SimpleNamespace(get_keyring=lambda cls=backend_cls: cls())
+        monkeypatch.delenv("TRUSSIUM_CREDENTIALS_PATH", raising=False)
+        monkeypatch.setitem(sys.modules, "keyring", fake_mod)
+        store = CloudCredentialStore(path=tmp_path / "credentials.json")
+        assert store.mode == "os_credential_store"
+        assert store._backend_module == module_name
+
+    disallowed_cls = type("Backend", (), {"__module__": "keyring.backends.fail", "priority": 5})
+    monkeypatch.setitem(sys.modules, "keyring", types.SimpleNamespace(get_keyring=lambda: disallowed_cls()))
+    store = CloudCredentialStore(path=tmp_path / "credentials.json")
+    assert store.mode == "protected_local_file"
