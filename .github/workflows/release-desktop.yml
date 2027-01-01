@@ -218,7 +218,9 @@ jobs:
           releaseBody: "Native installers bundle the Harness backend and local computer worker. The macOS PKG is not Apple signed or notarized. The Windows MSI is unsigned until Authenticode signing is configured. Linux assets include Tauri updater signatures, which are separate from OS publisher signing. Verify SHA256 manifests and GitHub build provenance."
           releaseDraft: false
           prerelease: false
-          args: --target universal-apple-darwin
+          # pkgbuild needs the .app bundle. The config's stable defaults omit
+          # app, so request it explicitly alongside the user-facing DMG.
+          args: --bundles app,dmg --target universal-apple-darwin
       - name: Publish macOS PKG asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
